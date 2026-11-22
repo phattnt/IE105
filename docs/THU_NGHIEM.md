@@ -1,8 +1,8 @@
 # Mục lục thử nghiệm
 
-Mọi thứ dự án đã thử, mỗi thử nghiệm một dòng. Chi tiết nằm trong `README.md` và `PIPELINE.md` của từng thư mục. Giải thích chỉ số ở [BO_DO.md](BO_DO.md).
+Mọi thứ dự án đã thử, mỗi thử nghiệm một dòng. File này trả lời "đã làm gì"; còn "sẽ làm gì và vì sao" nằm ở [DINH_HUONG.md](DINH_HUONG.md). Chi tiết nằm trong `README.md` và `PIPELINE.md` của từng thư mục. Giải thích chỉ số ở [BO_DO.md](BO_DO.md).
 
-Khi một thử nghiệm xong hoặc đổi trạng thái, sửa dòng của nó ở đây (quy trình ở [AGENTS.md](../AGENTS.md), mục 4).
+Khi một thử nghiệm xong hoặc đổi trạng thái, sửa `DINH_HUONG.md` trước rồi sửa dòng của nó ở đây (quy trình ở [AGENTS.md](../AGENTS.md), mục 4).
 
 ## Bảng tổng
 
@@ -41,14 +41,7 @@ Trước khi đề xuất một hướng, kiểm xem nó có nằm ở đây kh�
 
 ## Việc còn mở
 
-| Việc | Tình trạng | Chi phí ước lượng |
-|---|---|---|
-| Chấm ModernBERT (5a) và đầu dò (5e) trên 148 cặp sau mốc kiến thức | chờ người dùng quyết định | nhỏ (chỉ suy luận) |
-| Chưng cất lập luận từ LLM mạnh ("Bước C" trong [KET_LUAN.md](../experiments/exp5_line_labels/thu_nghiem/5g_cham_mu_llm_manh/KET_LUAN.md)) | mới là đề xuất, chưa có số của dự án ủng hộ | chưa ước lượng |
-| Chấm lặp lại giám khảo mạnh để biết dao động giữa các lần chấm | hai đợt trên cùng 45 cặp đã lệch 13 điểm Net | token của giám khảo |
-| Tác dụng của ngữ cảnh cùng file với giám khảo mạnh | đợt 1 thấy +31,1; đợt 2 thấy +6,7 đến +11,1 với khoảng tin cậy chứa 0 | token của giám khảo |
-| Đối chứng `head_only` khớp kiến trúc với LoRA (`gd3_2_head_only_siamese_bf16`) | có preset, chưa chạy; chỉ cần nếu muốn biết chính xác phần đóng góp của LoRA | một lượt A100 |
-| Đối chứng gợi ý ngẫu nhiên cho OpenVul-4B | chưa chạy; thiếu nó thì không nói được gì về gợi ý dòng ở 5c | một lượt suy luận |
+Bước tiếp theo, cổng và luật dừng của từng bước nằm ở **một chỗ duy nhất**: mục "Lộ trình" của [DINH_HUONG.md](DINH_HUONG.md). File này chỉ ghi lại việc đã làm.
 
 ## Dòng thời gian
 

@@ -3,6 +3,7 @@
 Thư mục này chứa **mã dùng chung** (huấn luyện, chấm điểm, công cụ Colab) và thư mục `thu_nghiem/`, nơi mỗi thử nghiệm có tài liệu và kết quả riêng.
 
 - Dự án là gì, đang ở đâu: [README gốc](../../README.md).
+- Đi tiếp thế nào, cổng của từng bước: [docs/DINH_HUONG.md](../../docs/DINH_HUONG.md).
 - Mỗi thử nghiệm đã cho kết quả gì: [docs/THU_NGHIEM.md](../../docs/THU_NGHIEM.md).
 - Quy tắc làm việc: [AGENTS.md](../../AGENTS.md).
 
@@ -51,7 +52,7 @@ Tên run được so với danh sách `RULES` trong [paths.py](paths.py); luật
 | `slide_`, `eval_`, `pv1_`, `cmp_`, `smoke`, `nms_hunk_rescore`, `controls`, `leak_audit`, `pair_protocol`, ... | 5a |
 | không khớp gì | `_chua_phan_loai` |
 
-**Thêm thử nghiệm mới:** tạo thư mục `thu_nghiem/5x_<tên>/` với `README.md` và `PIPELINE.md`, thêm một hằng và một luật vào `paths.py`, đặt tên run theo tiền tố của luật đó, rồi chạy bộ test. Run rơi vào `_chua_phan_loai` nghĩa là quên thêm luật; sửa luật và chuyển thư mục ngay.
+**Thêm thử nghiệm mới:** trước hết nó phải là một bước đã duyệt trong lộ trình của `docs/DINH_HUONG.md`. Sau đó tạo thư mục `thu_nghiem/5x_<tên>/` với `README.md` và `PIPELINE.md`, thêm một hằng và một luật vào `paths.py`, đặt tên run theo tiền tố của luật đó, rồi chạy bộ test. Run rơi vào `_chua_phan_loai` nghĩa là quên thêm luật; sửa luật và chuyển thư mục ngay.
 
 ## Mã dùng chung
 

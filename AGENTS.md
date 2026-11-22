@@ -6,10 +6,19 @@ File này là **nguồn duy nhất** về cách chúng ta nghiên cứu trong re
 
 Phát hiện lỗ hổng trong hàm C/C++ và chỉ ra dòng lỗi, với điều kiện **chỉ nhìn mã nguồn** lúc suy luận: không dùng thông điệp commit, mô tả CVE, hay bản vá. Mô tả đầy đủ ở [README.md](README.md).
 
-## 2. Đọc gì trước khi làm
+## 2. Tài liệu là định hướng, không chỉ là mô tả
+
+Tài liệu trong repo là thứ ta **dựa vào để quyết định** trong lúc làm thử nghiệm: chạy gì, dừng khi nào, kết quả nghĩa là gì. Vì vậy:
+
+- **Tài liệu đi trước, thử nghiệm đi sau.** Việc sắp làm phải là một bước trong "Lộ trình" của [docs/DINH_HUONG.md](docs/DINH_HUONG.md), có cổng và luật dừng. Chưa có thì viết vào trước với nhãn (đề xuất), người dùng duyệt, rồi mới làm.
+- **Kết quả về thì sửa tài liệu trước khi làm bước sau.** Tài liệu cũ hơn kết quả là tài liệu sai, và người (hoặc tác tử) đến sau sẽ quyết định sai theo nó.
+- **Việc đang làm lệch với tài liệu thì dừng.** Hoặc sửa việc, hoặc đề nghị người dùng sửa định hướng. Không âm thầm đi hướng khác.
+- **Chỉ người dùng đổi được đích đến, cổng và thứ tự lộ trình.** Tác tử được đề xuất, phải ghi rõ là đề xuất.
+- **Tài liệu chỉ ghi điều có file kết quả đỡ lưng**, và tách dữ kiện khỏi giả thuyết. Một dòng sai trong tài liệu định hướng tệ hơn một dòng thiếu.
 
 | Cần biết | Mở file |
 |---|---|
+| **Đích đến, điều đã chắc, giả thuyết, bước tiếp theo, nhật ký quyết định** | [docs/DINH_HUONG.md](docs/DINH_HUONG.md) |
 | Dự án là gì, đang ở đâu | [README.md](README.md) |
 | Đã thử những gì, kết quả ra sao | [docs/THU_NGHIEM.md](docs/THU_NGHIEM.md) |
 | Chỉ số nghĩa là gì, báo cáo thế nào | [docs/BO_DO.md](docs/BO_DO.md) |
@@ -19,7 +28,7 @@ Phát hiện lỗ hổng trong hàm C/C++ và chỉ ra dòng lỗi, với điề
 | Bài báo liên quan | [docs/tai_lieu/](docs/tai_lieu/) |
 | Tài liệu cũ (không còn cập nhật) | [docs/lich_su/](docs/lich_su/README.md) |
 
-Trước khi đề xuất một hướng mới, đọc `docs/THU_NGHIEM.md` để không lặp lại hướng đã đóng.
+Trước khi đề xuất một hướng mới, đọc `docs/DINH_HUONG.md` (hướng đó phục vụ giả thuyết nào, nằm ở đâu trong lộ trình) và `docs/THU_NGHIEM.md` (để không lặp lại hướng đã đóng).
 
 ## 3. File nào để ở đâu
 
@@ -27,6 +36,7 @@ Trước khi đề xuất một hướng mới, đọc `docs/THU_NGHIEM.md` đ�
 README.md                      mô tả cả dự án (một file duy nhất)
 AGENTS.md                      quy tắc làm việc (file này)
 docs/
+  DINH_HUONG.md                la bàn: đích đến, dữ kiện, giả thuyết, lộ trình, nhật ký quyết định
   THU_NGHIEM.md                mục lục mọi thử nghiệm + trạng thái
   BO_DO.md                     bộ đo
   SO_CU.md                     sổ ngân sách Colab
@@ -56,14 +66,15 @@ Quy tắc cứng:
 
 Làm đúng thứ tự. Không nhảy bước.
 
-1. **Viết câu hỏi và cổng trước.** Tạo thư mục `thu_nghiem/5x_<tên>/` với `README.md` có sẵn mục "Câu hỏi nghiên cứu", "Cách làm", và **cổng qua / luật dừng bằng con số** (ví dụ: Net@med ≥ +14; nếu ≤ +10 thì dừng hướng này). Ghi cả đối chứng sẽ chạy cùng.
+0. **Tìm bước tương ứng trong lộ trình** ở `docs/DINH_HUONG.md` (mục 5). Không có thì thêm vào đó với nhãn (đề xuất): câu hỏi, giả thuyết nó thử, cổng qua, luật dừng, chi phí. Người dùng duyệt rồi mới sang bước 1.
+1. **Viết câu hỏi và cổng trước.** Tạo thư mục `thu_nghiem/5x_<tên>/` với `README.md` có sẵn mục "Câu hỏi nghiên cứu", "Cách làm", và **cổng qua / luật dừng bằng con số** chép từ lộ trình (ví dụ: Net@med ≥ +14; nếu ≤ +10 thì dừng hướng này). Ghi cả đối chứng sẽ chạy cùng, và ghi sẵn **mỗi kết cục dẫn tới quyết định gì**.
 2. **Thêm một luật vào `paths.py`** cho tiền tố tên run của thử nghiệm, rồi chạy bộ test.
 3. **Ước lượng chi phí** (CU, thời gian, token) và ghi vào README. Hỏi người dùng trước khi tiêu CU đáng kể.
 4. **Chạy thử nhỏ trên Colab** (vài chục mẫu, vài phút): kiểm không lỗi bộ nhớ, tốc độ, mất mát hợp lý, file đầu ra đúng chỗ.
 5. **Chạy thật**, theo dõi bằng `mirror`. Không sửa cổng, ngưỡng, hay tập đánh giá giữa chừng.
 6. **Kéo kết quả về, tắt máy ảo**, ghi một dòng vào `docs/SO_CU.md`.
 7. **Viết kết quả:** điền README và PIPELINE của thử nghiệm; mỗi con số kèm liên kết tới file nguồn. Ghi rõ cổng nào qua, cổng nào trượt. Trượt thì ghi là trượt.
-8. **Cập nhật `docs/THU_NGHIEM.md`** (một dòng: mục tiêu, kết quả chính, trạng thái) và mục "Hiện trạng" trong `README.md` gốc nếu kết luận của dự án thay đổi.
+8. **Cập nhật định hướng trước, rồi mới tới mục lục.** Trong `docs/DINH_HUONG.md`: sửa "Điều đã chắc" (dữ kiện mới hoặc bị bác), "Giả thuyết đang mở", trạng thái của bước trong "Lộ trình", và thêm một dòng vào "Nhật ký quyết định". Sau đó sửa `docs/THU_NGHIEM.md` (một dòng: mục tiêu, kết quả chính, trạng thái) và mục "Hiện trạng" trong `README.md` gốc nếu kết luận của dự án thay đổi. Chưa xong bước này thì chưa được bắt đầu thử nghiệm kế tiếp.
 9. **Commit riêng** cho thử nghiệm đó khi người dùng yêu cầu.
 
 ## 5. Quy tắc đo và diễn giải

@@ -21,7 +21,7 @@ Dữ liệu chính là PrimeVul (564 cặp test "bản lỗi / bản vá", toàn
 
 Tóm lại: định vị dòng có kết quả dương đã qua đối chứng; phán quyết mức hàm bằng mô hình nhỏ và nhãn 0/1 đã thử nhiều cách và đều chưa vượt mốc; phép đo cho thấy bài toán vẫn còn chỗ, nhất là với lỗi "thấy tại chỗ".
 
-**Việc đang chờ quyết định:** (a) chấm ModernBERT (5a) và đầu dò (5e) trên 148 cặp sau mốc kiến thức để có đủ một bảng so; hoặc (b) bắt đầu hướng "chưng cất lập luận" từ LLM mạnh (mới là đề xuất, chưa có số nào của dự án ủng hộ). Xem mục "Hạn chế và điều chưa kiểm" của [5g](experiments/exp5_line_labels/thu_nghiem/5g_cham_mu_llm_manh/README.md).
+**Đi tiếp thế nào:** đích đến, điều đã chắc, giả thuyết đang mở, lộ trình kèm cổng và nhật ký quyết định nằm ở [docs/DINH_HUONG.md](docs/DINH_HUONG.md). Đó là file để dựa vào khi quyết định chạy gì và dừng khi nào. Hiện đang chờ chọn giữa bước B1 (chấm các mô hình sẵn có trên 148 cặp sau mốc kiến thức) và bước C (thí điểm chưng cất lập luận).
 
 ## Các thử nghiệm
 
@@ -47,6 +47,7 @@ Danh sách đầy đủ kèm trạng thái: [docs/THU_NGHIEM.md](docs/THU_NGHIEM
 README.md            file này: mô tả cả dự án
 AGENTS.md            quy tắc làm việc cho người và tác tử AI
 docs/
+  DINH_HUONG.md      la bàn: đích đến, dữ kiện, giả thuyết, lộ trình, quyết định
   THU_NGHIEM.md      mục lục mọi thử nghiệm
   BO_DO.md           các chỉ số và cách báo cáo
   SO_CU.md           sổ ngân sách Colab
@@ -63,7 +64,7 @@ Mỗi thử nghiệm 5a–5g có `README.md` (câu hỏi, kết quả, kết lu�
 
 ## Bắt đầu
 
-- **Đọc theo thứ tự:** file này → [docs/THU_NGHIEM.md](docs/THU_NGHIEM.md) → [docs/BO_DO.md](docs/BO_DO.md) → README của thử nghiệm cần xem.
+- **Đọc theo thứ tự:** file này → [docs/DINH_HUONG.md](docs/DINH_HUONG.md) → [docs/THU_NGHIEM.md](docs/THU_NGHIEM.md) → [docs/BO_DO.md](docs/BO_DO.md) → README của thử nghiệm cần xem.
 - **Chạy bộ test** (máy cá nhân, không cần GPU):
   ```
   python -m unittest discover -s experiments/exp5_line_labels -p "test_*.py"
@@ -74,4 +75,4 @@ Mỗi thử nghiệm 5a–5g có `README.md` (câu hỏi, kết quả, kết lu�
 
 ## Quy tắc làm việc
 
-Cách đặt cổng trước khi chạy, cách đo, nơi lưu kết quả, cách dùng Colab và cách viết tài liệu nằm ở [AGENTS.md](AGENTS.md). Đó là nguồn duy nhất; skill của Claude và rule của Antigravity chỉ trỏ về đó.
+Tài liệu của dự án là định hướng chứ không chỉ là mô tả: thử nghiệm chạy theo lộ trình đã ghi, và kết quả về thì sửa tài liệu trước. Cách đặt cổng trước khi chạy, cách đo, nơi lưu kết quả, cách dùng Colab và cách viết tài liệu nằm ở [AGENTS.md](AGENTS.md). Đó là nguồn duy nhất; skill của Claude và rule của Antigravity chỉ trỏ về đó.
