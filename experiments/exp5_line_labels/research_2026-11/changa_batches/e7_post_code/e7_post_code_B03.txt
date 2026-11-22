@@ -1,0 +1,1003 @@
+BATCH e7_post_code_B03: 9 functions. IDs in order: D9604, D4017, D1618, D9736, D7453, D2701, D6083, D6422, D7459
+
+===== FUNCTION D9604 =====
+    1| int
+    2| http_header_recv(struct netbuf *nb)
+    3| {
+    4| 	struct connection	*c;
+    5| 	size_t			len;
+    6| 	struct http_header	*hdr;
+    7| 	struct http_request	*req;
+    8| 	u_int8_t		*end_headers;
+    9| 	int			h, i, v, skip, l;
+   10| 	char			*headers[HTTP_REQ_HEADER_MAX];
+   11| 	char			*value, *host, *request[4], *hbuf;
+   12| 
+   13| 	c = nb->owner;
+   14| 
+   15| 	if (nb->s_off < 4)
+   16| 		return (KORE_RESULT_OK);
+   17| 
+   18| 	if (!isalpha(nb->buf[0])) {
+   19| 		http_error_response(c, HTTP_STATUS_BAD_REQUEST);
+   20| 		return (KORE_RESULT_ERROR);
+   21| 	}
+   22| 
+   23| 	skip = 4;
+   24| 	end_headers = kore_mem_find(nb->buf, nb->s_off, "\r\n\r\n", 4);
+   25| 	if (end_headers == NULL) {
+   26| 		end_headers = kore_mem_find(nb->buf, nb->s_off, "\n\n", 2);
+   27| 		if (end_headers == NULL) {
+   28| 			if (nb->s_off == http_header_max) {
+   29| 				http_error_response(c,
+   30| 				    HTTP_STATUS_REQUEST_ENTITY_TOO_LARGE);
+   31| 				return (KORE_RESULT_ERROR);
+   32| 			}
+   33| 			return (KORE_RESULT_OK);
+   34| 		}
+   35| 		skip = 2;
+   36| 	}
+   37| 
+   38| 	*end_headers = '\0';
+   39| 	end_headers += skip;
+   40| 	len = end_headers - nb->buf;
+   41| 	hbuf = (char *)nb->buf;
+   42| 
+   43| 	h = kore_split_string(hbuf, "\r\n", headers, HTTP_REQ_HEADER_MAX);
+   44| 	if (h < 2) {
+   45| 		http_error_response(c, HTTP_STATUS_BAD_REQUEST);
+   46| 		return (KORE_RESULT_OK);
+   47| 	}
+   48| 
+   49| 	v = kore_split_string(headers[0], " ", request, 4);
+   50| 	if (v != 3) {
+   51| 		http_error_response(c, HTTP_STATUS_BAD_REQUEST);
+   52| 		return (KORE_RESULT_OK);
+   53| 	}
+   54| 
+   55| 	skip = 0;
+   56| 	host = NULL;
+   57| 	for (i = 0; i < h; i++) {
+   58| 		if (strncasecmp(headers[i], "host", 4))
+   59| 			continue;
+   60| 
+   61| 		if ((host = http_validate_header(headers[i])) == NULL) {
+   62| 			http_error_response(c, HTTP_STATUS_BAD_REQUEST);
+   63| 			return (KORE_RESULT_OK);
+   64| 		}
+   65| 
+   66| 		if (*host == '\0') {
+   67| 			http_error_response(c, HTTP_STATUS_BAD_REQUEST);
+   68| 			return (KORE_RESULT_OK);
+   69| 		}
+   70| 
+   71| 		skip = i;
+   72| 		break;
+   73| 	}
+   74| 
+   75| 	if (host == NULL) {
+   76| 		http_error_response(c, HTTP_STATUS_BAD_REQUEST);
+   77| 		return (KORE_RESULT_OK);
+   78| 	}
+   79| 
+   80| 	req = http_request_new(c, host, request[0], request[1], request[2]);
+   81| 	if (req == NULL)
+   82| 		return (KORE_RESULT_OK);
+   83| 
+   84| 	/* take full ownership of the buffer. */
+   85| 	req->headers = nb->buf;
+   86| 	nb->buf = NULL;
+   87| 	nb->m_len = 0;
+   88| 
+   89| 	for (i = 1; i < h; i++) {
+   90| 		if (i == skip)
+   91| 			continue;
+   92| 
+   93| 		if ((value = http_validate_header(headers[i])) == NULL) {
+   94| 			req->flags |= HTTP_REQUEST_DELETE;
+   95| 			http_error_response(c, HTTP_STATUS_BAD_REQUEST);
+   96| 			return (KORE_RESULT_OK);
+   97| 		}
+   98| 
+   99| 		if (*value == '\0') {
+  100| 			req->flags |= HTTP_REQUEST_DELETE;
+  101| 			http_error_response(c, HTTP_STATUS_BAD_REQUEST);
+  102| 			return (KORE_RESULT_OK);
+  103| 		}
+  104| 
+  105| 		hdr = kore_pool_get(&http_header_pool);
+  106| 		hdr->header = headers[i];
+  107| 		hdr->value = value;
+  108| 		TAILQ_INSERT_TAIL(&(req->req_headers), hdr, list);
+  109| 
+  110| 		if (req->agent == NULL &&
+  111| 		    !strcasecmp(hdr->header, "user-agent"))
+  112| 			req->agent = hdr->value;
+  113| 
+  114| 		if (req->referer == NULL &&
+  115| 		    !strcasecmp(hdr->header, "referer"))
+  116| 			req->referer = hdr->value;
+  117| 	}
+  118| 
+  119| 	if (req->flags & HTTP_REQUEST_EXPECT_BODY) {
+  120| 		if (http_body_max == 0) {
+  121| 			req->flags |= HTTP_REQUEST_DELETE;
+  122| 			http_error_response(req->owner,
+  123| 			    HTTP_STATUS_METHOD_NOT_ALLOWED);
+  124| 			return (KORE_RESULT_OK);
+  125| 		}
+  126| 
+  127| 		if (!http_request_header_uint64(req, "content-length",
+  128| 		    &req->content_length)) {
+  129| 			if (req->method == HTTP_METHOD_DELETE) {
+  130| 				req->flags |= HTTP_REQUEST_COMPLETE;
+  131| 				return (KORE_RESULT_OK);
+  132| 			}
+  133| 
+  134| 			req->flags |= HTTP_REQUEST_DELETE;
+  135| 			http_error_response(req->owner,
+  136| 			    HTTP_STATUS_LENGTH_REQUIRED);
+  137| 			return (KORE_RESULT_OK);
+  138| 		}
+  139| 
+  140| 		if (req->content_length == 0) {
+  141| 			c->http_timeout = 0;
+  142| 			req->flags |= HTTP_REQUEST_COMPLETE;
+  143| 			req->flags &= ~HTTP_REQUEST_EXPECT_BODY;
+  144| 			return (KORE_RESULT_OK);
+  145| 		}
+  146| 
+  147| 		if (req->content_length > http_body_max) {
+  148| 			req->flags |= HTTP_REQUEST_DELETE;
+  149| 			http_error_response(req->owner,
+  150| 			    HTTP_STATUS_REQUEST_ENTITY_TOO_LARGE);
+  151| 			return (KORE_RESULT_OK);
+  152| 		}
+  153| 
+  154| 		req->http_body_length = req->content_length;
+  155| 
+  156| 		if (req->rt->on_body_chunk == NULL &&
+  157| 		    http_body_disk_offload > 0 &&
+  158| 		    req->content_length > http_body_disk_offload) {
+  159| 			req->http_body_path = kore_pool_get(&http_body_path);
+  160| 			l = snprintf(req->http_body_path, HTTP_BODY_PATH_MAX,
+  161| 			    "%s/http_body.XXXXXX", http_body_disk_path);
+  162| 			if (l == -1 || (size_t)l >= HTTP_BODY_PATH_MAX) {
+  163| 				req->flags |= HTTP_REQUEST_DELETE;
+  164| 				http_error_response(req->owner,
+  165| 				    HTTP_STATUS_INTERNAL_ERROR);
+  166| 				return (KORE_RESULT_ERROR);
+  167| 			}
+  168| 
+  169| 			req->http_body = NULL;
+  170| 			req->http_body_fd = mkstemp(req->http_body_path);
+  171| 			if (req->http_body_fd == -1) {
+  172| 				req->flags |= HTTP_REQUEST_DELETE;
+  173| 				http_error_response(req->owner,
+  174| 				    HTTP_STATUS_INTERNAL_ERROR);
+  175| 				return (KORE_RESULT_OK);
+  176| 			}
+  177| 		} else if (req->rt->on_body_chunk == NULL) {
+  178| 			req->http_body_fd = -1;
+  179| 			req->http_body = kore_buf_alloc(req->content_length);
+  180| 		}
+  181| 
+  182| 		SHA256Init(&req->hashctx);
+  183| 		c->http_timeout = http_body_timeout * 1000;
+  184| 
+  185| 		if (!http_body_update(req, end_headers, nb->s_off - len)) {
+  186| 			req->flags |= HTTP_REQUEST_DELETE;
+  187| 			http_error_response(req->owner,
+  188| 			    HTTP_STATUS_INTERNAL_ERROR);
+  189| 			return (KORE_RESULT_OK);
+  190| 		}
+  191| 	} else {
+  192| 		c->http_timeout = 0;
+  193| 	}
+  194| 
+  195| 	if (req->rt->on_headers != NULL) {
+  196| 		if (!kore_runtime_http_request(req->rt->on_headers, req)) {
+  197| 			req->flags |= HTTP_REQUEST_DELETE;
+  198| 			return (KORE_RESULT_OK);
+  199| 		}
+  200| 	}
+  201| 
+  202| 	return (KORE_RESULT_OK);
+  203| }
+===== END OF D9604 =====
+
+===== FUNCTION D4017 =====
+    1| void common_chat_peg_mapper::map(const common_peg_ast_node & node) {
+    2|     // Handle reasoning/content tags
+    3|     bool is_reasoning = node.tag == common_chat_peg_builder::REASONING;
+    4|     bool is_content   = node.tag == common_chat_peg_builder::CONTENT;
+    5| 
+    6|     if (is_reasoning) { // GPT OSS can have more than 1 reasoning block, so concatenate here
+    7|         result.reasoning_content += node.sanitized_text();
+    8|     }
+    9| 
+   10|     if (is_content) {
+   11|         // Concatenate content from multiple content nodes (e.g., when reasoning markers
+   12|         // are preserved before content markers in reasoning_format=NONE mode)
+   13|         result.content += node.sanitized_text();
+   14|     }
+   15| 
+   16|     // Handle tool-related tags (supporting both JSON and tagged formats)
+   17|     bool is_tool_open  = node.tag == common_chat_peg_builder::TOOL_OPEN;
+   18|     bool is_tool_close = node.tag == common_chat_peg_builder::TOOL_CLOSE;
+   19|     bool is_tool_name  = node.tag == common_chat_peg_builder::TOOL_NAME;
+   20|     bool is_tool_id    = node.tag == common_chat_peg_builder::TOOL_ID;
+   21|     bool is_tool_args  = node.tag == common_chat_peg_builder::TOOL_ARGS;
+   22|     bool is_arg_open   = node.tag == common_chat_peg_builder::TOOL_ARG_OPEN;
+   23|     bool is_arg_close  = node.tag == common_chat_peg_builder::TOOL_ARG_CLOSE;
+   24|     bool is_arg_name         = node.tag == common_chat_peg_builder::TOOL_ARG_NAME;
+   25|     bool is_arg_value        = node.tag == common_chat_peg_builder::TOOL_ARG_VALUE;
+   26|     bool is_arg_string_value = node.tag == common_chat_peg_builder::TOOL_ARG_STRING_VALUE;
+   27| 
+   28|     if (is_tool_open) {
+   29|         pending_tool_call     = common_chat_tool_call();
+   30|         current_tool          = &pending_tool_call.value();
+   31|         arg_count             = 0;
+   32|         args_buffer.clear();
+   33|         closing_quote_pending = false;
+   34|     }
+   35| 
+   36|     if (is_tool_id && current_tool) {
+   37|         auto text = trim_trailing_space(node.text);
+   38|         if (text.size() >= 2 && text.front() == '"' && text.back() == '"') {
+   39|             text = text.substr(1, text.size() - 2);
+   40|         }
+   41|         current_tool->id = std::string(text);
+   42|     }
+   43| 
+   44|     if (is_tool_name && current_tool) {
+   45|         current_tool->name = std::string(trim_trailing_space(node.text));
+   46|         // Now that we have the name, populate the arguments from the buffer
+   47|         if (!args_buffer.empty()) {
+   48|             current_tool->arguments = args_buffer;
+   49|             args_buffer.clear();
+   50|         } else if (current_tool->arguments.empty()) {
+   51|             current_tool->arguments = "{";
+   52|         }
+   53|         // Add the tool call to results so streaming can see it
+   54|         if (pending_tool_call.has_value()) {
+   55|             result.tool_calls.push_back(pending_tool_call.value());
+   56|             pending_tool_call.reset();
+   57|             current_tool = &result.tool_calls.back();
+   58|         }
+   59|     }
+   60| 
+   61|     if (is_tool_args && current_tool) {
+   62|         // For JSON format: arguments come as a complete JSON object
+   63|         // For tagged format: built up from individual arg_name/arg_value nodes
+   64|         auto text = trim_trailing_space(node.text);
+   65|         if (!text.empty() && text.front() == '{') {
+   66|             args_target() = std::string(text);
+   67|         }
+   68|     }
+   69| 
+   70|     if (is_arg_open) {
+   71|         closing_quote_pending = false;
+   72|     }
+   73| 
+   74|     if (is_arg_name && current_tool) {
+   75|         std::string arg_entry;
+   76|         if (arg_count > 0) {
+   77|             arg_entry = ",";
+   78|         }
+   79|         arg_entry += ordered_json(trim(node.text)).dump() + ":";
+   80|         ++arg_count;
+   81| 
+   82|         auto & target = args_target();
+   83|         if (target.empty()) {
+   84|             target = "{";
+   85|         }
+   86|         target += arg_entry;
+   87|     }
+   88| 
+   89|     if ((is_arg_value || is_arg_string_value) && current_tool) {
+   90|         std::string value_content = std::string(node.text);
+   91| 
+   92|         std::string value_to_add;
+   93|         if (value_content.empty() && is_arg_string_value) {
+   94|             // Empty string value - arg_close will add the closing quote
+   95|             value_to_add          = "\"";
+   96|             closing_quote_pending = true;
+   97|         } else if (!value_content.empty() && is_arg_string_value) {
+   98|             // Schema declares this as string type - always treat as literal string value
+   99|             if (!closing_quote_pending) {
+  100|                 value_to_add          = "\"";
+  101|                 closing_quote_pending = true;
+  102|             }
+  103|             value_to_add += escape_json_string_inner(value_content);
+  104|         } else if (!value_content.empty()) {
+  105|             // Pythonic scalars/containers -> JSON.
+  106|             value_to_add += normalize_container_value(value_content);
+  107|         }
+  108| 
+  109|         args_target() += value_to_add;
+  110|     }
+  111| 
+  112|     if (is_arg_close && current_tool) {
+  113|         if (closing_quote_pending) {
+  114|             args_target() += "\"";
+  115|             closing_quote_pending = false;
+  116|         }
+  117|     }
+  118| 
+  119|     if (is_tool_close && current_tool) {
+  120|         // Flush buffer to arguments if tool name was never seen
+  121|         if (current_tool->name.empty() && !args_buffer.empty()) {
+  122|             current_tool->arguments = args_buffer;
+  123|             args_buffer.clear();
+  124|         }
+  125|         // Close any pending string quote
+  126|         if (closing_quote_pending) {
+  127|             current_tool->arguments += "\"";
+  128|             closing_quote_pending = false;
+  129|         }
+  130|         // Close any unclosed braces (accounts for nested objects)
+  131|         for (int d = json_brace_depth(current_tool->arguments); d > 0; d--) {
+  132|             current_tool->arguments += "}";
+  133|         }
+  134|         // Add tool call to results if named; otherwise discard
+  135|         if (pending_tool_call.has_value()) {
+  136|             if (!current_tool->name.empty()) {
+  137|                 result.tool_calls.push_back(pending_tool_call.value());
+  138|             }
+  139|             pending_tool_call.reset();
+  140|         }
+  141|     }
+  142| }
+===== END OF D4017 =====
+
+===== FUNCTION D1618 =====
+   1| static inline bool rtio_vrfy_sqe(struct rtio_sqe *sqe)
+   2| {
+   3| 	if (sqe->iodev != NULL) {
+   4| 		if (K_SYSCALL_OBJ(sqe->iodev, K_OBJ_RTIO_IODEV)) {
+   5| 			return false;
+   6| 		}
+   7| 	}
+   8| 
+   9| 	bool valid_sqe = true;
+  10| 
+  11| 	switch (sqe->op) {
+  12| 	case RTIO_OP_NOP:
+  13| 		break;
+  14| 	case RTIO_OP_TX:
+  15| 		valid_sqe &= !K_SYSCALL_MEMORY(sqe->tx.buf, sqe->tx.buf_len, false);
+  16| 		break;
+  17| 	case RTIO_OP_RX:
+  18| 		if ((sqe->flags & RTIO_SQE_MEMPOOL_BUFFER) == 0) {
+  19| 			valid_sqe &= !K_SYSCALL_MEMORY(sqe->rx.buf, sqe->rx.buf_len, true);
+  20| 		}
+  21| 		break;
+  22| 	case RTIO_OP_TINY_TX:
+  23| 		break;
+  24| 
+  25| #ifdef CONFIG_RTIO_OP_DELAY
+  26| 	case RTIO_OP_DELAY:
+  27| 		/* Carries only a timeout value and opaque userdata; the iodev (the
+  28| 		 * shared timeout iodev) is validated by the K_SYSCALL_OBJ check above.
+  29| 		 */
+  30| 		break;
+  31| #endif
+  32| 	case RTIO_OP_TXRX:
+  33| 		valid_sqe &= !K_SYSCALL_MEMORY(sqe->txrx.tx_buf, sqe->txrx.buf_len, false);
+  34| 		valid_sqe &= !K_SYSCALL_MEMORY(sqe->txrx.rx_buf, sqe->txrx.buf_len, true);
+  35| 		break;
+  36| 	default:
+  37| 		/* RTIO OP must be known and allowable from user mode
+  38| 		 * otherwise it is invalid
+  39| 		 */
+  40| 		valid_sqe = false;
+  41| 	}
+  42| 
+  43| 	return valid_sqe;
+  44| }
+===== END OF D1618 =====
+
+===== FUNCTION D9736 =====
+    1| static void
+    2| ms_kill(struct MsgBuf *msgbuf_p, struct Client *client_p, struct Client *source_p, int parc, const char *parv[])
+    3| {
+    4| 	struct Client *target_p;
+    5| 	const char *user;
+    6| 	const char *reason;
+    7| 	char default_reason[] = "<No reason given>";
+    8| 	const char *path;
+    9| 
+   10| 	*buf = '\0';
+   11| 
+   12| 	user = parv[1];
+   13| 
+   14| 	if(EmptyString(parv[2]))
+   15| 	{
+   16| 		reason = default_reason;
+   17| 
+   18| 		/* hyb6 takes the nick of the killer from the path *sigh* --fl_ */
+   19| 		path = source_p->name;
+   20| 	}
+   21| 	else
+   22| 	{
+   23| 		char *s = LOCAL_COPY(parv[2]), *t;
+   24| 		t = strchr(s, ' ');
+   25| 
+   26| 		if(t)
+   27| 		{
+   28| 			*t = '\0';
+   29| 			t++;
+   30| 
+   31| 			if(strlen(t) > (size_t) KILLLEN)
+   32| 				t[KILLLEN] = '\0';
+   33| 
+   34| 			reason = t;
+   35| 		}
+   36| 		else
+   37| 			reason = default_reason;
+   38| 
+   39| 		path = s;
+   40| 	}
+   41| 
+   42| 	if((target_p = find_person(user)) == NULL)
+   43| 	{
+   44| 		/*
+   45| 		 * If the user has recently changed nick, but only if its
+   46| 		 * not an uid, automatically rewrite the KILL for this new nickname.
+   47| 		 * --this keeps servers in synch when nick change and kill collide
+   48| 		 */
+   49| 		if(IsDigit(*user) || (!(target_p = whowas_get_history(user, (long) KILLCHASETIMELIMIT))))
+   50| 		{
+   51| 			sendto_one_numeric(source_p, ERR_NOSUCHNICK,
+   52| 					   form_str(ERR_NOSUCHNICK), IsDigit(*user) ? "*" : user);
+   53| 			return;
+   54| 		}
+   55| 		sendto_one_notice(source_p, ":KILL changed from %s to %s", user, target_p->name);
+   56| 	}
+   57| 
+   58| 	if(IsServer(target_p) || IsMe(target_p))
+   59| 	{
+   60| 		sendto_one_numeric(source_p, ERR_CANTKILLSERVER, form_str(ERR_CANTKILLSERVER));
+   61| 		return;
+   62| 	}
+   63| 
+   64| 	if(MyConnect(target_p))
+   65| 	{
+   66| 		if(IsServer(source_p))
+   67| 		{
+   68| 			sendto_one(target_p, ":%s KILL %s :%s",
+   69| 				   source_p->name, target_p->name, reason);
+   70| 		}
+   71| 		else
+   72| 			sendto_one(target_p, ":%s!%s@%s KILL %s :%s",
+   73| 				   source_p->name, source_p->username, source_p->host,
+   74| 				   target_p->name, reason);
+   75| 	}
+   76| 
+   77| 	/* Be warned, this message must be From %s, or it confuses clients
+   78| 	 * so dont change it to From: or the case or anything! -- fl -- db */
+   79| 	/* path must contain at least 2 !'s, or bitchx falsely declares it
+   80| 	 * local --fl
+   81| 	 */
+   82| 	if(IsOper(source_p))	/* send it normally */
+   83| 	{
+   84| 		sendto_realops_snomask(IsService(source_p) ? SNO_SKILL : SNO_GENERAL, L_ALL,
+   85| 				     "Received KILL message for %s!%s@%s. From %s Path: %s!%s!%s!%s %s",
+   86| 				     target_p->name, target_p->username, target_p->orighost, source_p->name,
+   87| 				     source_p->servptr->name, source_p->host, source_p->username,
+   88| 				     source_p->name, reason);
+   89| 
+   90| 		ilog(L_KILL, "%c %s %s!%s@%s %s %s",
+   91| 		     MyConnect(target_p) ? 'O' : 'R', get_oper_name(source_p),
+   92| 		     target_p->name, target_p->username, target_p->host,
+   93| 		     target_p->servptr->name, reason);
+   94| 	}
+   95| 	else
+   96| 	{
+   97| 		sendto_realops_snomask(SNO_SKILL, L_ALL,
+   98| 				     "Received KILL message for %s!%s@%s. From %s %s",
+   99| 				     target_p->name, target_p->username, target_p->orighost,
+  100| 				     source_p->name, reason);
+  101| 
+  102| 		ilog(L_KILL, "S %s %s!%s@%s %s %s",
+  103| 		     source_p->name, target_p->name, target_p->username,
+  104| 		     target_p->host, target_p->servptr->name, reason);
+  105| 	}
+  106| 
+  107| 	relay_kill(client_p, source_p, target_p, path, reason);
+  108| 
+  109| 	/* FLAGS_KILLED prevents a quit being sent out */
+  110| 	target_p->flags |= FLAGS_KILLED;
+  111| 
+  112| 	sprintf(buf, "Killed (%s %s)", source_p->name, reason);
+  113| 
+  114| 	exit_client(client_p, target_p, source_p, buf);
+  115| }
+===== END OF D9736 =====
+
+===== FUNCTION D7453 =====
+    1| static int decode_frame(AVCodecContext *avctx, AVFrame *picture,
+    2|                         int *got_frame, AVPacket *avpkt)
+    3| {
+    4|     int ret;
+    5|     uint8_t *ptr;
+    6|     const uint8_t *ptr_data;
+    7|     int index_out, c, y, x, p;
+    8|     uint8_t eq_channel[4] = {2,0,1,3};/* RGBA -> GBRA channel order */
+    9|     uint8_t plane_number;
+   10| 
+   11|     PSDContext *s = avctx->priv_data;
+   12|     s->avctx            = avctx;
+   13|     s->channel_count    = 0;
+   14|     s->channel_depth    = 0;
+   15|     s->primary_channels = 0;
+   16|     s->tmp              = NULL;
+   17|     s->line_size        = 0;
+   18|     s->layer_count      = 0;
+   19| 
+   20|     bytestream2_init(&s->gb, avpkt->data, avpkt->size);
+   21| 
+   22|     if ((ret = decode_header(s)) < 0)
+   23|         return ret;
+   24| 
+   25|     s->pixel_size = s->channel_depth >> 3;/* in byte */
+   26|     s->line_size = s->width * s->pixel_size;
+   27| 
+   28|     switch (s->color_mode) {
+   29|     case PSD_BITMAP:
+   30|         if (s->channel_depth != 1 || s->channel_count < 1) {
+   31|             av_log(s->avctx, AV_LOG_ERROR,
+   32|                     "Invalid bitmap file (channel_depth %d, channel_count %d)\n",
+   33|                     s->channel_depth, s->channel_count);
+   34|             return AVERROR_INVALIDDATA;
+   35|         }
+   36|         s->line_size = s->width + 7 >> 3;
+   37|         s->primary_channels = 1;
+   38|         avctx->pix_fmt = AV_PIX_FMT_MONOWHITE;
+   39|         break;
+   40|     case PSD_INDEXED:
+   41|         if (s->channel_depth != 8 || s->channel_count < 1) {
+   42|             av_log(s->avctx, AV_LOG_ERROR,
+   43|                    "Invalid indexed file (channel_depth %d, channel_count %d)\n",
+   44|                    s->channel_depth, s->channel_count);
+   45|             return AVERROR_INVALIDDATA;
+   46|         }
+   47|         s->primary_channels = 1;
+   48|         avctx->pix_fmt = AV_PIX_FMT_PAL8;
+   49|         break;
+   50|     case PSD_CMYK:
+   51|         if (s->layer_count < 0 && s->channel_count >= 5) {
+   52|             if (s->channel_depth == 8) {
+   53|                 avctx->pix_fmt = AV_PIX_FMT_GBRAP;
+   54|             } else if (s->channel_depth == 16) {
+   55|                 avctx->pix_fmt = AV_PIX_FMT_GBRAP16BE;
+   56|             } else {
+   57|                 avpriv_report_missing_feature(avctx, "channel depth %d for cmyk", s->channel_depth);
+   58|                 return AVERROR_PATCHWELCOME;
+   59|             }
+   60|             s->primary_channels = 5;
+   61|         } else if (s->channel_count >= 4) {
+   62|             if (s->channel_depth == 8) {
+   63|                 avctx->pix_fmt = AV_PIX_FMT_GBRP;
+   64|             } else if (s->channel_depth == 16) {
+   65|                 avctx->pix_fmt = AV_PIX_FMT_GBRP16BE;
+   66|             } else {
+   67|                 avpriv_report_missing_feature(avctx, "channel depth %d for cmyk", s->channel_depth);
+   68|                 return AVERROR_PATCHWELCOME;
+   69|             }
+   70|             s->primary_channels = 4;
+   71|         } else {
+   72|             av_log(s->avctx, AV_LOG_ERROR,
+   73|                    "Invalid cmyk file (channel_count %d)\n",
+   74|                    s->channel_count);
+   75|             return AVERROR_INVALIDDATA;
+   76|         }
+   77|         break;
+   78|     case PSD_RGB:
+   79|         if (s->layer_count < 0 && s->channel_count >= 4) {
+   80|             if (s->channel_depth == 8) {
+   81|                 avctx->pix_fmt = AV_PIX_FMT_GBRAP;
+   82|             } else if (s->channel_depth == 16) {
+   83|                 avctx->pix_fmt = AV_PIX_FMT_GBRAP16BE;
+   84|             } else {
+   85|                 avpriv_report_missing_feature(avctx, "channel depth %d for rgb", s->channel_depth);
+   86|                 return AVERROR_PATCHWELCOME;
+   87|             }
+   88|             s->primary_channels = 4;
+   89|         } else if (s->channel_count >= 3) {
+   90|             if (s->channel_depth == 8) {
+   91|                 avctx->pix_fmt = AV_PIX_FMT_GBRP;
+   92|             } else if (s->channel_depth == 16) {
+   93|                 avctx->pix_fmt = AV_PIX_FMT_GBRP16BE;
+   94|             } else {
+   95|                 avpriv_report_missing_feature(avctx, "channel depth %d for rgb", s->channel_depth);
+   96|                 return AVERROR_PATCHWELCOME;
+   97|             }
+   98|             s->primary_channels = 3;
+   99|         } else {
+  100|             av_log(s->avctx, AV_LOG_ERROR,
+  101|                    "Invalid rgb file (channel_count %d)\n",
+  102|                    s->channel_count);
+  103|             return AVERROR_INVALIDDATA;
+  104|         }
+  105|         break;
+  106|     case PSD_DUOTONE:
+  107|         av_log(avctx, AV_LOG_WARNING, "ignoring unknown duotone specification.\n");
+  108|         av_fallthrough;
+  109|     case PSD_GRAYSCALE:
+  110|         if (s->layer_count < 0 && s->channel_count >= 2) {
+  111|             if (s->channel_depth == 8) {
+  112|                 avctx->pix_fmt = AV_PIX_FMT_YA8;
+  113|             } else if (s->channel_depth == 16) {
+  114|                 avctx->pix_fmt = AV_PIX_FMT_YA16BE;
+  115|             } else {
+  116|                 avpriv_report_missing_feature(avctx, "channel depth %d for grayscale", s->channel_depth);
+  117|                 return AVERROR_PATCHWELCOME;
+  118|             }
+  119|             s->primary_channels = 2;
+  120|         } else if (s->channel_count >= 1) {
+  121|             if (s->channel_depth == 8) {
+  122|                 avctx->pix_fmt = AV_PIX_FMT_GRAY8;
+  123|             } else if (s->channel_depth == 16) {
+  124|                 avctx->pix_fmt = AV_PIX_FMT_GRAY16BE;
+  125|             } else if (s->channel_depth == 32) {
+  126|                 avctx->pix_fmt = AV_PIX_FMT_GRAYF32BE;
+  127|             } else {
+  128|                 avpriv_report_missing_feature(avctx, "channel depth %d for grayscale", s->channel_depth);
+  129|                 return AVERROR_PATCHWELCOME;
+  130|             }
+  131|             s->primary_channels = 1;
+  132|         } else {
+  133|             av_log(s->avctx, AV_LOG_ERROR,
+  134|                    "Invalid grayscale file (channel_count %d)\n",
+  135|                    s->channel_count);
+  136|             return AVERROR_INVALIDDATA;
+  137|         }
+  138|         break;
+  139|     default:
+  140|         avpriv_report_missing_feature(avctx, "color mode %d", s->color_mode);
+  141|         return AVERROR_PATCHWELCOME;
+  142|     }
+  143| 
+  144|     s->uncompressed_size = s->line_size * s->height * s->channel_count;
+  145| 
+  146|     /* decode picture if need */
+  147|     if (s->compression == PSD_RLE) {
+  148|         s->tmp = av_malloc(s->uncompressed_size);
+  149|         if (!s->tmp)
+  150|             return AVERROR(ENOMEM);
+  151| 
+  152|         ret = decode_rle(s);
+  153| 
+  154|         if (ret < 0) {
+  155|             av_freep(&s->tmp);
+  156|             return ret;
+  157|         }
+  158| 
+  159|         ptr_data = s->tmp;
+  160|     } else {
+  161|         if (bytestream2_get_bytes_left(&s->gb) < s->uncompressed_size) {
+  162|             av_log(s->avctx, AV_LOG_ERROR, "Not enough data for raw image data section.\n");
+  163|             return AVERROR_INVALIDDATA;
+  164|         }
+  165|         ptr_data = s->gb.buffer;
+  166|     }
+  167| 
+  168|     if ((ret = ff_get_buffer(avctx, picture, 0)) < 0)
+  169|         return ret;
+  170| 
+  171|     /* Store data */
+  172|     if ((avctx->pix_fmt == AV_PIX_FMT_YA8)||(avctx->pix_fmt == AV_PIX_FMT_YA16BE)){/* Interleaved */
+  173|         ptr = picture->data[0];
+  174|         for (c = 0; c < 2; c++) {
+  175|             for (y = 0; y < s->height; y++) {
+  176|                 for (x = 0; x < s->width; x++) {
+  177|                     index_out = y * picture->linesize[0] + x * 2 * s->pixel_size + c * s->pixel_size;
+  178|                     for (p = 0; p < s->pixel_size; p++) {
+  179|                         ptr[index_out + p] = *ptr_data;
+  180|                         ptr_data ++;
+  181|                     }
+  182|                 }
+  183|             }
+  184|         }
+  185|     } else if (s->color_mode == PSD_CMYK) {
+  186|         uint8_t *dst[4] = { picture->data[0], picture->data[1], picture->data[2], picture->data[3] };
+  187|         const uint8_t *src[5] = { ptr_data };
+  188|         src[1] = src[0] + s->line_size * s->height;
+  189|         src[2] = src[1] + s->line_size * s->height;
+  190|         src[3] = src[2] + s->line_size * s->height;
+  191|         src[4] = src[3] + s->line_size * s->height;
+  192|         if (s->channel_depth == 8) {
+  193|             for (y = 0; y < s->height; y++) {
+  194|                 for (x = 0; x < s->width; x++) {
+  195|                     int k = src[3][x];
+  196|                     int r = src[0][x] * k;
+  197|                     int g = src[1][x] * k;
+  198|                     int b = src[2][x] * k;
+  199|                     dst[0][x] = g * 257 >> 16;
+  200|                     dst[1][x] = b * 257 >> 16;
+  201|                     dst[2][x] = r * 257 >> 16;
+  202|                 }
+  203|                 dst[0] += picture->linesize[0];
+  204|                 dst[1] += picture->linesize[1];
+  205|                 dst[2] += picture->linesize[2];
+  206|                 src[0] += s->line_size;
+  207|                 src[1] += s->line_size;
+  208|                 src[2] += s->line_size;
+  209|                 src[3] += s->line_size;
+  210|             }
+  211|             if (avctx->pix_fmt == AV_PIX_FMT_GBRAP) {
+  212|                 for (y = 0; y < s->height; y++) {
+  213|                     memcpy(dst[3], src[4], s->line_size);
+  214|                     src[4] += s->line_size;
+  215|                     dst[3] += picture->linesize[3];
+  216|                 }
+  217|             }
+  218|         } else {
+  219|             for (y = 0; y < s->height; y++) {
+  220|                 for (x = 0; x < s->width; x++) {
+  221|                     int64_t k = AV_RB16(&src[3][x * 2]);
+  222|                     int64_t r = AV_RB16(&src[0][x * 2]) * k;
+  223|                     int64_t g = AV_RB16(&src[1][x * 2]) * k;
+  224|                     int64_t b = AV_RB16(&src[2][x * 2]) * k;
+  225|                     AV_WB16(&dst[0][x * 2], g * 65537 >> 32);
+  226|                     AV_WB16(&dst[1][x * 2], b * 65537 >> 32);
+  227|                     AV_WB16(&dst[2][x * 2], r * 65537 >> 32);
+  228|                 }
+  229|                 dst[0] += picture->linesize[0];
+  230|                 dst[1] += picture->linesize[1];
+  231|                 dst[2] += picture->linesize[2];
+  232|                 src[0] += s->line_size;
+  233|                 src[1] += s->line_size;
+  234|                 src[2] += s->line_size;
+  235|                 src[3] += s->line_size;
+  236|             }
+  237|             if (avctx->pix_fmt == AV_PIX_FMT_GBRAP16BE) {
+  238|                 for (y = 0; y < s->height; y++) {
+  239|                     memcpy(dst[3], src[4], s->line_size);
+  240|                     src[4] += s->line_size;
+  241|                     dst[3] += picture->linesize[3];
+  242|                 }
+  243|             }
+  244|         }
+  245|     } else {/* Planar */
+  246|         if (s->primary_channels == 1)/* bitmap, indexed, grayscale */
+  247|             eq_channel[0] = 0;/* assign first channel, to first plane */
+  248| 
+  249|         for (c = 0; c < s->primary_channels; c++) {
+  250|             plane_number = eq_channel[c];
+  251|             ptr = picture->data[plane_number];/* get the right plane */
+  252|             for (y = 0; y < s->height; y++) {
+  253|                 memcpy(ptr, ptr_data, s->line_size);
+  254|                 ptr += picture->linesize[plane_number];
+  255|                 ptr_data += s->line_size;
+  256|             }
+  257|         }
+  258|     }
+  259| 
+  260|     if (s->color_mode == PSD_INDEXED) {
+  261|         memcpy(picture->data[1], s->palette, AVPALETTE_SIZE);
+  262|     }
+  263| 
+  264|     av_freep(&s->tmp);
+  265| 
+  266|     picture->pict_type = AV_PICTURE_TYPE_I;
+  267|     *got_frame = 1;
+  268| 
+  269|     return avpkt->size;
+  270| }
+===== END OF D7453 =====
+
+===== FUNCTION D2701 =====
+   1| int sqlite3WalReadFrame(
+   2|   Wal *pWal,                      /* WAL handle */
+   3|   u32 iRead,                      /* Frame to read */
+   4|   int nOut,                       /* Size of buffer pOut in bytes */
+   5|   u8 *pOut                        /* Buffer to write page data to */
+   6| ){
+   7|   int sz;
+   8|   i64 iOffset;
+   9|   sz = pWal->hdr.szPage;
+  10|   sz = (sz&0xfe00) + ((sz&0x0001)<<16);
+  11|   if( nOut>sz ){
+  12|     memset(pOut+sz, 0, nOut-sz);
+  13|     nOut = sz;
+  14|   }
+  15|   testcase( sz<=32768 );
+  16|   testcase( sz>=65536 );
+  17|   iOffset = walFrameOffset(iRead, sz) + WAL_FRAME_HDRSIZE;
+  18|   /* testcase( IS_BIG_INT(iOffset) ); // requires a 4GiB WAL */
+  19|   return sqlite3OsRead(pWal->pWalFd, pOut, nOut, iOffset);
+  20| }
+===== END OF D2701 =====
+
+===== FUNCTION D6083 =====
+   1| struct bt_att_req *bt_att_find_req_by_user_data(struct bt_conn *conn, const void *user_data)
+   2| {
+   3| 	struct bt_att *att;
+   4| 	struct bt_att_chan *chan;
+   5| 	struct bt_att_req *req;
+   6| 
+   7| 	if (user_data == NULL) {
+   8| 		return NULL;
+   9| 	}
+  10| 
+  11| 	att = att_get(conn);
+  12| 	if (!att) {
+  13| 		return NULL;
+  14| 	}
+  15| 
+  16| 	SYS_SLIST_FOR_EACH_CONTAINER(&att->chans, chan, node) {
+  17| 		if (chan->req != NULL && chan->req->user_data == user_data) {
+  18| 			return chan->req;
+  19| 		}
+  20| 	}
+  21| 
+  22| 	SYS_SLIST_FOR_EACH_CONTAINER(&att->reqs, req, node) {
+  23| 		if (req->user_data == user_data) {
+  24| 			return req;
+  25| 		}
+  26| 	}
+  27| 
+  28| 	return NULL;
+  29| }
+===== END OF D6083 =====
+
+===== FUNCTION D6422 =====
+   1| void MD2Importer::ValidateHeader( )
+   2| {
+   3|     // check magic number
+   4|     if (m_pcHeader->magic != AI_MD2_MAGIC_NUMBER_BE &&
+   5|         m_pcHeader->magic != AI_MD2_MAGIC_NUMBER_LE)
+   6|     {
+   7|         throw DeadlyImportError("Invalid MD2 magic word: expected IDP2, found ",
+   8|                                 ai_str_toprintable((char *)&m_pcHeader->magic, 4));
+   9|     }
+  10| 
+  11|     // check file format version
+  12|     if (m_pcHeader->version != 8)
+  13|         ASSIMP_LOG_WARN( "Unsupported MD2 file version. Continuing happily ...");
+  14| 
+  15|     // check some values whether they are valid
+  16|     if (0 == m_pcHeader->numFrames)
+  17|         throw DeadlyImportError( "Invalid MD2 file: NUM_FRAMES is 0");
+  18| 
+  19|     if (0 == m_pcHeader->numVertices)
+  20|         throw DeadlyImportError( "Invalid MD2 file: NUM_VERTICES is 0");
+  21| 
+  22|     if (m_pcHeader->offsetEnd > (uint32_t)fileSize)
+  23|         throw DeadlyImportError( "Invalid MD2 file: File is too small");
+  24| 
+  25|     if (m_pcHeader->numSkins > AI_MAX_ALLOC(MD2::Skin)) {
+  26|         throw DeadlyImportError("Invalid MD2 header: Too many skins, would overflow");
+  27|     }
+  28| 
+  29|     if (m_pcHeader->numVertices > AI_MAX_ALLOC(MD2::Vertex)) {
+  30|         throw DeadlyImportError("Invalid MD2 header: Too many vertices, would overflow");
+  31|     }
+  32| 
+  33|     if (m_pcHeader->numTexCoords > AI_MAX_ALLOC(MD2::TexCoord)) {
+  34|         throw DeadlyImportError("Invalid MD2 header: Too many texcoords, would overflow");
+  35|     }
+  36| 
+  37|     if (m_pcHeader->numTriangles > AI_MAX_ALLOC(MD2::Triangle)) {
+  38|         throw DeadlyImportError("Invalid MD2 header: Too many triangles, would overflow");
+  39|     }
+  40| 
+  41|     if (m_pcHeader->numFrames > AI_MAX_ALLOC(MD2::Frame)) {
+  42|         throw DeadlyImportError("Invalid MD2 header: Too many frames, would overflow");
+  43|     }
+  44| 
+  45|     // -1 because Frame already contains one
+  46|     // Compute in 64-bit: numVertices/numFrames are attacker-controlled uint32 header
+  47|     // fields, so numFrames * frameSize (frameSize itself grows with numVertices) overflows
+  48|     // a 32-bit product and can wrap past the file-size check below. The AI_MAX_ALLOC guards
+  49|     // above only bound each count against sizeof(element), not against this product.
+  50|     const uint64_t frameSize = (uint64_t)sizeof(MD2::Frame) + (uint64_t)(m_pcHeader->numVertices - 1) * sizeof(MD2::Vertex);
+  51| 
+  52|     if ((uint64_t)m_pcHeader->offsetSkins     + (uint64_t)m_pcHeader->numSkins     * sizeof(MD2::Skin)     >= fileSize ||
+  53|         (uint64_t)m_pcHeader->offsetTexCoords + (uint64_t)m_pcHeader->numTexCoords * sizeof(MD2::TexCoord) >= fileSize ||
+  54|         (uint64_t)m_pcHeader->offsetTriangles + (uint64_t)m_pcHeader->numTriangles * sizeof(MD2::Triangle) >= fileSize ||
+  55|         (uint64_t)m_pcHeader->offsetFrames    + (uint64_t)m_pcHeader->numFrames    * frameSize             >= fileSize ||
+  56|         m_pcHeader->offsetEnd > fileSize)
+  57|     {
+  58|         throw DeadlyImportError("Invalid MD2 header: Some offsets are outside the file");
+  59|     }
+  60| 
+  61|     if (m_pcHeader->numSkins > AI_MD2_MAX_SKINS)
+  62|         ASSIMP_LOG_WARN("The model contains more skins than Quake 2 supports");
+  63|     if ( m_pcHeader->numFrames > AI_MD2_MAX_FRAMES)
+  64|         ASSIMP_LOG_WARN("The model contains more frames than Quake 2 supports");
+  65|     if (m_pcHeader->numVertices > AI_MD2_MAX_VERTS)
+  66|         ASSIMP_LOG_WARN("The model contains more vertices than Quake 2 supports");
+  67| 
+  68|     if (m_pcHeader->numFrames <= configFrameID )
+  69|         throw DeadlyImportError("MD2: The requested frame (", configFrameID, ") does not exist in the file");
+  70| }
+===== END OF D6422 =====
+
+===== FUNCTION D7459 =====
+   1| 
+   2| /*
+   3|   Include declarations.
+   4| 
+   5|   NOTE: Do not include if being compiled into the "test/script-token-test.c"
+   6|   module, for low level token testing.
+   7| */
+   8| #ifndef SCRIPT_TOKEN_TESTING
+   9| #  include "MagickWand/studio.h"
+  10| #  include "MagickWand/MagickWand.h"
+  11| #  include "MagickWand/script-token.h"
+  12| #  include "MagickCore/exception-private.h"
+  13| #  include "MagickCore/policy.h"
+  14| #  include "MagickCore/policy-private.h"
+  15| #  include "MagickCore/string-private.h"
+  16| #  include "MagickCore/utility-private.h"
+  17| #endif
+  18| 
+  19| /*
+  20| %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+  21| %                                                                             %
+  22| %                                                                             %
+  23| %                                                                             %
+  24| %   A c q u i r e S c r i p t T o k e n I n f o                               %
+  25| %                                                                             %
+  26| %                                                                             %
+  27| %                                                                             %
+  28| %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+  29| %
+  30| %  AcquireScriptTokenInfo() allocated, initializes and opens the given
+  31| %  file stream from which tokens are to be extracted.
+  32| %
+  33| %  The format of the AcquireScriptTokenInfo method is:
+  34| %
+  35| %     ScriptTokenInfo *AcquireScriptTokenInfo(char *filename)
+  36| %
+  37| %  A description of each parameter follows:
+  38| %
+  39| %    o filename   the filename to open  ("-" means stdin)
+  40| %
+  41| */
+  42| WandExport ScriptTokenInfo *AcquireScriptTokenInfo(const char *filename)
+  43| {
+  44|   ScriptTokenInfo
+  45|     *token_info;
+  46| 
+  47|   if (IsPathAuthorized(ReadPolicyRights,filename) == MagickFalse)
+  48|     return((ScriptTokenInfo *) NULL);
+  49|   token_info=(ScriptTokenInfo *) AcquireMagickMemory(sizeof(*token_info));
+  50|   if (token_info == (ScriptTokenInfo *) NULL)
+  51|     return(token_info);
+  52|   (void) memset(token_info,0,sizeof(*token_info));
+  53| 
+  54|   token_info->opened=MagickFalse;
+  55|   if ( LocaleCompare(filename,"-") == 0 ) {
+  56|     token_info->stream=stdin;
+  57|     token_info->opened=MagickFalse;
+  58|   }
+  59|   else if (LocaleNCompare(filename,"fd:",3) == 0 ) {
+  60|     token_info->stream=fdopen(StringToLong(filename+3),"r");
+  61|     token_info->opened=MagickFalse;
+  62|   }
+  63|   else {
+  64|     token_info->stream=fopen_utf8(filename, "r");
+  65|   }
+  66|   if ( token_info->stream == (FILE *) NULL ) {
+  67|     token_info=(ScriptTokenInfo *) RelinquishMagickMemory(token_info);
+  68|     return(token_info);
+  69|   }
+  70| 
+  71|   token_info->curr_line=1;
+  72|   token_info->length=INITAL_TOKEN_LENGTH;
+  73|   token_info->token=(char *) AcquireQuantumMemory(1,token_info->length);
+  74| 
+  75|   token_info->status=(token_info->token != (char *) NULL)
+  76|                       ? TokenStatusOK : TokenStatusMemoryFailed;
+  77|   token_info->signature=MagickWandSignature;
+  78| 
+  79|   return token_info;
+  80| }
+===== END OF D7459 =====
+
+END OF BATCH e7_post_code_B03

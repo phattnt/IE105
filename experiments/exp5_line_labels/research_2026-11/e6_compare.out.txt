@@ -1,0 +1,47 @@
+cặp có đủ cả E5 và E6: 45 (E6 đã về 90/90 hàm)
+   E5 chỉ thân hàm            P-C   8.9 | P-V   0.0 | P-B  88.9 | P-R   2.2 | Net   +6.7 | xếp hạng  55.6 | báo lỗi bản lỗi 8.9% / bản vá 2.2%
+   E6 + ngữ cảnh cùng file    P-C  37.8 | P-V   0.0 | P-B  62.2 | P-R   0.0 | Net  +37.8 | xếp hạng  73.3 | báo lỗi bản lỗi 37.8% / bản vá 0.0%
+
+== Net(E6) − Net(E5) = +31.1 [+17.8; +46.7] (bootstrap theo cặp)
+== Rank(E6) − Rank(E5) = +17.8 [+1.1; +34.4]
+== theo luật đã ghi trước: ngữ cảnh cùng file GỠ được phần lớn (>= +20)
+
+chuyển trạng thái E5 → E6: PB→PB: 28, PB→PC: 12, PC→PC: 4, PR→PC: 1
+
+các bản lỗi bị báo ở E6 (đọc tay lý do so với tên bản vá):
+  CVE-2026-99687 vhost_scsi_copy_iov_to_sgl | bản vá: vhost-scsi: zero misaligned I/O bounce pages
+      bản LỖI bị báo (p=52): Bounce pages allocated without __GFP_ZERO for DMA_FROM_DEVICE; short backend responses may copy uninitialised kernel memory back to guest. Freed read_
+  CVE-2026-98671 sun4i_gpadc_probe | bản vá: iio: adc: sun4i-gpadc-iio: clean up on thermal zone registration failure
+      bản LỖI bị báo (p=57): Thermal registration failure returns without unregistering iio map or disabling runtime PM; map keeps pointer to devm-freed indio_dev. Zone also devm-
+  CVE-2026-99272 SMB2_read | bản vá: smb: client: validate the data area in SMB2_read()
+      bản LỖI bị báo (p=56): memcpy uses server-controlled DataOffset and DataLength bounded only by requested length, never by actual response size rsp_iov.iov_len; out-of-bounds
+  CVE-2026-99037 crypt_ctr_cipher_new | bản vá: dm-crypt: reject the lmk IV mode with AEAD ciphers
+      bản LỖI bị báo (p=55): lmk sets tfms_count to 64 even in AEAD mode, where only one tfm is allocated; later setkey loop indexes past the array.
+  CVE-2026-90120 gic_acpi_parse_iaffid | bản vá: irqchip/gic-v5: Check get_logical_index() return value in MADT IAFFID parsi
+      bản LỖI bị báo (p=65): get_logical_index() may return negative for an MPIDR not in the logical map; cpu is used unchecked as per_cpu index, out-of-bounds write.
+  CVE-2026-99148 amdgpu_gem_object_close | bản vá: drm/amdgpu: keep the eviction fence until the last handle is closed
+      bản LỖI bị báo (p=52): Eviction fence detached before bo_va refcount check; with a second handle the BO stays mapped but can be evicted without suspending user queues.
+  CVE-2026-99149 amdgpu_gem_userptr_ioctl | bản vá: drm/amdgpu: fix GEM object leak on ENOMEM in userptr ioctl
+      bản LỖI bị báo (p=55): On hmm range allocation failure returns -ENOMEM directly, skipping release_object: leaks GEM object, registered notifier and VM root BO reference.
+  CVE-2026-89817 gud_connector_add_tv_mode | bản vá: drm/gud: NUL-terminate TV mode names read from the device
+      bản LỖI bị báo (p=52): Device-supplied mode names in non-zeroed kmalloc buffer are never checked for NUL termination; later strlen/copy of names can read past the buffer.
+  CVE-2026-99518 asus_wmi_led_exit | bản vá: platform/x86: asus-wmi: fix use-after-free unregistering kbd_led led
+      bản LỖI bị báo (p=66): kbd_led classdev is never unregistered and its work not cancelled first; caller then kfree()s asus, leaving a registered LED pointing at freed memory.
+  CVE-2026-98726 nvme_parse_ana_log | bản vá: nvme-multipath: fix underflow in ANA log bounds checks
+      bản LỖI bị báo (p=52): Device-controlled nnsids can make nsid_buf_size exceed ana_log_size; size_t subtraction wraps, check passes, callback reads nsids past log buffer.
+  CVE-2026-80832 qce_aead_ccm_prepare_buf_assoclen | bản vá: crypto: qce - fix CCM AAD buffer underallocation
+      bản LỖI bị báo (p=50): adata sized ALIGN(assoclen,16)+6 but sg later covers ALIGN(assoclen+hdr,16), up to 10 bytes more; adata also leaked on all error returns.
+  CVE-2026-89964 eisa_irq_setup | bản vá: parisc: eisa: Fix infinite loop when parsing invalid IRQ value
+      bản LỖI bị báo (p=66): Out-of-range value hits continue without advancing cur, so the same token is reparsed forever: infinite loop at boot from command line.
+  CVE-2026-99220 key_or_keyring_common | bản vá: asymmetric_keys: reject trust keys without IDs
+      bản LỖI bị báo (p=60): asymmetric_key_ids(trusted) can be NULL for asymmetric keys without ids (e.g. PKCS#8); signer_ids then dereferenced without a NULL check.
+  CVE-2026-99777 alloc_requests | bản vá: net/9p/usbg: remove bogus context initialization in alloc_requests
+      bản LỖI bị báo (p=55): On out_req allocation failure in_req is freed but usb9pfs->in_req stays non-NULL; later disable or tx path can double free or reuse it.
+  CVE-2026-99554 read_bulk_callback | bản vá: net: usb: pegasus: do not advance rx_skb->data on dropped frames
+      bản LỖI bị báo (p=55): For chip 0x8513 rx_skb->data is advanced by 2 before length check; oversize drop resubmits same skb with shifted buffer, cumulative overflow.
+  CVE-2026-99190 gpiod_set_array_value_complex | bản vá: gpiolib: fix memory leak in gpiod_set_array_value_complex() on error paths
+      bản LỖI bị báo (p=57): Early returns (-EPERM in inner loop, error from gpiochip_set_multiple) skip bitmap_free of heap-allocated mask/bits when ngpio exceeds FASTPATH_NGPIO.
+  CVE-2026-99517 nvmet_pr_preempt | bản vá: nvmet: fix use-after-free of the old registrant in nvmet_pr_preempt()
+      bản LỖI bị báo (p=52): When holder==reg, update_reg_attr kfree_rcu()s holder; reg->hostid is then read in resv_released after a sleeping mutex_lock, outside RCU.
+   E5: needs=none 44.4% | p trung bình bản lỗi 20.3 / bản vá 15.6
+   E6: needs=none 41.1% | p trung bình bản lỗi 31.8 / bản vá 15.3

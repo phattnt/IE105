@@ -1,0 +1,999 @@
+BATCH B14: 9 functions. IDs in order: D5805, D5868, D5848, D5899, D3748, D7968, D6068, D8378, D5411
+
+===== FUNCTION D5805 =====
+    1| FUNC_DECODER(dissector_vnc)
+    2| {
+    3|    DECLARE_DISP_PTR_END(ptr, end);
+    4|    struct ec_session *s = NULL;
+    5|    void *ident = NULL;
+    6|    char tmp[MAX_ASCII_ADDR_LEN];
+    7|    struct vnc_status *conn_status;
+    8| 
+    9|    /* don't complain about unused var */
+   10|    (void) DECODE_DATALEN;
+   11|    (void) DECODED_LEN;
+   12|    
+   13|    /* Packets coming from the server */
+   14|    if (FROM_SERVER("vnc", PACKET)) {
+   15| 
+   16|       /* Interesting packets have len >= 4 */
+   17|       if (PACKET->DATA.len < 4)
+   18|          return NULL;
+   19| 
+   20|       dissect_create_ident(&ident, PACKET, DISSECT_CODE(dissector_vnc));
+   21| 
+   22|       /* if the session does not exist... */
+   23|       if (session_get(&s, ident, DISSECT_IDENT_LEN) == -E_NOTFOUND) {
+   24| 
+   25|          /* This is the first packet from the server (protocol version) */
+   26|          if (!strncmp((const char*)ptr, "RFB ", 4)) {
+   27| 
+   28|             DEBUG_MSG("\tdissector_vnc BANNER");
+   29| 
+   30|             /* Catch the banner that is like "RFB xxx.yyy" */
+   31|             PACKET->DISSECTOR.banner = strdup((const char*)ptr);
+   32|             /* remove the \n */
+   33|             if ( (ptr = (u_char*)strchr(PACKET->DISSECTOR.banner, '\n')) != NULL )
+   34|                *ptr = '\0';
+   35| 
+   36|             /* create the new session */
+   37|             dissect_create_session(&s, PACKET, DISSECT_CODE(dissector_vnc));
+   38| 
+   39|             /* remember the state (used later) */
+   40|             SAFE_CALLOC(s->data, 1, sizeof(struct vnc_status));
+   41| 
+   42|             conn_status = (struct vnc_status *) s->data;
+   43|             conn_status->status = WAIT_AUTH;
+   44|             strncpy((char*)conn_status->banner, PACKET->DISSECTOR.banner, 16);
+   45| 
+   46|             /* save the session */
+   47|             session_put(s);
+   48|          }
+   49|       } else { /* The session exists */
+   50| 
+   51|          conn_status = (struct vnc_status *) s->data;
+   52| 
+   53|          /* If we are waiting for auth scheme by the server */
+   54|          if (conn_status->status == WAIT_AUTH) {
+   55| 
+   56|             /* Authentication scheme requested by the server:
+   57|              *  0 - Connection Failed
+   58|              *  1 - No Authentication
+   59|              *  2 - VNC Authentication
+   60|              */
+   61| 
+   62|             DEBUG_MSG("\tDissector_vnc AUTH");
+   63| 
+   64|             /* No authentication required!!! */
+   65|             if (!memcmp(ptr, "\x00\x00\x00\x01", 4)) {
+   66| 
+   67|                /*
+   68|                 * Free authentication will be notified on
+   69|                 * next client's packet
+   70|                 */
+   71|                if(!strstr((const char*)conn_status->banner, "008")) { /* TightVNC hack */
+   72|                     conn_status->status = NO_AUTH;
+   73|                }
+   74|             } else if (!memcmp(ptr, "\x00\x00\x00\x00", 4)) { /* Connection Failed */
+   75|                if(!strstr((const char*)conn_status->banner, "008")) { /* TightVNC hack */
+   76|                   /*...so destroy the session*/
+   77|                   dissect_wipe_session(PACKET, DISSECT_CODE(dissector_vnc));
+   78|                   SAFE_FREE(ident);
+   79|                   return NULL;
+   80|                }
+   81| 
+   82|             } else if (!memcmp(ptr, "\x00\x00\x00\x02", 4)) { /* VNC Auth required */
+   83|                /* Skip Authentication type code (if the challenge is in the same packet) */
+   84|                ptr+=4;
+   85| 
+   86|                /* ...and waits for the challenge */
+   87|                conn_status->status = WAIT_CHALLENGE;
+   88|             }
+   89|             else { /* search for challenge packet */
+   90|                char buffer[17];
+   91|                if(PACKET->DATA.len >= 16) {
+   92|                   memcpy(buffer, ptr, 16);
+   93|                   buf[16] = 0;
+   94|                   if(!strstr(buffer, "VNCAUTH_") && PACKET->DATA.len == 16) {
+   95|                      /* Saves the server challenge (16byte) in the session data */
+   96|                      conn_status->status = WAIT_RESPONSE;
+   97|                      memcpy(conn_status->challenge, ptr, 16);
+   98|                   }
+   99|                }
+  100|             }
+  101|          }
+  102| 
+  103|          /* We are waiting for the server challenge */
+  104|          if ((conn_status->status == WAIT_CHALLENGE) && (ptr < end)) {
+  105|             char buffer[17];
+  106|             if(PACKET->DATA.len >= 16) {
+  107|                memcpy(buffer, ptr, 16);
+  108|                buf[16] = 0;
+  109|                /* Saves the server challenge (16byte) in the session data */
+  110|                if(!strstr(buffer, "VNCAUTH_") && PACKET->DATA.len == 16) {
+  111|                   DEBUG_MSG("\tDissector_vnc CHALLENGE");
+  112|                   conn_status->status = WAIT_RESPONSE;
+  113|                   memcpy(conn_status->challenge, ptr, 16);
+  114|                }
+  115|             }
+  116|          } else if (conn_status->status == WAIT_RESULT) { /* We are waiting for login result */
+  117| 
+  118|             /* Login Result
+  119|              *  0 - Ok
+  120|              *  1 - Failed
+  121|              *  2 - Too many attempts
+  122|              */
+  123|             DEBUG_MSG("\tDissector_vnc RESULT");
+  124| 
+  125|             if (!memcmp(ptr, "\x00\x00\x00\x00", 4))
+  126|                conn_status->status = LOGIN_OK;
+  127|             else if (!memcmp(ptr, "\x00\x00\x00\x01", 4))
+  128|                conn_status->status = LOGIN_FAILED;
+  129|             else if (!memcmp(ptr, "\x00\x00\x00\x02", 4))
+  130|                conn_status->status = LOGIN_TOOMANY;
+  131|          }
+  132|       }
+  133|    } else { /* Packets coming from the client */
+  134| 
+  135|       dissect_create_ident(&ident, PACKET, DISSECT_CODE(dissector_vnc));
+  136| 
+  137|       /* Only if we catched the connection from the beginning */
+  138|       if (session_get(&s, ident, DISSECT_IDENT_LEN) == E_SUCCESS) {
+  139| 
+  140|          /* We have to catch even ACKs to dump
+  141|             LOGIN FAILURE information on a client's packet */
+  142|          conn_status = (struct vnc_status *) s->data;
+  143| 
+  144|          /* If there is no auth! */
+  145|          if (conn_status->status == NO_AUTH) {
+  146| 
+  147|             DEBUG_MSG("\tDissector_vnc NOAUTH");
+  148| 
+  149|             PACKET->DISSECTOR.user = strdup("VNC");
+  150|             PACKET->DISSECTOR.pass = strdup("No Password!!!");
+  151| 
+  152|             DISSECT_MSG("VNC : %s:%d -> No authentication required\n", ip_addr_ntoa(&PACKET->L3.dst, tmp),
+  153|                                                                     ntohs(PACKET->L4.dst));
+  154|             dissect_wipe_session(PACKET, DISSECT_CODE(dissector_vnc));
+  155|          } else    /* If we have catched server result */
+  156| 
+  157|             if (conn_status->status >= LOGIN_OK) {
+  158|                u_char *str_ptr, index;
+  159| 
+  160|                DEBUG_MSG("\tDissector_vnc DUMP ENCRYPTED");
+  161| 
+  162|                PACKET->DISSECTOR.user = strdup("VNC");
+  163|                SAFE_CALLOC(PACKET->DISSECTOR.pass, 256, sizeof(char));
+  164| 
+  165|                /* Dump Challenge and Response */
+  166|                snprintf(PACKET->DISSECTOR.pass, 11, "Challenge:");
+  167|                str_ptr = (u_char*)PACKET->DISSECTOR.pass + strlen(PACKET->DISSECTOR.pass);
+  168| 
+  169|                for (index = 0; index < 16; index++)
+  170|                   snprintf((char*)str_ptr + (index * 2), 3, "%.2x", conn_status->challenge[index]);
+  171| 
+  172|                strcat((char*)str_ptr, " Response:");
+  173|                str_ptr =(u_char*) PACKET->DISSECTOR.pass + strlen(PACKET->DISSECTOR.pass);
+  174| 
+  175|                for (index = 0; index < 16; index++)
+  176|                   snprintf((char*)str_ptr + (index * 2), 3, "%.2x", conn_status->response[index]);
+  177| 
+  178|                if (conn_status->status > LOGIN_OK) {
+  179|                   PACKET->DISSECTOR.failed = 1;
+  180|                   DISSECT_MSG("VNC : %s:%d -> %s (Login Failed)\n", ip_addr_ntoa(&PACKET->L3.dst, tmp),
+  181|                                                                  ntohs(PACKET->L4.dst),
+  182|                                                                  PACKET->DISSECTOR.pass);
+  183|                } else {
+  184|                   DISSECT_MSG("VNC : %s:%d -> %s\n", ip_addr_ntoa(&PACKET->L3.dst, tmp),
+  185|                                                   ntohs(PACKET->L4.dst),
+  186|                                                   PACKET->DISSECTOR.pass);
+  187|                }
+  188| 
+  189|                dissect_wipe_session(PACKET, DISSECT_CODE(dissector_vnc));
+  190|          } else { /* If we are waiting for client response (don't care ACKs) */
+  191|             if (conn_status->status == WAIT_RESPONSE && PACKET->DATA.len >= 16) {
+  192|                unsigned char challenge[33];
+  193|                unsigned char response[33];
+  194|                hex_encode(conn_status->challenge, 16, challenge);
+  195|                challenge[32] = 0;
+  196|                hex_encode(ptr, 16, response);
+  197|                response[32] = 0;
+  198|                DEBUG_MSG("\tDissector_vnc RESPONSE");
+  199|                /* Saves the client response (16byte) in the session data */
+  200|                conn_status->status = WAIT_RESULT;
+  201|                memcpy(conn_status->response, ptr, 16);
+  202|                /* even possibly wrong passwords can be useful */
+  203|                DISSECT_MSG("%s-%d:$vnc$*%s*%s\n", ip_addr_ntoa(&PACKET->L3.dst, tmp), ntohs(PACKET->L4.dst), challenge, response);
+  204|             }
+  205|          }
+  206|       }
+  207|    }
+  208| 
+  209|    SAFE_FREE(ident);
+  210|    return NULL;
+  211| }
+===== END OF D5805 =====
+
+===== FUNCTION D5868 =====
+    1| issize_t ws_read_frame(wsh_t *wsh, ws_opcode_t *oc, uint8_t **data)
+    2| {
+    3| 
+    4| 	issize_t need = 2;
+    5| 	char *maskp;
+    6| 
+    7|  again:
+    8| 	need = 2;
+    9| 	maskp = NULL;
+   10| 	*data = NULL;
+   11| 
+   12| 	if (wsh->down) {
+   13| 		return -1;
+   14| 	}
+   15| 
+   16| 	if (!wsh->handshake) {
+   17| 		return ws_close(wsh, WS_PROTO_ERR);
+   18| 	}
+   19| 
+   20| 	if ((wsh->datalen = ws_raw_read(wsh, wsh->buffer, 14)) < need) {
+   21| 		while (!wsh->down && (wsh->datalen += ws_raw_read(wsh, wsh->buffer + wsh->datalen, 14 - wsh->datalen)) < need) ;
+   22| 
+   23| #if 0
+   24| 		if (0 && (wsh->datalen += ws_raw_read(wsh, wsh->buffer + wsh->datalen, 14 - wsh->datalen)) < need) {
+   25| 			 /* too small - protocol err */
+   26| 			return ws_close(wsh, WS_PROTO_ERR);
+   27| 		}
+   28| #endif
+   29| 	}
+   30| 
+   31| 	*oc = *wsh->buffer & 0xf;
+   32| 
+   33| 	switch(*oc) {
+   34| 	case WSOC_CLOSE:
+   35| 		{
+   36| 			wsh->plen = wsh->buffer[1] & 0x7f;
+   37| 			*data = (uint8_t *) &wsh->buffer[2];
+   38| 			return ws_close(wsh, 1000);
+   39| 		}
+   40| 		break;
+   41| 	case WSOC_CONTINUATION:
+   42| 	case WSOC_TEXT:
+   43| 	case WSOC_BINARY:
+   44| 	case WSOC_PING:
+   45| 	case WSOC_PONG:
+   46| 		{
+   47| 			//int fin = (wsh->buffer[0] >> 7) & 1;
+   48| 			int mask = (wsh->buffer[1] >> 7) & 1;
+   49| 
+   50| 			if (mask) {
+   51| 				need += 4;
+   52| 
+   53| 				if (need > wsh->datalen) {
+   54| 					/* too small - protocol err */
+   55| 					*oc = WSOC_CLOSE;
+   56| 					return ws_close(wsh, WS_PROTO_ERR);
+   57| 				}
+   58| 			}
+   59| 
+   60| 			wsh->plen = wsh->buffer[1] & 0x7f;
+   61| 			wsh->payload = &wsh->buffer[2];
+   62| 
+   63| 			if (wsh->plen == 127) {
+   64| 				uint64_t *u64;
+   65| 
+   66| 				need += 8;
+   67| 
+   68| 				if (need > wsh->datalen) {
+   69| 					/* too small - protocol err */
+   70| 					*oc = WSOC_CLOSE;
+   71| 					return ws_close(wsh, WS_PROTO_ERR);
+   72| 				}
+   73| 
+   74| 				u64 = (uint64_t *) wsh->payload;
+   75| 				wsh->payload += 8;
+   76| 
+   77| 				wsh->plen = ntohl((u_long)*u64);
+   78| 
+   79| 			} else if (wsh->plen == 126) {
+   80| 				uint16_t *u16;
+   81| 
+   82| 				need += 2;
+   83| 
+   84| 				if (need > wsh->datalen) {
+   85| 					/* too small - protocol err */
+   86| 					*oc = WSOC_CLOSE;
+   87| 					return ws_close(wsh, WS_PROTO_ERR);
+   88| 				}
+   89| 
+   90| 				u16 = (uint16_t *) wsh->payload;
+   91| 				wsh->payload += 2;
+   92| 				wsh->plen = ntohs(*u16);
+   93| 			}
+   94| 
+   95| 			if (mask) {
+   96| 				maskp = (char *)wsh->payload;
+   97| 				wsh->payload += 4;
+   98| 			}
+   99| 
+  100| 			need = (wsh->plen - (wsh->datalen - need));
+  101| 
+  102| 			if ((need + wsh->datalen) > (issize_t)wsh->buflen) {
+  103| 				/* too big - Ain't nobody got time fo' dat */
+  104| 				*oc = WSOC_CLOSE;
+  105| 				return ws_close(wsh, WS_DATA_TOO_BIG);
+  106| 			}
+  107| 
+  108| 			wsh->rplen = wsh->plen - need;
+  109| 
+  110| 			while(need) {
+  111| 				issize_t r = ws_raw_read(wsh, wsh->payload + wsh->rplen, need);
+  112| 
+  113| 				if (r < 1) {
+  114| 					/* invalid read - protocol err .. */
+  115| 					*oc = WSOC_CLOSE;
+  116| 					return ws_close(wsh, WS_PROTO_ERR);
+  117| 				}
+  118| 
+  119| 				wsh->datalen += r;
+  120| 				wsh->rplen += r;
+  121| 				need -= r;
+  122| 			}
+  123| 
+  124| 			if (mask && maskp) {
+  125| 				issize_t i;
+  126| 
+  127| 				for (i = 0; i < wsh->datalen; i++) {
+  128| 					wsh->payload[i] ^= maskp[i % 4];
+  129| 				}
+  130| 			}
+  131| 
+  132| 
+  133| 			if (*oc == WSOC_PING) {
+  134| 				ws_write_frame(wsh, WSOC_PONG, wsh->payload, wsh->rplen);
+  135| 				goto again;
+  136| 			}
+  137| 
+  138| 
+  139| 			*(wsh->payload+wsh->rplen) = '\0';
+  140| 			*data = (uint8_t *)wsh->payload;
+  141| 
+  142| 			//printf("READ[%ld][%d]-----------------------------:\n[%s]\n-------------------------------\n", wsh->rplen, *oc, (char *)*data);
+  143| 
+  144| 
+  145| 			return wsh->rplen;
+  146| 		}
+  147| 		break;
+  148| 	default:
+  149| 		{
+  150| 			/* invalid op code - protocol err .. */
+  151| 			*oc = WSOC_CLOSE;
+  152| 			return ws_close(wsh, WS_PROTO_ERR);
+  153| 		}
+  154| 		break;
+  155| 	}
+  156| }
+===== END OF D5868 =====
+
+===== FUNCTION D5848 =====
+    1| int __snd_ctl_ascii_elem_id_parse(snd_ctl_elem_id_t *dst, const char *str,
+    2| 				  const char **ret_ptr)
+    3| {
+    4| 	char buf[64];
+    5| 	int c, size;
+    6| 	int err = -EINVAL;
+    7| 	long l;
+    8| 	char *ptr;
+    9| 
+   10| 	while (isspace(*str))
+   11| 		str++;
+   12| 	if (!(*str))
+   13| 		goto out;
+   14| 	snd_ctl_elem_id_set_interface(dst, SND_CTL_ELEM_IFACE_MIXER);	/* default */
+   15| 	while (*str) {
+   16| 		if (!strncasecmp(str, "numid=", 6)) {
+   17| 			str += 6;
+   18| 			ptr = buf;
+   19| 			size = 0;
+   20| 			while (*str && *str != ',') {
+   21| 				if (size < (int)sizeof(buf) - 1) {
+   22| 					*ptr++ = *str;
+   23| 					size++;
+   24| 				}
+   25| 				str++;
+   26| 			}
+   27| 			*ptr = '\0';
+   28| 			if (safe_strtol(buf, &l) < 0)
+   29| 				l = -1;
+   30| 			if (l <= 0 || l >= INT32_MAX) {
+   31| 				snd_error(CONTROL, "Invalid numid %ld (%s)", l, buf);
+   32| 				goto out;
+   33| 			}
+   34| 			snd_ctl_elem_id_set_numid(dst, (int)l);
+   35| 			while (isdigit(*str))
+   36| 				str++;
+   37| 		} else if (!strncasecmp(str, "iface=", 6)) {
+   38| 			str += 6;
+   39| 			if (!strncasecmp(str, "card", 4)) {
+   40| 				snd_ctl_elem_id_set_interface(dst, SND_CTL_ELEM_IFACE_CARD);
+   41| 				str += 4;
+   42| 			} else if (!strncasecmp(str, "mixer", 5)) {
+   43| 				snd_ctl_elem_id_set_interface(dst, SND_CTL_ELEM_IFACE_MIXER);
+   44| 				str += 5;
+   45| 			} else if (!strncasecmp(str, "pcm", 3)) {
+   46| 				snd_ctl_elem_id_set_interface(dst, SND_CTL_ELEM_IFACE_PCM);
+   47| 				str += 3;
+   48| 			} else if (!strncasecmp(str, "rawmidi", 7)) {
+   49| 				snd_ctl_elem_id_set_interface(dst, SND_CTL_ELEM_IFACE_RAWMIDI);
+   50| 				str += 7;
+   51| 			} else if (!strncasecmp(str, "timer", 5)) {
+   52| 				snd_ctl_elem_id_set_interface(dst, SND_CTL_ELEM_IFACE_TIMER);
+   53| 				str += 5;
+   54| 			} else if (!strncasecmp(str, "sequencer", 9)) {
+   55| 				snd_ctl_elem_id_set_interface(dst, SND_CTL_ELEM_IFACE_SEQUENCER);
+   56| 				str += 9;
+   57| 			} else {
+   58| 				goto out;
+   59| 			}
+   60| 		} else if (!strncasecmp(str, "name=", 5)) {
+   61| 			str += 5;
+   62| 			ptr = buf;
+   63| 			size = 0;
+   64| 			if (*str == '\'' || *str == '\"') {
+   65| 				c = *str++;
+   66| 				while (*str && *str != c) {
+   67| 					if (size < (int)sizeof(buf) - 1) {
+   68| 						*ptr++ = *str;
+   69| 						size++;
+   70| 					}
+   71| 					str++;
+   72| 				}
+   73| 				if (*str == c)
+   74| 					str++;
+   75| 			} else {
+   76| 				while (*str && *str != ',') {
+   77| 					if (size < (int)sizeof(buf) - 1) {
+   78| 						*ptr++ = *str;
+   79| 						size++;
+   80| 					}
+   81| 					str++;
+   82| 				}
+   83| 			}
+   84| 			*ptr = '\0';
+   85| 			snd_ctl_elem_id_set_name(dst, buf);
+   86| 		} else if (!strncasecmp(str, "index=", 6)) {
+   87| 			str += 6;
+   88| 			snd_ctl_elem_id_set_index(dst, atoi(str));
+   89| 			while (isdigit(*str))
+   90| 				str++;
+   91| 		} else if (!strncasecmp(str, "device=", 7)) {
+   92| 			str += 7;
+   93| 			snd_ctl_elem_id_set_device(dst, atoi(str));
+   94| 			while (isdigit(*str))
+   95| 				str++;
+   96| 		} else if (!strncasecmp(str, "subdevice=", 10)) {
+   97| 			str += 10;
+   98| 			snd_ctl_elem_id_set_subdevice(dst, atoi(str));
+   99| 			while (isdigit(*str))
+  100| 				str++;
+  101| 		}
+  102| 		if (*str == ',') {
+  103| 			str++;
+  104| 		} else {
+  105| 			/* when ret_ptr is given, allow to terminate gracefully
+  106| 			 * at the next space letter
+  107| 			 */
+  108| 			if (ret_ptr && isspace(*str))
+  109| 				break;
+  110| 			if (*str)
+  111| 				goto out;
+  112| 		}
+  113| 	}
+  114| 	err = 0;
+  115| 
+  116|  out:
+  117| 	if (ret_ptr)
+  118| 		*ret_ptr = str;
+  119| 	return err;
+  120| }
+===== END OF D5848 =====
+
+===== FUNCTION D5899 =====
+    1| static int sessionChangesetApply(
+    2|   sqlite3 *db,                    /* Apply change to "main" db of this handle */
+    3|   sqlite3_changeset_iter *pIter,  /* Changeset to apply */
+    4|   int(*xFilter)(
+    5|     void *pCtx,                   /* Copy of sixth arg to _apply() */
+    6|     const char *zTab              /* Table name */
+    7|   ),
+    8|   int(*xFilterIter)(
+    9|     void *pCtx,                   /* Copy of sixth arg to _apply() */
+   10|     sqlite3_changeset_iter *p
+   11|   ),
+   12|   int(*xConflict)(
+   13|     void *pCtx,                   /* Copy of fifth arg to _apply() */
+   14|     int eConflict,                /* DATA, MISSING, CONFLICT, CONSTRAINT */
+   15|     sqlite3_changeset_iter *p     /* Handle describing change and conflict */
+   16|   ),
+   17|   void *pCtx,                     /* First argument passed to xConflict */
+   18|   void **ppRebase, int *pnRebase, /* OUT: Rebase information */
+   19|   int flags                       /* SESSION_APPLY_XXX flags */
+   20| ){
+   21|   int schemaMismatch = 0;
+   22|   int rc = SQLITE_OK;             /* Return code */
+   23|   const char *zTab = 0;           /* Name of current table */
+   24|   int nTab = 0;                   /* Result of sqlite3Strlen30(zTab) */
+   25|   SessionApplyCtx sApply;         /* changeset_apply() context object */
+   26|   int bPatchset;
+   27|   u64 savedFlag = db->flags & SQLITE_FkNoAction;
+   28| 
+   29|   assert( xConflict!=0 );
+   30| 
+   31|   sqlite3_mutex_enter(sqlite3_db_mutex(db));
+   32|   if( flags & SQLITE_CHANGESETAPPLY_FKNOACTION ){
+   33|     db->flags |= ((u64)SQLITE_FkNoAction);
+   34|     db->aDb[0].pSchema->schema_cookie -= 32;
+   35|   }
+   36| 
+   37|   pIter->in.bNoDiscard = 1;
+   38|   memset(&sApply, 0, sizeof(sApply));
+   39|   sApply.bRebase = (ppRebase && pnRebase);
+   40|   sApply.bInvertConstraints = !!(flags & SQLITE_CHANGESETAPPLY_INVERT);
+   41|   sApply.bIgnoreNoop = !!(flags & SQLITE_CHANGESETAPPLY_IGNORENOOP);
+   42|   sApply.bNoUpdateLoop = !!(flags & SQLITE_CHANGESETAPPLY_NOUPDATELOOP);
+   43|   if( (flags & SQLITE_CHANGESETAPPLY_NOSAVEPOINT)==0 ){
+   44|     rc = sqlite3_exec(db, "SAVEPOINT changeset_apply", 0, 0, 0);
+   45|   }
+   46|   if( rc==SQLITE_OK ){
+   47|     rc = sqlite3_exec(db, "PRAGMA defer_foreign_keys = 1", 0, 0, 0);
+   48|   }
+   49|   while( rc==SQLITE_OK && SQLITE_ROW==sqlite3changeset_next(pIter) ){
+   50|     int nCol;
+   51|     int op;
+   52|     const char *zNew;
+   53|     
+   54|     sqlite3changeset_op(pIter, &zNew, &nCol, &op, 0);
+   55| 
+   56|     if( zTab==0 || sqlite3_strnicmp(zNew, zTab, nTab+1) ){
+   57|       u8 *abPK;
+   58| 
+   59|       rc = sessionRetryConstraints(
+   60|           db, pIter->bPatchset, zTab, &sApply, xConflict, pCtx
+   61|       );
+   62|       if( rc!=SQLITE_OK ) break;
+   63| 
+   64|       sessionUpdateFree(&sApply);
+   65|       sqlite3_free((char*)sApply.azCol);  /* cast works around VC++ bug */
+   66|       sqlite3_finalize(sApply.pDelete);
+   67|       sqlite3_finalize(sApply.pInsert);
+   68|       sqlite3_finalize(sApply.pSelect);
+   69|       sApply.db = db;
+   70|       sApply.pDelete = 0;
+   71|       sApply.pInsert = 0;
+   72|       sApply.pSelect = 0;
+   73|       sApply.nCol = 0;
+   74|       sApply.azCol = 0;
+   75|       sApply.abPK = 0;
+   76|       sApply.bStat1 = 0;
+   77|       sApply.bDeferConstraints = 1;
+   78|       sApply.bRebaseStarted = 0;
+   79|       sApply.bRowid = 0;
+   80|       memset(&sApply.constraints, 0, sizeof(SessionBuffer));
+   81| 
+   82|       /* If an xFilter() callback was specified, invoke it now. If the 
+   83|       ** xFilter callback returns zero, skip this table. If it returns
+   84|       ** non-zero, proceed. */
+   85|       schemaMismatch = (xFilter && (0==xFilter(pCtx, zNew)));
+   86|       if( schemaMismatch ){
+   87|         zTab = sqlite3_mprintf("%s", zNew);
+   88|         if( zTab==0 ){
+   89|           rc = SQLITE_NOMEM;
+   90|           break;
+   91|         }
+   92|         nTab = (int)strlen(zTab);
+   93|         sApply.azCol = (const char **)zTab;
+   94|       }else{
+   95|         int nMinCol = 0;
+   96|         int i;
+   97| 
+   98|         sqlite3changeset_pk(pIter, &abPK, 0);
+   99|         rc = sessionTableInfo(0, db, "main", zNew, 
+  100|             &sApply.nCol, 0, &zTab, &sApply.azCol, 0, 0, 
+  101|             &sApply.abPK, &sApply.bRowid
+  102|         );
+  103|         if( rc!=SQLITE_OK ) break;
+  104|         for(i=0; i<sApply.nCol; i++){
+  105|           if( sApply.abPK[i] ) nMinCol = i+1;
+  106|         }
+  107|   
+  108|         if( sApply.nCol==0 ){
+  109|           schemaMismatch = 1;
+  110|           sqlite3_log(SQLITE_SCHEMA, 
+  111|               "sqlite3changeset_apply(): no such table: %s", zTab
+  112|           );
+  113|         }
+  114|         else if( sApply.nCol<nCol ){
+  115|           schemaMismatch = 1;
+  116|           sqlite3_log(SQLITE_SCHEMA, 
+  117|               "sqlite3changeset_apply(): table %s has %d columns, "
+  118|               "expected %d or more", 
+  119|               zTab, sApply.nCol, nCol
+  120|           );
+  121|         }
+  122|         else if( nCol<nMinCol || memcmp(sApply.abPK, abPK, nCol)!=0 ){
+  123|           schemaMismatch = 1;
+  124|           sqlite3_log(SQLITE_SCHEMA, "sqlite3changeset_apply(): "
+  125|               "primary key mismatch for table %s", zTab
+  126|           );
+  127|         }
+  128|         else{
+  129|           sApply.nCol = nCol;
+  130|           if( 0==sqlite3_stricmp(zTab, "sqlite_stat1") ){
+  131|             if( (rc = sessionStat1Sql(db, &sApply) ) ){
+  132|               break;
+  133|             }
+  134|             sApply.bStat1 = 1;
+  135|           }else{
+  136|             if( (rc = sessionSelectRow(db, zTab, &sApply))
+  137|              || (rc = sessionDeleteRow(db, zTab, &sApply))
+  138|              || (rc = sessionInsertRow(db, zTab, &sApply))
+  139|             ){
+  140|               break;
+  141|             }
+  142|             sApply.bStat1 = 0;
+  143|           }
+  144|         }
+  145|         nTab = sqlite3Strlen30(zTab);
+  146|       }
+  147|     }
+  148| 
+  149|     /* If there is a schema mismatch on the current table, proceed to the
+  150|     ** next change. A log message has already been issued. */
+  151|     if( schemaMismatch ) continue;
+  152| 
+  153|     /* If this is a call to apply_v3(), invoke xFilterIter here. */
+  154|     if( xFilterIter && 0==xFilterIter(pCtx, pIter) ) continue;
+  155| 
+  156|     rc = sessionApplyOneWithRetry(db, pIter, &sApply, xConflict, pCtx);
+  157|   }
+  158| 
+  159|   bPatchset = pIter->bPatchset;
+  160|   if( rc==SQLITE_OK ){
+  161|     rc = sqlite3changeset_finalize(pIter);
+  162|   }else{
+  163|     sqlite3changeset_finalize(pIter);
+  164|   }
+  165| 
+  166|   if( rc==SQLITE_OK ){
+  167|     rc = sessionRetryConstraints(db, bPatchset, zTab, &sApply, xConflict, pCtx);
+  168|   }
+  169| 
+  170|   if( rc==SQLITE_OK ){
+  171|     int nFk, notUsed;
+  172|     sqlite3_db_status(db, SQLITE_DBSTATUS_DEFERRED_FKS, &nFk, &notUsed, 0);
+  173|     if( nFk!=0 ){
+  174|       int res = SQLITE_CHANGESET_ABORT;
+  175|       sqlite3_changeset_iter sIter;
+  176|       memset(&sIter, 0, sizeof(sIter));
+  177|       sIter.nCol = nFk;
+  178|       res = xConflict(pCtx, SQLITE_CHANGESET_FOREIGN_KEY, &sIter);
+  179|       if( res!=SQLITE_CHANGESET_OMIT ){
+  180|         rc = SQLITE_CONSTRAINT;
+  181|       }
+  182|     }
+  183|   }
+  184| 
+  185|   {
+  186|     int rc2 = sqlite3_exec(db, "PRAGMA defer_foreign_keys = 0", 0, 0, 0);
+  187|     if( rc==SQLITE_OK ) rc = rc2;
+  188|   }
+  189| 
+  190|   if( (flags & SQLITE_CHANGESETAPPLY_NOSAVEPOINT)==0 ){
+  191|     if( rc==SQLITE_OK ){
+  192|       rc = sqlite3_exec(db, "RELEASE changeset_apply", 0, 0, 0);
+  193|     }
+  194|     if( rc!=SQLITE_OK ){
+  195|       sqlite3_exec(db, "ROLLBACK TO changeset_apply", 0, 0, 0);
+  196|       sqlite3_exec(db, "RELEASE changeset_apply", 0, 0, 0);
+  197|     }
+  198|   }
+  199| 
+  200|   assert( sApply.bRebase || sApply.rebase.nBuf==0 );
+  201|   if( rc==SQLITE_OK && bPatchset==0 && sApply.bRebase ){
+  202|     assert( ppRebase!=0 && pnRebase!=0 );
+  203|     *ppRebase = (void*)sApply.rebase.aBuf;
+  204|     *pnRebase = sApply.rebase.nBuf;
+  205|     sApply.rebase.aBuf = 0;
+  206|   }
+  207|   sessionUpdateFree(&sApply);
+  208|   sqlite3_finalize(sApply.pInsert);
+  209|   sqlite3_finalize(sApply.pDelete);
+  210|   sqlite3_finalize(sApply.pSelect);
+  211|   sqlite3_free((char*)sApply.azCol);  /* cast works around VC++ bug */
+  212|   sqlite3_free((char*)sApply.constraints.aBuf);
+  213|   sqlite3_free((char*)sApply.rebase.aBuf);
+  214| 
+  215|   if( (flags & SQLITE_CHANGESETAPPLY_FKNOACTION) && savedFlag==0 ){
+  216|     assert( db->flags & SQLITE_FkNoAction );
+  217|     db->flags &= ~((u64)SQLITE_FkNoAction);
+  218|     db->aDb[0].pSchema->schema_cookie -= 32;
+  219|   }
+  220| 
+  221|   assert( rc!=SQLITE_OK || sApply.zErr==0 );
+  222|   sqlite3_set_errmsg(db, rc, sApply.zErr);
+  223|   sqlite3_free(sApply.zErr);
+  224| 
+  225|   sqlite3_mutex_leave(sqlite3_db_mutex(db));
+  226|   return rc;
+  227| }
+===== END OF D5899 =====
+
+===== FUNCTION D3748 =====
+   1| char* get_peer_tag(const char* msg)
+   2| {
+   3|     static char   tag[MAX_HEADER_LEN];
+   4|     const char  * to_hdr;
+   5|     const char  * ptr;
+   6|     int           tag_i = 0;
+   7| 
+   8|     /* Find start of header */
+   9|     to_hdr = internal_find_header(msg, "To", "t", true);
+  10|     if (!to_hdr) {
+  11|         WARNING("No valid To: header in reply");
+  12|         return nullptr;
+  13|     }
+  14| 
+  15|     /* Skip past display-name */
+  16|     /* FIXME */
+  17| 
+  18|     /* Skip past LA/RA-quoted addr-spec if any */
+  19|     ptr = internal_hdrchr(to_hdr, '>');
+  20|     if (!ptr) {
+  21|         /* Maybe an addr-spec without quotes */
+  22|         ptr = to_hdr;
+  23|     }
+  24| 
+  25|     /* Find tag in this header */
+  26|     ptr = internal_find_param(ptr, "tag");
+  27|     if (!ptr) {
+  28|         return nullptr;
+  29|     }
+  30| 
+  31|     while (*ptr && *ptr != ' ' && *ptr != ';' && *ptr != '\t' &&
+  32|            *ptr != '\r' && *ptr != '\n') {
+  33|         tag[tag_i++] = *(ptr++);
+  34|     }
+  35|     tag[tag_i] = '\0';
+  36| 
+  37|     return tag;
+  38| }
+===== END OF D3748 =====
+
+===== FUNCTION D7968 =====
+  1| static inline int z_vrfy_rtio_cqe_get_mempool_buffer(const struct rtio *r, struct rtio_cqe *cqe,
+  2| 						     uint8_t **buff, uint32_t *buff_len)
+  3| {
+  4| 	K_OOPS(K_SYSCALL_OBJ(r, K_OBJ_RTIO));
+  5| 	K_OOPS(K_SYSCALL_MEMORY_READ(cqe, sizeof(struct rtio_cqe)));
+  6| 	K_OOPS(K_SYSCALL_MEMORY_READ(buff, sizeof(void *)));
+  7| 	K_OOPS(K_SYSCALL_MEMORY_READ(buff_len, sizeof(uint32_t)));
+  8| 	return z_impl_rtio_cqe_get_mempool_buffer(r, cqe, buff, buff_len);
+  9| }
+===== END OF D7968 =====
+
+===== FUNCTION D6068 =====
+   1| void Slice::constructSingleRefPicList( const PicList& rcPicList, RefPicList listId )
+   2| {
+   3|   ReferencePictureList& rRPL = m_RPL[listId];
+   4| 
+   5|   uint32_t numOfActiveRef = getNumRefIdx( listId );
+   6|   CHECK( rRPL.getNumRefEntries() < numOfActiveRef,
+   7|          "For each i equal to 0 or 1, num_ref_entries[ i ][ RplsIdx[ i ] ] shall not be less than NumRefIdxActive[ i ]." );
+   8|   for( int ii = 0; ii < rRPL.getNumRefEntries(); ii++ )
+   9|   {
+  10|     Picture* pcRefPic = nullptr;
+  11|     int      refPOC   = 0;
+  12| 
+  13|     if( !rRPL.isRefPicLongterm( ii ) )
+  14|     {
+  15|       refPOC   = getPOC() + rRPL.getRefPicIdentifier( ii );
+  16|       // A same-layer STRP entry must not resolve to the current POC: that is either the current
+  17|       // picture or a stale POC-colliding picture, neither valid for inter prediction (only the
+  18|       // separate inter-layer path may reference the current POC, in a different layer).
+  19|       CHECK( refPOC == getPOC(), "An STRP entry must not refer to a picture with the current POC" );
+  20|       pcRefPic = xGetRefPic( rcPicList, refPOC, m_pcPic->layerId );
+  21|       CHECK( !pcRefPic, "Picture pointer missing from ref pic list" );
+  22| 
+  23|       pcRefPic->dpbReferenceMark = Picture::ShortTerm;
+  24|     }
+  25|     else
+  26|     {
+  27|       refPOC   = rRPL.calcLTRefPOC( getPOC(), getSPS()->getBitsForPOC(), ii );
+  28|       pcRefPic = xGetLongTermRefPic( rcPicList, refPOC, rRPL.getDeltaPocMSBPresentFlag( ii ), m_pcPic->layerId, true );
+  29|       CHECK( !pcRefPic, "Picture pointer missing from ref pic list" );
+  30|       if( !rRPL.getDeltaPocMSBPresentFlag( ii ) )
+  31|         refPOC = pcRefPic->getPOC();
+  32| 
+  33|       CHECK( getPOC() - refPOC >= ( 1 << 24 ),
+  34|              "There shall be no LTRP entry in RefPicList[ 0 ] or RefPicList[ 1 ] for which the difference between the PicOrderCntVal of the"
+  35|              " current picture and the PicOrderCntVal of the picture referred to by the entry is greater than or equal to 2^24." );
+  36| 
+  37|       pcRefPic->dpbReferenceMark = Picture::LongTerm;
+  38|     }
+  39| 
+  40|     CHECK( pcRefPic->getPOC() != refPOC, "reference picture as wrong POC" );
+  41|     CHECK_FATAL(pcRefPic->chromaFormat != getPic()->chromaFormat,"reference picture has wrong chroma format");
+  42|     // buffers of a reference decoded under a different SPS may lack the margin or wrap-around buffer prediction relies on
+  43|     CHECK( pcRefPic->margin != getPic()->margin, "reference picture has wrong margin" );
+  44|     CHECK( getSPS()->getUseWrapAround() && !pcRefPic->cs->sps->getUseWrapAround(), "reference picture has no wrap-around buffer" );
+  45| 
+  46|     if( ii < numOfActiveRef )
+  47|     {
+  48|       m_apcRefPicList    [listId][ii] = pcRefPic;
+  49|       m_aiRefPOCList     [listId][ii] = refPOC;
+  50|       m_bIsUsedAsLongTerm[listId][ii] = pcRefPic->dpbReferenceMark == Picture::LongTerm;
+  51| 
+  52|       CHECK( !m_apcRefPicList[listId][ii] || m_apcRefPicList[listId][ii]->getTLayer() > getTLayer(),
+  53|              "The picture referred to by each active entry in RefPicList[ 0 ] or RefPicList[ 1 ] shall be present in the DPB and shall"
+  54|              " have TemporalId less than or equal to that of the current picture." );
+  55|       CHECK( !m_pcPic, "m_pcPic not set yet" );
+  56|       CHECK( m_apcRefPicList[listId][ii] == m_pcPic || m_apcRefPicList[listId][ii]->cs->picHeader->getNonReferencePictureFlag(),
+  57|              "The picture referred to by each entry in RefPicList[ 0 ] or RefPicList[ 1 ] shall not be the current picture"
+  58|              " and shall have ph_non_ref_pic_flag equal to 0." );
+  59|       CHECK( getNalUnitType() == NAL_UNIT_CODED_SLICE_STSA && m_apcRefPicList[listId][ii]->getTLayer() == getTLayer(),
+  60|              "When the current slice has nal_unit_type equal to STSA_NUT, there shall be no active entry in RefPicList[ 0 ] or RefPicList[ 1 ]"
+  61|              " that has TemporalId equal to that of the current picture and nuh_layer_id equal to that of the current picture." );
+  62| 
+  63|       for( int j = 0; j < ii; ++j )
+  64|       {
+  65|         CHECK( m_apcRefPicList[listId][j] == m_apcRefPicList[listId][ii] && m_bIsUsedAsLongTerm[listId][j] != m_bIsUsedAsLongTerm[listId][ii],
+  66|                "An STRP entry in RefPicList[ 0 ] or RefPicList[ 1 ] of a slice of a picture and an LTRP entry in RefPicList[ 0 ] or RefPicList[ 1 ]"
+  67|                " of the same slice or a different slice of the same picture shall not refer to the same picture." )
+  68|       }
+  69|     }
+  70|   }
+  71| }
+===== END OF D6068 =====
+
+===== FUNCTION D8378 =====
+   1| static void fts5MergeRowidLists(
+   2|   Fts5Index *p,                   /* FTS5 backend object */
+   3|   Fts5Buffer *p1,                 /* First list to merge */
+   4|   int nBuf,                       /* Number of entries in apBuf[] */
+   5|   Fts5Buffer *aBuf                /* Array of other lists to merge into p1 */
+   6| ){
+   7|   int i1 = 0;
+   8|   int i2 = 0;
+   9|   i64 iRowid1 = 0;
+  10|   i64 iRowid2 = 0;
+  11|   i64 iOut = 0;
+  12|   Fts5Buffer *p2 = &aBuf[0];
+  13|   Fts5Buffer out;
+  14| 
+  15|   (void)nBuf;
+  16|   memset(&out, 0, sizeof(out));
+  17|   assert( nBuf==1 );
+  18|   sqlite3Fts5BufferSize(&p->rc, &out, p1->n + p2->n);
+  19|   if( p->rc ) return;
+  20| 
+  21|   fts5NextRowid(p1, &i1, &iRowid1);
+  22|   fts5NextRowid(p2, &i2, &iRowid2);
+  23|   while( i1>=0 || i2>=0 ){
+  24|     if( i1>=0 && (i2<0 || iRowid1<iRowid2) ){
+  25|       assert( iOut==0 || iRowid1>iOut );
+  26|       fts5BufferSafeAppendVarint(&out, iRowid1 - iOut);
+  27|       iOut = iRowid1;
+  28|       fts5NextRowid(p1, &i1, &iRowid1);
+  29|     }else{
+  30|       assert( iOut==0 || iRowid2>iOut );
+  31|       fts5BufferSafeAppendVarint(&out, iRowid2 - iOut);
+  32|       iOut = iRowid2;
+  33|       if( i1>=0 && iRowid1==iRowid2 ){
+  34|         fts5NextRowid(p1, &i1, &iRowid1);
+  35|       }
+  36|       fts5NextRowid(p2, &i2, &iRowid2);
+  37|     }
+  38|   }
+  39| 
+  40|   fts5BufferSwap(&out, p1);
+  41|   fts5BufferFree(&out);
+  42| }
+===== END OF D8378 =====
+
+===== FUNCTION D5411 =====
+   1| static void bt_hci_le_per_adv_report_common(struct net_buf *buf)
+   2| {
+   3| #if defined(CONFIG_BT_PER_ADV_SYNC_RSP)
+   4| 	struct bt_hci_evt_le_per_advertising_report_v2 *evt;
+   5| #else
+   6| 	struct bt_hci_evt_le_per_advertising_report *evt;
+   7| #endif /* defined(CONFIG_BT_PER_ADV_SYNC_RSP) */
+   8| 
+   9| 	struct bt_le_per_adv_sync *per_adv_sync;
+  10| 	struct bt_le_per_adv_sync_recv_info info;
+  11| 
+  12| 	if (buf->len < sizeof(*evt)) {
+  13| 		LOG_ERR("Unexpected end of buffer");
+  14| 		return;
+  15| 	}
+  16| 
+  17| 	evt = net_buf_pull_mem(buf, sizeof(*evt));
+  18| 
+  19| 	per_adv_sync = bt_hci_per_adv_sync_lookup_handle(sys_le16_to_cpu(evt->handle));
+  20| 
+  21| 	if (!per_adv_sync) {
+  22| 		LOG_ERR("Unknown handle 0x%04X for periodic advertising report",
+  23| 			sys_le16_to_cpu(evt->handle));
+  24| 		return;
+  25| 	}
+  26| 
+  27| 	if (atomic_test_bit(per_adv_sync->flags, BT_PER_ADV_SYNC_RECV_DISABLED)) {
+  28| 		LOG_ERR("Received PA adv report when receive disabled");
+  29| 		return;
+  30| 	}
+  31| 
+  32| 	info.tx_power = evt->tx_power;
+  33| 	info.rssi = evt->rssi;
+  34| 	info.cte_type = bt_get_df_cte_type(evt->cte_type);
+  35| 	info.addr = &per_adv_sync->addr;
+  36| 	info.sid = per_adv_sync->sid;
+  37| 
+  38| #if defined(CONFIG_BT_PER_ADV_SYNC_RSP)
+  39| 	info.periodic_event_counter = sys_le16_to_cpu(evt->periodic_event_counter);
+  40| 	info.subevent = evt->subevent;
+  41| #endif /* CONFIG_BT_PER_ADV_SYNC_RSP */
+  42| 
+  43| 	if (!per_adv_sync->report_truncated) {
+  44| #if CONFIG_BT_PER_ADV_SYNC_BUF_SIZE > 0
+  45| 		if (net_buf_simple_tailroom(&per_adv_sync->reassembly) < evt->length) {
+  46| 			/* The buffer is too small for the entire report. Drop it */
+  47| 			LOG_WRN("Buffer is too small to reassemble the report. "
+  48| 				"Use CONFIG_BT_PER_ADV_SYNC_BUF_SIZE to change "
+  49| 				"the buffer size.");
+  50| 
+  51| 			per_adv_sync->report_truncated = true;
+  52| 			net_buf_simple_reset(&per_adv_sync->reassembly);
+  53| 			return;
+  54| 		}
+  55| 
+  56| 		if (evt->data_status == BT_HCI_LE_ADV_EVT_TYPE_DATA_STATUS_COMPLETE) {
+  57| 			if (per_adv_sync->reassembly.len == 0) {
+  58| 				/* We have not received any partial data before.
+  59| 				 * This buffer can be forwarded without an extra copy.
+  60| 				 */
+  61| 				bt_hci_le_per_adv_report_recv(per_adv_sync, &buf->b, &info);
+  62| 			} else {
+  63| 				net_buf_simple_add_mem(&per_adv_sync->reassembly, buf->data,
+  64| 						       evt->length);
+  65| 				bt_hci_le_per_adv_report_recv(per_adv_sync,
+  66| 							      &per_adv_sync->reassembly, &info);
+  67| 				net_buf_simple_reset(&per_adv_sync->reassembly);
+  68| 			}
+  69| 		} else if (evt->data_status == BT_HCI_LE_ADV_EVT_TYPE_DATA_STATUS_INCOMPLETE) {
+  70| 			LOG_DBG("Received incomplete advertising data. "
+  71| 				"Advertising report dropped.");
+  72| 
+  73| 			net_buf_simple_reset(&per_adv_sync->reassembly);
+  74| 
+  75| 		} else if (evt->data_status == BT_HCI_LE_ADV_EVT_TYPE_DATA_STATUS_PARTIAL) {
+  76| 			net_buf_simple_add_mem(&per_adv_sync->reassembly, buf->data, evt->length);
+  77| #if defined(CONFIG_BT_PER_ADV_SYNC_RSP)
+  78| 		} else if (evt->data_status == BT_HCI_LE_ADV_EVT_TYPE_DATA_STATUS_RX_FAILED &&
+  79| 			   per_adv_sync->num_subevents) {
+  80| 			bt_hci_le_per_adv_report_recv_failure(per_adv_sync, &info);
+  81| #endif /* CONFIG_BT_PER_ADV_SYNC_RSP */
+  82| 		} else {
+  83| 			__ASSERT(false, "Invalid data status 0x%02X", evt->data_status);
+  84| 		}
+  85| #else  /* CONFIG_BT_PER_ADV_SYNC_BUF_SIZE > 0 */
+  86| 		if (evt->data_status == BT_HCI_LE_ADV_EVT_TYPE_DATA_STATUS_COMPLETE) {
+  87| 			bt_hci_le_per_adv_report_recv(per_adv_sync, &buf->b, &info);
+  88| 		} else {
+  89| 			per_adv_sync->report_truncated = true;
+  90| 		}
+  91| #endif /* CONFIG_BT_PER_ADV_SYNC_BUF_SIZE > 0 */
+  92| 	} else if (evt->data_status == BT_HCI_LE_ADV_EVT_TYPE_DATA_STATUS_COMPLETE) {
+  93| 		per_adv_sync->report_truncated = false;
+  94| 	}
+  95| }
+===== END OF D5411 =====
+
+END OF BATCH e7_post_code_B02

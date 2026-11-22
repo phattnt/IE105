@@ -48,10 +48,12 @@ Phân tích phân tầng trực tiếp trên `audit_hint.jsonl` của Qwen3.5-9B
    - Nhóm gợi ý trượt (`miss_changed`, `n = 138`): `audit_hint` tụt xuống **`Net = -0.7%`** (thua `plain +3.6%`, `audit +2.2%`). Do LLM bám theo dòng gợi ý tới `68–73%`, gợi ý trượt ở 39–47% hàm có `flaw_lines` triệt tiêu phần tăng của nhóm trúng.
    - Nhóm `add_only` (`n = 207`, chiếm 36.7% cặp PrimeVul): `eval_pv1_best` bị bỏ qua khi train vì [`prepare_primevul_lines.py`](prepare_primevul_lines.py#L6) gán `flaw_lines = []`, nên trên nhóm này `audit_hint` (`+7.7%`) thua `audit_rand` (`+13.0%`).
 3. **Gợi ý thô bị dính chùm nhưng `llm_audit.py` chưa bật NMS:** Có tới **57.4%** hàm ở `K=3` (`324/564`) và **84.8%** ở `K=5` (`478/564`) có ít nhất 2 dòng gợi ý nằm sát nhau trong vòng ≤ 3 dòng. Trong khi đó [`diverse_topk_order(radius=3)`](clean_diff_labels.py#L179-L208) đã có sẵn trong repo; kiểm tra trên `eval_pv1_best/test_scores.jsonl` (`n = 357`) cho thấy chỉ bật NMS đã nâng `hunk±2` recall rõ rệt:
-   - `K=1`: `31.7% → 31.7%`
+   - `K=1`: `31.4% → 31.6%`
    - `K=3`: **`53.5% → 56.3%` (+2.8 pp)**
-   - `K=5`: **`61.9% → 68.3%` (+6.4 pp)**
+   - `K=5`: **`61.6% → 68.3%` (+6.7 pp)**
    - `K=10`: **`72.5% → 82.1%` (+9.6 pp)**
+   - *(Sửa 21/11: số `K=1` và `K=5` trước đây ghi `31.7 → 31.7` và `61.9 → 68.3`, lệch với [`nms_hunk_rescore.md`](results/gd0_audit/nms_hunk_rescore.md).)*
+   - **Lưu ý đọc số (21/11):** phần tăng này chủ yếu là do NMS trải `K` dòng ra `K` vùng khác nhau, nên cửa sổ ±2 phủ nhiều dòng hơn. Một bảng xếp hạng **không dùng mô hình** cũng được lợi tương tự: `longest` qua cùng NMS tăng `40.1 → 42.9` / `49.6 → 58.3` / `66.1 → 75.1` ở `K=3/5/10`. NMS có ích cho việc *đưa gợi ý đa dạng vào prompt*, nhưng không phải bằng chứng mô hình định vị tốt hơn; khoảng cách mô hình − đối chứng xem bảng ở Mục 4.1.B.
 
 ### 2.3. Thiếu lực thống kê (`MDE ≈ 10.5 pp`) & lý do chọn Multi-sample Voting thay cho Post-CoT Logprob
 - Tính sai số chuẩn ghép cặp (`SE`) trên đúng **408 cặp `CLEAN`** từ các nhánh đã chạy với 1 rollout (`T = 0.6`):
@@ -90,7 +92,7 @@ Mọi nhánh dùng gợi ý và đối chứng ngẫu nhiên giữ **100% cấu 
 - [`pair_protocol.py`](pair_protocol.py): Sửa `rank_acc_debiased` giữ hòa `0.5`, in `ties %` và `flag @med %`, thêm `--clean_json`.
 - [`compare_arms.py`](compare_arms.py): Bổ sung đầy đủ các arm mới, contrast cặp tương ứng và `--clean_json`.
 - [`llm_audit.py`](llm_audit.py): Bổ sung NMS `diverse_topk_order`, `HINT_PLAIN_NEUTRAL` đối xứng, kiến trúc 2 pha `parse_defense` + `build_defense`, `--n_samples` voting, `--subset_json`, và hook `--plain_template_file` / `--system_override`.
-- [`test_llm_audit_v2.py`](test_llm_audit_v2.py): Đạt **23/23 unit tests** (0.019s, stdlib thuần).
+- [`test_llm_audit_v2.py`](test_llm_audit_v2.py): Đạt **8/8 unit tests** (stdlib thuần). *(Sửa 21/11: bản trước ghi `23/23`, nhưng file trong repo có `8` test; cả bộ exp5 hiện là `40` test.)*
 - [`audit_gd0_cpu.py`](audit_gd0_cpu.py): Script kiểm toán Colab CPU cho `OpenVul-GRPO`, tạo `smoke50_clean_pairs.json`, rescore NMS + hunk±2 cho PrimeVul + 6 run SecVulEval.
 
 ### 3.4. Tiến trình chuyển Plan v2 → Plan v2.1 (Kiến trúc tách vai)
@@ -156,6 +158,27 @@ Nguồn: [`nms_hunk_rescore.md`](results/gd0_audit/nms_hunk_rescore.md).
 | `add_only` (neo `after`) | **`nms_r3`** | 204 | 9.3 / **21.1** / 29.9 / 41.7 | **18.6 / 42.2 / 55.9 / 66.2** | 14 / **4** |
 | `add_only` (neo `after`) | `longest` (đối chứng) | 204 | 3.4 / 15.2 / 21.6 / 36.3 | 14.7 / 31.4 / 38.7 / 58.8 | 15 / 7 |
 | `add_only` (neo `both`) | **`nms_r3`** | 204 | 14.7 / 30.4 / 41.2 / 52.0 | **22.6 / 47.1 / 65.2 / 75.5** | 8 / **3** |
+
+- **Đối chứng đi qua cùng NMS (bổ sung 21/11, tập `changed`, `n = 357`):** bảng trên so `nms_r3` của mô hình với `longest` **không** qua NMS, nên khoảng cách bị thổi phồng. Tính lại bằng đúng `diverse_topk_order(radius=3, mask_trivial=True)` cho cả đối chứng (`random` = trung bình 20 seed):
+
+| Cách xếp hạng | Exact T1 / T3 / T5 / T10 | Hunk±2 T1 / T3 / T5 / T10 |
+|---|---|---|
+| mô hình `raw` | 18.2 / 43.1 / 50.1 / 61.6 | 31.4 / 53.5 / 61.6 / 72.5 |
+| mô hình `nms_r3` | 18.5 / 37.8 / 46.2 / 61.1 | 31.7 / 56.3 / 68.3 / 82.1 |
+| `longest` | 9.8 / 23.8 / 31.4 / 48.7 | 18.8 / 40.1 / 49.6 / 66.1 |
+| `longest_nms_r3` | 10.4 / 25.2 / 37.3 / 53.2 | 18.5 / 42.9 / 58.3 / 75.1 |
+| `random` | 5.5 / 14.9 / 22.8 / 36.6 | 18.7 / 38.2 / 50.2 / 65.9 |
+| `random_nms_r3` | 7.8 / 20.0 / 29.6 / 45.8 | 19.5 / 42.7 / 55.7 / 72.7 |
+
+| Hunk±2: mô hình − đối chứng cùng pipeline | T1 | T3 | T5 | T10 |
+|---|---:|---:|---:|---:|
+| `raw` − `longest` | +12.6 | +13.4 | +12.0 | +6.4 |
+| `nms_r3` − `longest_nms_r3` | +13.2 | +13.4 | +10.0 | +7.0 |
+| `raw` − `random` | +12.7 | +15.3 | +11.4 | +6.6 |
+| `nms_r3` − `random_nms_r3` | +12.2 | +13.6 | +12.6 | +9.4 |
+
+  **Cách đọc:** tín hiệu định vị của ModernBERT là thật và ổn định, khoảng `+10` đến `+13` điểm % Hunk±2 so với đối chứng cùng pipeline ở `K ≤ 5` (và `+18` đến `+28` điểm % Exact). NMS **không** làm khoảng cách đó lớn lên: riêng nó cộng `+3` đến `+10` điểm % Hunk±2 cho *mọi* bảng xếp hạng, kể cả ngẫu nhiên, và làm Exact Top-3/5 của mô hình giảm `5.3` / `3.9` điểm %. Con số nên trích là "`+13.4` điểm % so với `longest` cùng NMS ở Top-3", không phải "`56.3%` so với `40.1%`".
+  **Phạm vi:** bảng này tính trên máy cục bộ từ `eval_pv1_best/test_scores.jsonl`. [`audit_gd0_cpu.py`](audit_gd0_cpu.py) đã được thêm các dòng `longest_nms_r3` / `random` / `random_nms_r3` cho mọi tập con và cho SecVulEval, nhưng [`nms_hunk_rescore.md`](results/gd0_audit/nms_hunk_rescore.md) trong repo **chưa** được sinh lại (cần `primevul_test_paired` và 6 run SecVulEval trên Colab CPU, `~0.02 CU`). Vì vậy các con số `add_only` và SecVulEval bên dưới vẫn chưa có đối chứng cùng NMS.
 
 - **Trên SecVulEval test (`n = 1.037`):** Trên cả 6 mô hình (`s0_base2`, `s1_base2`, `s0_lw`, `s0_conv`, `s0_s13_conv`, `unixcoder_1024_s0_conv`), bật `nms_r3` tăng **Hunk±2 Top-5 thêm `+6.0` đến `+9.8` điểm %** (ví dụ `s0_base2`: `66.2% → 74.3%`; `s0_conv`: `63.8% → 73.6%`), và **Hunk±2 Top-10 nhóm C tăng từ `39.4–48.5%` lên `54.5–59.7%`**.
 
@@ -224,7 +247,14 @@ Nguồn: [`nms_hunk_rescore.md`](results/gd0_audit/nms_hunk_rescore.md).
   - **Mục tiêu định lượng:** Hạ `P-V` có chọn lọc (bác bỏ dương tính giả trên bản vá nhiều hơn trên bản lỗi) để kéo `Net` và `rank_acc` trên tập `CLEAN` vượt mốc `OpenVul-SFT plain` (`+9.31%`), đồng thời đối chứng trực tiếp xem `audit_hint` (Pha 1 có gợi ý ModernBERT trúng dòng lỗi) khi qua Falsifier có thắng `plain` + Falsifier hay không.
 
 - **Hướng B (Khép kín đối chứng sạch cho mô hình mạnh nhất hiện có): `OpenVul-SFT-ep3` với `plain` vs `plain_hint_nms` vs `plain_rand`**
-  - **Cơ sở:** `OpenVul-SFT-ep3` (`Net = +9.31%` trên `408` cặp `CLEAN`; `+24.0%` trên `smoke50`) chưa pernah có nhánh đối chứng `plain_rand` và chưa dùng NMS (`r = 3`) hay prompt đối xứng.
+  - **Cơ sở:** `OpenVul-SFT-ep3` (`Net = +9.31%` trên `408` cặp `CLEAN`; `+24.0%` trên `smoke50`) chưa từng có nhánh đối chứng `plain_rand` và chưa dùng NMS (`r = 3`) hay prompt đối xứng.
   - **Thiết kế:** Chạy 3 nhánh `plain`, `plain_hint_nms` (`K=3`, `r=3`), `plain_rand` (`K=3`) trên `50` cặp `CLEAN` với `OpenVul-SFT-ep3` (format JSON gốc có `probability`, tránh suy thoái bão hòa kiểu GRPO), kiểm định trực tiếp giả thuyết: *gợi ý dòng ModernBERT-NMS có đẩy `OpenVul-SFT` vượt cả `plain` lẫn `plain_rand` khi loại bỏ hoàn toàn khuôn khổ `AUDIT` OR-gate hay không*.
 
 > **Thứ tự khuyến nghị:** Thử **Hướng B** trên 50 cặp trước (hoặc ghép **Hướng A** trực tiếp trên kết quả `results/openvul_test/` đã lưu để không mất chi phí chạy lại Pha 1). Cả hai đều khả thi thoải mái trong **`65.23 CU`** còn lại.
+
+### 5.4. Trạng thái & ghi chú rà soát (21/11/2026)
+
+- **Hướng A và Hướng B chưa được chạy.** Sau GĐ 1A, dự án chuyển thẳng sang [`PLAN_V3_BREAKTHROUGH.md`](PLAN_V3_BREAKTHROUGH.md) (probing + QLoRA) mà không ghi quyết định đóng hay hoãn Plan v2.2. Hiện trạng đúng là **hoãn, chưa có kết quả**: câu hỏi "gợi ý dòng có giúp LLM ở mức hàm không" vẫn chưa có câu trả lời có đối chứng `plain_rand`. Hướng A Pha 1 vẫn là `0 CU` (dùng lại `results/openvul_test/`), nên nếu Plan v3 Tầng 2 không qua cổng thì đây là việc rẻ nhất còn lại.
+- **Số dư CU:** `65.23 CU` ở đầu tài liệu và ở câu trên là số tại thời điểm 20/11. Sau các phiên Plan v3 (sổ ở Mục 3.5) còn **`60.47 CU`**.
+- **Lực thống kê của chính các quyết định trong tài liệu này:** Mục 2.3 tính `MDE ≈ 10.3–11.3` điểm % trên `~400` cặp `CLEAN`. Hai quyết định dừng lại dựa trên mẫu nhỏ hơn nhiều: `debate_nms` bị loại sau `2` cặp (`4` hàm), và GĐ 1A dừng ở `25` cặp (`51` hàm). Sai số chuẩn `3.8%` của một hiệu hai nhánh ở `~400` cặp tương ứng khoảng `15%` ở `25` cặp (tỉ lệ `√(400/25) = 4`), nên hiệu `+4.0%` (GRPO) so với `+16.0%` (SFT) không tách được về thống kê. Lý do dừng hợp lệ là các tín hiệu **không phụ thuộc cỡ mẫu theo cách đó**: `flag_rate = 86.27%`, `ties = 72.0%`, `think_forced = 35.29%`. Không nên trích `Net` hay `rank_acc` của GĐ 1A như một kết quả so sánh.
+- **`debate_nms` chưa được thử công bằng:** nhánh này chạy với `think_budget = 2048` mỗi pha trong khi `plain` chạy `3072` (bảng Mục 4.2.A), trên một mô hình mà Mục 5.2 ghi nhận cần trung bình `~3.500` token suy nghĩ. `think_forced = 75%` vì vậy một phần là hệ quả của trần thấp hơn, và mẫu chỉ có `4` hàm. Kết luận đúng là "`debate_nms` không chạy được ở `2048` token/pha trên `OpenVul-GRPO`", chưa phải "kiến trúc 2 pha không hiệu quả".

@@ -1,0 +1,22 @@
+| đặc trưng | ROC thô | ROC phân tầng độ dài (20 tầng) | ROC phân tầng, chiều ngược |
+|---|---:|---:|---:|
+| chars | 0.8121 | 0.5513 | 0.4487 |
+| calls | 0.8143 | 0.6038 | 0.3962 |
+| sinks | 0.6112 | 0.5552 | 0.4448 |
+| index | 0.6824 | 0.5300 | 0.4700 |
+| branches | 0.7904 | 0.5525 | 0.4475 |
+| arrows | 0.7260 | 0.5343 | 0.4657 |
+| nullchecks | 0.6941 | 0.5276 | 0.4724 |
+| comparisons | 0.7781 | 0.5543 | 0.4457 |
+| error_exits | 0.6172 | 0.5363 | 0.4637 |
+| calls/char | 0.4345 | 0.5736 | 0.4264 |
+| sinks/char | 0.5978 | 0.5552 | 0.4448 |
+| index/char | 0.6300 | 0.5308 | 0.4692 |
+| branches/char | 0.6087 | 0.5465 | 0.4535 |
+| arrows/char | 0.5491 | 0.5327 | 0.4673 |
+| nullchecks/char | 0.6201 | 0.5242 | 0.4758 |
+| comparisons/char | 0.5666 | 0.5484 | 0.4516 |
+| error_exits/char | 0.5801 | 0.5341 | 0.4659 |
+| MODEL ModernBERT pv1 | 0.7848 | 0.6845 | 0.3155 |
+
+tầng: 20 tầng theo phân vị độ dài của 695 hàm lỗi; số hàm lành rơi vào tầng thấp nhất: 9130 / 25216

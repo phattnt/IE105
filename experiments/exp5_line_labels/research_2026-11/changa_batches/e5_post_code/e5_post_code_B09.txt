@@ -1,0 +1,863 @@
+BATCH e5_post_code_B09: 9 functions. IDs in order: A9814, A4335, A6148, A2962, A6443, A4201, A9694, A1565, A2584
+
+===== FUNCTION A9814 =====
+   1| static int handle_incoming_queue(struct netfront_queue *queue,
+   2| 				 struct sk_buff_head *rxq)
+   3| {
+   4| 	struct netfront_stats *rx_stats = this_cpu_ptr(queue->info->rx_stats);
+   5| 	int packets_dropped = 0;
+   6| 	struct sk_buff *skb;
+   7| 
+   8| 	while ((skb = __skb_dequeue(rxq)) != NULL) {
+   9| 		int pull_to = NETFRONT_SKB_CB(skb)->pull_to;
+  10| 
+  11| 		/* pull_to comes from the first slot's length, which the
+  12| 		 * backend controls.  Make sure the head holds at least an
+  13| 		 * Ethernet header for eth_type_trans().
+  14| 		 */
+  15| 		if (!pskb_may_pull(skb, max(pull_to, ETH_HLEN))) {
+  16| 			kfree_skb(skb);
+  17| 			packets_dropped++;
+  18| 			queue->info->netdev->stats.rx_errors++;
+  19| 			continue;
+  20| 		}
+  21| 
+  22| 		/* Ethernet work: Delayed to here as it peeks the header. */
+  23| 		skb->protocol = eth_type_trans(skb, queue->info->netdev);
+  24| 		skb_reset_network_header(skb);
+  25| 
+  26| 		if (checksum_setup(queue->info->netdev, skb)) {
+  27| 			kfree_skb(skb);
+  28| 			packets_dropped++;
+  29| 			queue->info->netdev->stats.rx_errors++;
+  30| 			continue;
+  31| 		}
+  32| 
+  33| 		u64_stats_update_begin(&rx_stats->syncp);
+  34| 		u64_stats_inc(&rx_stats->packets);
+  35| 		u64_stats_add(&rx_stats->bytes, skb->len);
+  36| 		u64_stats_update_end(&rx_stats->syncp);
+  37| 
+  38| 		/* Pass it up. */
+  39| 		napi_gro_receive(&queue->napi, skb);
+  40| 	}
+  41| 
+  42| 	return packets_dropped;
+  43| }
+===== END OF A9814 =====
+
+===== FUNCTION A4335 =====
+   1| static int snd_pcm_pre_start(struct snd_pcm_substream *substream,
+   2| 			     snd_pcm_state_t state)
+   3| {
+   4| 	struct snd_pcm_runtime *runtime = substream->runtime;
+   5| 	if (runtime->state != SNDRV_PCM_STATE_PREPARED)
+   6| 		return -EBADFD;
+   7| 	if (atomic_read(&runtime->buffer_accessing) < 0)
+   8| 		return -EBADFD; /* during hw_params, hw_free or prepare */
+   9| 	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK &&
+  10| 	    !snd_pcm_playback_data(substream))
+  11| 		return -EPIPE;
+  12| 	runtime->trigger_tstamp_latched = false;
+  13| 	runtime->trigger_master = substream;
+  14| 	return 0;
+  15| }
+===== END OF A4335 =====
+
+===== FUNCTION A6148 =====
+    1| static void scx_root_enable_workfn(struct kthread_work *work)
+    2| {
+    3| 	struct scx_enable_cmd *cmd = container_of(work, struct scx_enable_cmd, work);
+    4| 	struct sched_ext_ops *ops = cmd->ops;
+    5| 	struct cgroup *cgrp = root_cgroup();
+    6| 	struct scx_sched *sch;
+    7| 	struct scx_task_iter sti;
+    8| 	struct task_struct *p;
+    9| 	int i, cpu, ret;
+   10| 
+   11| 	mutex_lock(&scx_enable_mutex);
+   12| 
+   13| 	if (scx_enable_state() != SCX_DISABLED) {
+   14| 		ret = -EBUSY;
+   15| 		goto err_unlock;
+   16| 	}
+   17| 
+   18| 	/*
+   19| 	 * @ops->priv binds @ops to its scx_sched instance. It is set here by
+   20| 	 * scx_alloc_and_add_sched() and cleared at the tail of bpf_scx_unreg(),
+   21| 	 * which runs after scx_root_disable() has dropped scx_enable_mutex. If
+   22| 	 * it's still non-NULL here, a previous attachment on @ops has not
+   23| 	 * finished tearing down; proceeding would let the in-flight unreg's
+   24| 	 * RCU_INIT_POINTER(NULL) clobber the @ops->priv we are about to assign.
+   25| 	 */
+   26| 	if (rcu_access_pointer(ops->priv)) {
+   27| 		ret = -EBUSY;
+   28| 		goto err_unlock;
+   29| 	}
+   30| 
+   31| 	ret = alloc_kick_syncs();
+   32| 	if (ret)
+   33| 		goto err_unlock;
+   34| 
+   35| 	if (ops->flags & SCX_OPS_TID_TO_TASK) {
+   36| 		ret = rhashtable_init(&scx_tid_hash, &scx_tid_hash_params);
+   37| 		if (ret)
+   38| 			goto err_free_ksyncs;
+   39| 	}
+   40| 
+   41| #ifdef CONFIG_EXT_SUB_SCHED
+   42| 	cgroup_get(cgrp);
+   43| #endif
+   44| 	sch = scx_alloc_and_add_sched(cmd, cgrp, NULL);
+   45| 	if (IS_ERR(sch)) {
+   46| 		ret = PTR_ERR(sch);
+   47| 		goto err_free_tid_hash;
+   48| 	}
+   49| 
+   50| 	if (sch->is_cid_type)
+   51| 		static_branch_enable(&__scx_is_cid_type);
+   52| 
+   53| 	/*
+   54| 	 * Transition to ENABLING and clear exit info to arm the disable path.
+   55| 	 * Failure triggers full disabling from here on.
+   56| 	 */
+   57| 	WARN_ON_ONCE(scx_set_enable_state(SCX_ENABLING) != SCX_DISABLED);
+   58| 	WARN_ON_ONCE(scx_root);
+   59| 
+   60| 	atomic_long_set(&scx_nr_rejected, 0);
+   61| 
+   62| 	for_each_possible_cpu(cpu) {
+   63| 		struct rq *rq = cpu_rq(cpu);
+   64| 
+   65| 		rq->scx.local_dsq.sched = sch;
+   66| 		rq->scx.cpuperf_target = SCX_CPUPERF_ONE;
+   67| 	}
+   68| 
+   69| 	scx_discard_stale_ecaps_syncs();
+   70| 	scx_rescue_set_knobs(sch);
+   71| 
+   72| 	/*
+   73| 	 * Keep CPUs stable during enable so that the BPF scheduler can track
+   74| 	 * online CPUs by watching ->on/offline_cpu() after ->init().
+   75| 	 */
+   76| 	cpus_read_lock();
+   77| 
+   78| 	/*
+   79| 	 * Build the cid mapping into a private under-construction set. It
+   80| 	 * becomes visible to readers only through scx_cid_publish_tables() once
+   81| 	 * ops.init_cids() has finalized the layout.
+   82| 	 */
+   83| 	ret = scx_cid_init(sch);
+   84| 	if (ret) {
+   85| 		cpus_read_unlock();
+   86| 		goto err_disable;
+   87| 	}
+   88| 
+   89| 	/*
+   90| 	 * Make the scheduler instance visible. Must be inside cpus_read_lock().
+   91| 	 * See handle_hotplug().
+   92| 	 */
+   93| 	rcu_assign_pointer(scx_root, sch);
+   94| 
+   95| 	ret = scx_link_sched(sch);
+   96| 	if (ret) {
+   97| 		cpus_read_unlock();
+   98| 		goto err_disable;
+   99| 	}
+  100| 
+  101| 	scx_idle_enable(ops);
+  102| 
+  103| 	/*
+  104| 	 * A cid-form scheduler finalizes its cid layout in ops.init_cids(),
+  105| 	 * which may call scx_bpf_cid_override(). Run it before the caps and
+  106| 	 * shard state are built so the final layout is in effect.
+  107| 	 */
+  108| 	if (sch->is_cid_type && sch->ops_cid.init_cids) {
+  109| 		ret = SCX_CALL_OP_RET(sch, init_cids, NULL);
+  110| 		if (ret) {
+  111| 			ret = scx_ops_sanitize_err(sch, "init_cids", ret);
+  112| 			cpus_read_unlock();
+  113| 			scx_error(sch, "ops.init_cids() failed (%d)", ret);
+  114| 			goto err_disable;
+  115| 		}
+  116| 	}
+  117| 
+  118| 	/* the cid layout is final, expose it to readers */
+  119| 	scx_cid_publish_tables();
+  120| 
+  121| 	ret = scx_arena_pool_init(sch);
+  122| 	if (ret) {
+  123| 		cpus_read_unlock();
+  124| 		goto err_disable;
+  125| 	}
+  126| 
+  127| 	ret = scx_set_cmask_scratch_alloc(sch);
+  128| 	if (ret) {
+  129| 		cpus_read_unlock();
+  130| 		goto err_disable;
+  131| 	}
+  132| 
+  133| 	ret = scx_alloc_pshards(sch);
+  134| 	if (ret) {
+  135| 		cpus_read_unlock();
+  136| 		goto err_disable;
+  137| 	}
+  138| 
+  139| 	scx_init_root_caps(sch);
+  140| 
+  141| 	/* the cid caps and shards are live now, so ops.init() can query them */
+  142| 	if (sch->ops.init) {
+  143| 		ret = SCX_CALL_OP_RET(sch, init, NULL);
+  144| 		if (ret) {
+  145| 			ret = scx_ops_sanitize_err(sch, "init", ret);
+  146| 			cpus_read_unlock();
+  147| 			scx_error(sch, "ops.init() failed (%d)", ret);
+  148| 			goto err_disable;
+  149| 		}
+  150| 		sch->exit_info->flags |= SCX_EFLAG_INITIALIZED;
+  151| 	}
+  152| 
+  153| 	ret = scx_sched_sysfs_add(sch);
+  154| 	if (ret) {
+  155| 		cpus_read_unlock();
+  156| 		goto err_disable;
+  157| 	}
+  158| 
+  159| 	for (i = SCX_OPI_CPU_HOTPLUG_BEGIN; i < SCX_OPI_CPU_HOTPLUG_END; i++)
+  160| 		if (((void (**)(void))ops)[i])
+  161| 			set_bit(i, sch->has_op);
+  162| 
+  163| 	ret = check_hotplug_seq(sch, ops);
+  164| 	if (ret) {
+  165| 		cpus_read_unlock();
+  166| 		goto err_disable;
+  167| 	}
+  168| 	scx_idle_update_selcpu_topology(ops);
+  169| 
+  170| 	cpus_read_unlock();
+  171| 
+  172| 	ret = scx_validate_ops(sch, ops);
+  173| 	if (ret)
+  174| 		goto err_disable;
+  175| 
+  176| 	/*
+  177| 	 * Attach the ext_server bandwidth reservation before anything is
+  178| 	 * committed so that we can fail the enable if the root domain cannot
+  179| 	 * accommodate it. The matching fair_server detach is deferred to the
+  180| 	 * tail of this function, after the switch is fully committed and can no
+  181| 	 * longer fail.
+  182| 	 *
+  183| 	 * On failure, err_disable funnels into scx_root_disable() which
+  184| 	 * detaches ext_server, so partially-attached state is cleaned up
+  185| 	 * automatically.
+  186| 	 */
+  187| 	for_each_possible_cpu(cpu) {
+  188| 		struct rq *rq = cpu_rq(cpu);
+  189| 
+  190| 		scoped_guard(rq_lock_irqsave, rq) {
+  191| 			update_rq_clock(rq);
+  192| 			ret = dl_server_attach_bw(&rq->ext_server);
+  193| 		}
+  194| 		if (ret) {
+  195| 			pr_warn("sched_ext: failed to attach ext_server on CPU %d (%d)\n",
+  196| 				cpu, ret);
+  197| 			goto err_disable;
+  198| 		}
+  199| 	}
+  200| 
+  201| 	/*
+  202| 	 * Once __scx_enabled is set, %current can be switched to SCX anytime.
+  203| 	 * This can lead to stalls as some BPF schedulers (e.g. userspace
+  204| 	 * scheduling) may not function correctly before all tasks are switched.
+  205| 	 * Init in bypass mode to guarantee forward progress.
+  206| 	 */
+  207| 	scx_bypass(sch, true);
+  208| 
+  209| 	for (i = SCX_OPI_NORMAL_BEGIN; i < SCX_OPI_NORMAL_END; i++)
+  210| 		if (((void (**)(void))ops)[i])
+  211| 			set_bit(i, sch->has_op);
+  212| 
+  213| 	if (sch->ops.cpu_acquire || sch->ops.cpu_release)
+  214| 		sch->ops.flags |= SCX_OPS_HAS_CPU_PREEMPT;
+  215| 
+  216| 	/*
+  217| 	 * Lock out forks, cgroup on/offlining and moves before opening the
+  218| 	 * floodgate so that they don't wander into the operations prematurely.
+  219| 	 */
+  220| 	percpu_down_write(&scx_fork_rwsem);
+  221| 
+  222| 	WARN_ON_ONCE(scx_init_task_enabled);
+  223| 	scx_init_task_enabled = true;
+  224| 
+  225| 	/* flip under fork_rwsem; the iter below covers existing tasks */
+  226| 	if (ops->flags & SCX_OPS_TID_TO_TASK)
+  227| 		static_branch_enable(&__scx_tid_to_task_enabled);
+  228| 
+  229| 	/*
+  230| 	 * Enable ops for every task. Fork is excluded by scx_fork_rwsem
+  231| 	 * preventing new tasks from being added. No need to exclude tasks
+  232| 	 * leaving as sched_ext_dead() can handle both prepped and enabled
+  233| 	 * tasks. Prep all tasks first and then enable them with preemption
+  234| 	 * disabled.
+  235| 	 *
+  236| 	 * All cgroups should be initialized before scx_init_task() so that the
+  237| 	 * BPF scheduler can reliably track each task's cgroup membership from
+  238| 	 * scx_init_task(). Lock out cgroup on/offlining and task migrations
+  239| 	 * while tasks are being initialized so that scx_cgroup_can_attach()
+  240| 	 * never sees uninitialized tasks.
+  241| 	 */
+  242| 	scx_cgroup_lock();
+  243| 	set_cgroup_sched(sch_cgroup(sch), sch);
+  244| 	ret = scx_cgroup_init(sch);
+  245| 	if (ret)
+  246| 		goto err_disable_unlock_all;
+  247| 
+  248| 	WARN_ON_ONCE(scx_cgroup_enabled);
+  249| 	scx_cgroup_enabled = true;
+  250| 
+  251| 	scx_task_iter_start(&sti, NULL);
+  252| 	while ((p = scx_task_iter_next_locked(&sti))) {
+  253| 		/*
+  254| 		 * @p is in scx_tasks under scx_tasks_lock, and SCX_TASK_DEAD
+  255| 		 * tasks are filtered by scx_task_iter_next_locked().
+  256| 		 * sched_ext_dead() removes @p from scx_tasks under the same
+  257| 		 * lock before put_task_struct_rcu_user() runs, so @p->usage
+  258| 		 * is guaranteed > 0 here.
+  259| 		 */
+  260| 		get_task_struct(p);
+  261| 
+  262| 		/*
+  263| 		 * Set %INIT_BEGIN under the iter's rq lock so that a concurrent
+  264| 		 * sched_ext_dead() does not call ops.exit_task() on @p while
+  265| 		 * ops.init_task() is running. If sched_ext_dead() runs before
+  266| 		 * this store, it has already removed @p from scx_tasks and the
+  267| 		 * iter won't visit @p; if it runs after, it observes
+  268| 		 * %INIT_BEGIN and transitions to %DEAD without calling ops,
+  269| 		 * leaving the post-init recheck below to unwind.
+  270| 		 */
+  271| 		scx_set_task_state(p, SCX_TASK_INIT_BEGIN);
+  272| 		scx_task_iter_unlock(&sti);
+  273| 
+  274| 		ret = __scx_init_task(sch, p, NULL, false);
+  275| 
+  276| 		scx_task_iter_relock(&sti, p);
+  277| 
+  278| 		if (unlikely(ret)) {
+  279| 			if (scx_get_task_state(p) != SCX_TASK_DEAD)
+  280| 				scx_set_task_state(p, SCX_TASK_NONE);
+  281| 			scx_task_iter_stop(&sti);
+  282| 			scx_error(sch, "ops.init_task() failed (%d) for %s[%d]",
+  283| 				  ret, p->comm, p->pid);
+  284| 			put_task_struct(p);
+  285| 			goto err_disable_unlock_all;
+  286| 		}
+  287| 
+  288| 		if (scx_get_task_state(p) == SCX_TASK_DEAD) {
+  289| 			/*
+  290| 			 * sched_ext_dead() observed %INIT_BEGIN and set %DEAD.
+  291| 			 * ops.exit_task() is owed to the sched __scx_init_task()
+  292| 			 * ran against; call it now.
+  293| 			 */
+  294| 			scx_sub_init_cancel_task(sch, p);
+  295| 		} else {
+  296| 			scx_set_task_state(p, SCX_TASK_INIT);
+  297| 			scx_set_task_sched(p, sch);
+  298| 			scx_set_task_state(p, SCX_TASK_READY);
+  299| 		}
+  300| 
+  301| 		/*
+  302| 		 * Insert into the tid hash. scx_tasks_lock is held by the iter;
+  303| 		 * list_empty() guards against sched_ext_dead() having taken @p
+  304| 		 * off the list while init ran unlocked.
+  305| 		 */
+  306| 		if (scx_tid_to_task_enabled() && !list_empty(&p->scx.tasks_node))
+  307| 			scx_tid_hash_insert(p);
+  308| 
+  309| 		put_task_struct(p);
+  310| 	}
+  311| 	scx_task_iter_stop(&sti);
+  312| 	scx_cgroup_unlock();
+  313| 	percpu_up_write(&scx_fork_rwsem);
+  314| 
+  315| 	/*
+  316| 	 * All tasks are READY. It's safe to turn on scx_enabled() and switch
+  317| 	 * all eligible tasks.
+  318| 	 */
+  319| 	WRITE_ONCE(scx_switching_all, !(ops->flags & SCX_OPS_SWITCH_PARTIAL));
+  320| 	static_branch_enable(&__scx_enabled);
+  321| 
+  322| 	/*
+  323| 	 * We're fully committed and can't fail. The task READY -> ENABLED
+  324| 	 * transitions here are synchronized against sched_ext_dead() through
+  325| 	 * scx_tasks_lock.
+  326| 	 */
+  327| 	percpu_down_write(&scx_fork_rwsem);
+  328| 	scx_task_iter_start(&sti, NULL);
+  329| 	while ((p = scx_task_iter_next_locked(&sti))) {
+  330| 		unsigned int queue_flags = DEQUEUE_SAVE | DEQUEUE_MOVE;
+  331| 		const struct sched_class *old_class = p->sched_class;
+  332| 		const struct sched_class *new_class = scx_setscheduler_class(p);
+  333| 
+  334| 		if (scx_get_task_state(p) != SCX_TASK_READY)
+  335| 			continue;
+  336| 
+  337| 		if (old_class != new_class)
+  338| 			queue_flags |= DEQUEUE_CLASS;
+  339| 
+  340| 		scoped_guard (sched_change, p, queue_flags) {
+  341| 			scx_set_task_slice(p, READ_ONCE(sch->slice_dfl));
+  342| 			p->sched_class = new_class;
+  343| 		}
+  344| 	}
+  345| 	scx_task_iter_stop(&sti);
+  346| 	percpu_up_write(&scx_fork_rwsem);
+  347| 
+  348| 	scx_bypass(sch, false);
+  349| 
+  350| 	if (!scx_tryset_enable_state(SCX_ENABLED, SCX_ENABLING)) {
+  351| 		WARN_ON_ONCE(atomic_read(&sch->exit_kind) == SCX_EXIT_NONE);
+  352| 		ret = -EBUSY;
+  353| 		goto err_disable;
+  354| 	}
+  355| 
+  356| 	if (!(ops->flags & SCX_OPS_SWITCH_PARTIAL))
+  357| 		static_branch_enable(&__scx_switched_all);
+  358| 
+  359| 	/*
+  360| 	 * Detach the fair_server bandwidth reservation now that the switch
+  361| 	 * is fully committed. In full mode (!SCX_OPS_SWITCH_PARTIAL) no
+  362| 	 * task will ever run in the fair class, so give that bandwidth
+  363| 	 * back to the RT class. The matching ext_server attach already
+  364| 	 * happened earlier; this only releases bandwidth and cannot fail.
+  365| 	 *
+  366| 	 * In partial mode keep fair_server attached.
+  367| 	 */
+  368| 	if (scx_switched_all()) {
+  369| 		for_each_possible_cpu(cpu) {
+  370| 			struct rq *rq = cpu_rq(cpu);
+  371| 
+  372| 			guard(rq_lock_irqsave)(rq);
+  373| 			update_rq_clock(rq);
+  374| 			dl_server_detach_bw(&rq->fair_server);
+  375| 		}
+  376| 	}
+  377| 
+  378| 	pr_info("sched_ext: BPF scheduler \"%s\" enabled%s\n",
+  379| 		sch->ops.name, scx_switched_all() ? "" : " (partial)");
+  380| 	kobject_uevent(&sch->kobj, KOBJ_ADD);
+  381| 	mutex_unlock(&scx_enable_mutex);
+  382| 
+  383| 	atomic_long_inc(&scx_enable_seq);
+  384| 
+  385| 	cmd->ret = 0;
+  386| 	return;
+  387| 
+  388| err_free_tid_hash:
+  389| 	if (ops->flags & SCX_OPS_TID_TO_TASK)
+  390| 		rhashtable_free_and_destroy(&scx_tid_hash, NULL, NULL);
+  391| err_free_ksyncs:
+  392| 	free_kick_syncs();
+  393| err_unlock:
+  394| 	mutex_unlock(&scx_enable_mutex);
+  395| 	cmd->ret = ret;
+  396| 	return;
+  397| 
+  398| err_disable_unlock_all:
+  399| 	scx_cgroup_unlock();
+  400| 	percpu_up_write(&scx_fork_rwsem);
+  401| 	/* we'll soon enter disable path, keep bypass on */
+  402| err_disable:
+  403| 	mutex_unlock(&scx_enable_mutex);
+  404| 	/*
+  405| 	 * Returning an error code here would not pass all the error information
+  406| 	 * to userspace. Record errno using scx_error() for cases scx_error()
+  407| 	 * wasn't already invoked and exit indicating success so that the error
+  408| 	 * is notified through ops.exit() with all the details.
+  409| 	 *
+  410| 	 * Flush scx_disable_work to ensure that error is reported before init
+  411| 	 * completion. sch's base reference will be put by bpf_scx_unreg().
+  412| 	 */
+  413| 	scx_error(sch, "scx_root_enable() failed (%d)", ret);
+  414| 	scx_flush_disable_work(sch);
+  415| 	cmd->ret = 0;
+  416| }
+===== END OF A6148 =====
+
+===== FUNCTION A2962 =====
+   1| int ovl_fileattr_set(const struct mnt_idmap *idmap,
+   2| 		     struct dentry *dentry, struct file_kattr *fa)
+   3| {
+   4| 	struct inode *inode = d_inode(dentry);
+   5| 	struct path upperpath;
+   6| 	unsigned int flags;
+   7| 	int err;
+   8| 
+   9| 	err = ovl_copy_up(dentry);
+  10| 	if (!err) {
+  11| 		ovl_path_real(dentry, &upperpath);
+  12| 
+  13| 		err = ovl_want_write(dentry);
+  14| 		if (err)
+  15| 			goto out;
+  16| 
+  17| 		with_ovl_creds(inode->i_sb) {
+  18| 			/*
+  19| 			 * Store immutable/append-only flags in xattr and clear them
+  20| 			 * in upper fileattr (in case they were set by older kernel)
+  21| 			 * so children of "ovl-immutable" directories lower aliases of
+  22| 			 * "ovl-immutable" hardlinks could be copied up.
+  23| 			 * Clear xattr when flags are cleared.
+  24| 			 */
+  25| 			err = ovl_set_protattr(inode, upperpath.dentry, fa);
+  26| 			if (!err)
+  27| 				err = ovl_real_fileattr_set(&upperpath, fa);
+  28| 		}
+  29| 		ovl_drop_write(dentry);
+  30| 
+  31| 		/*
+  32| 		 * Merge real inode flags with inode flags read from
+  33| 		 * overlay.protattr xattr
+  34| 		 */
+  35| 		flags = ovl_inode_real(inode)->i_flags & OVL_COPY_I_FLAGS_MASK;
+  36| 
+  37| 		BUILD_BUG_ON(OVL_PROT_I_FLAGS_MASK & ~OVL_COPY_I_FLAGS_MASK);
+  38| 		flags |= inode->i_flags & OVL_PROT_I_FLAGS_MASK;
+  39| 		inode_set_flags(inode, flags, OVL_COPY_I_FLAGS_MASK);
+  40| 
+  41| 		/* Update ctime */
+  42| 		ovl_copyattr(inode);
+  43| 	}
+  44| out:
+  45| 	return err;
+  46| }
+===== END OF A2962 =====
+
+===== FUNCTION A6443 =====
+    1| static void read_bulk_callback(struct urb *urb)
+    2| {
+    3| 	pegasus_t *pegasus = urb->context;
+    4| 	struct net_device *net;
+    5| 	u8 *buf = urb->transfer_buffer;
+    6| 	int rx_status, count = urb->actual_length;
+    7| 	int status = urb->status;
+    8| 	int rx_offset = 0;
+    9| 	__u16 pkt_len;
+   10| 
+   11| 	if (!pegasus)
+   12| 		return;
+   13| 
+   14| 	net = pegasus->net;
+   15| 	if (!netif_device_present(net) || !netif_running(net))
+   16| 		return;
+   17| 
+   18| 	switch (status) {
+   19| 	case 0:
+   20| 		break;
+   21| 	case -ETIME:
+   22| 		netif_dbg(pegasus, rx_err, net, "reset MAC\n");
+   23| 		pegasus->flags &= ~PEGASUS_RX_BUSY;
+   24| 		break;
+   25| 	case -EPIPE:		/* stall, or disconnect from TT */
+   26| 		/* FIXME schedule work to clear the halt */
+   27| 		netif_warn(pegasus, rx_err, net, "no rx stall recovery\n");
+   28| 		return;
+   29| 	case -ENOENT:
+   30| 	case -ECONNRESET:
+   31| 	case -ESHUTDOWN:
+   32| 		netif_dbg(pegasus, ifdown, net, "rx unlink, %d\n", status);
+   33| 		return;
+   34| 	default:
+   35| 		netif_dbg(pegasus, rx_err, net, "RX status %d\n", status);
+   36| 		goto goon;
+   37| 	}
+   38| 
+   39| 	if (count < 4)
+   40| 		goto goon;
+   41| 
+   42| 	rx_status = buf[count - 2];
+   43| 	if (rx_status & 0x1c) {
+   44| 		netif_dbg(pegasus, rx_err, net,
+   45| 			  "RX packet error %x\n", rx_status);
+   46| 		net->stats.rx_errors++;
+   47| 		if (rx_status & 0x04)	/* runt	*/
+   48| 			net->stats.rx_length_errors++;
+   49| 		if (rx_status & 0x08)
+   50| 			net->stats.rx_crc_errors++;
+   51| 		if (rx_status & 0x10)	/* extra bits	*/
+   52| 			net->stats.rx_frame_errors++;
+   53| 		goto goon;
+   54| 	}
+   55| 	if (pegasus->chip == 0x8513) {
+   56| 		pkt_len = le32_to_cpu(*(__le32 *)urb->transfer_buffer);
+   57| 		pkt_len &= 0x0fff;
+   58| 		rx_offset = 2;
+   59| 	} else {
+   60| 		pkt_len = buf[count - 3] << 8;
+   61| 		pkt_len += buf[count - 4];
+   62| 		pkt_len &= 0xfff;
+   63| 		pkt_len -= 4;
+   64| 	}
+   65| 
+   66| 	/*
+   67| 	 * If the packet is unreasonably long, quietly drop it rather than
+   68| 	 * kernel panicing by calling skb_put.
+   69| 	 */
+   70| 	if (pkt_len > PEGASUS_MTU - rx_offset)
+   71| 		goto goon;
+   72| 
+   73| 	/*
+   74| 	 * at this point we are sure pegasus->rx_skb != NULL
+   75| 	 * so we go ahead and pass up the packet.
+   76| 	 */
+   77| 	skb_reserve(pegasus->rx_skb, rx_offset);
+   78| 	skb_put(pegasus->rx_skb, pkt_len);
+   79| 	pegasus->rx_skb->protocol = eth_type_trans(pegasus->rx_skb, net);
+   80| 	netif_rx(pegasus->rx_skb);
+   81| 	net->stats.rx_packets++;
+   82| 	net->stats.rx_bytes += pkt_len;
+   83| 
+   84| 	if (pegasus->flags & PEGASUS_UNPLUG)
+   85| 		return;
+   86| 
+   87| 	pegasus->rx_skb = __netdev_alloc_skb_ip_align(pegasus->net, PEGASUS_MTU,
+   88| 						      GFP_ATOMIC);
+   89| 
+   90| 	if (pegasus->rx_skb == NULL)
+   91| 		goto tl_sched;
+   92| goon:
+   93| 	usb_fill_bulk_urb(pegasus->rx_urb, pegasus->usb,
+   94| 			  usb_rcvbulkpipe(pegasus->usb, PEGASUS_USB_EP_BULK_IN),
+   95| 			  pegasus->rx_skb->data, PEGASUS_MTU,
+   96| 			  read_bulk_callback, pegasus);
+   97| 	rx_status = usb_submit_urb(pegasus->rx_urb, GFP_ATOMIC);
+   98| 	if (rx_status == -ENODEV)
+   99| 		netif_device_detach(pegasus->net);
+  100| 	else if (rx_status) {
+  101| 		pegasus->flags |= PEGASUS_RX_URB_FAIL;
+  102| 		goto tl_sched;
+  103| 	} else {
+  104| 		pegasus->flags &= ~PEGASUS_RX_URB_FAIL;
+  105| 	}
+  106| 
+  107| 	return;
+  108| 
+  109| tl_sched:
+  110| 	tasklet_schedule(&pegasus->rx_tl);
+  111| }
+===== END OF A6443 =====
+
+===== FUNCTION A4201 =====
+   1| void tcp_ao_connect_init(struct sock *sk)
+   2| {
+   3| 	struct tcp_sock *tp = tcp_sk(sk);
+   4| 	struct tcp_ao_info *ao_info;
+   5| 	struct hlist_node *next;
+   6| 	union tcp_ao_addr *addr;
+   7| 	struct tcp_ao_key *key;
+   8| 	int family, l3index;
+   9| 
+  10| 	ao_info = rcu_dereference_protected(tp->ao_info,
+  11| 					    lockdep_sock_is_held(sk));
+  12| 	if (!ao_info)
+  13| 		return;
+  14| 
+  15| 	/* Remove all keys that don't match the peer */
+  16| 	family = sk->sk_family;
+  17| 	if (family == AF_INET)
+  18| 		addr = (union tcp_ao_addr *)&sk->sk_daddr;
+  19| #if IS_ENABLED(CONFIG_IPV6)
+  20| 	else if (family == AF_INET6)
+  21| 		addr = (union tcp_ao_addr *)&sk->sk_v6_daddr;
+  22| #endif
+  23| 	else
+  24| 		return;
+  25| 	l3index = l3mdev_master_ifindex_by_index(sock_net(sk),
+  26| 						 sk->sk_bound_dev_if);
+  27| 
+  28| 	hlist_for_each_entry(key, &ao_info->head, node) {
+  29| 		if (tcp_ao_key_cmp(key, l3index, addr, key->prefixlen,
+  30| 				   family, -1, -1)) {
+  31| 			/* pairs with tcp_inbound_ao_hash() */
+  32| 			synchronize_rcu();
+  33| 			break;
+  34| 		}
+  35| 	}
+  36| 
+  37| 	hlist_for_each_entry_safe(key, next, &ao_info->head, node) {
+  38| 		if (!tcp_ao_key_cmp(key, l3index, addr, key->prefixlen, family, -1, -1))
+  39| 			continue;
+  40| 
+  41| 		if (key == ao_info->current_key)
+  42| 			ao_info->current_key = NULL;
+  43| 		if (key == ao_info->rnext_key)
+  44| 			ao_info->rnext_key = NULL;
+  45| 		hlist_del_rcu(&key->node);
+  46| 		atomic_sub(tcp_ao_sizeof_key(key), &sk->sk_omem_alloc);
+  47| 		call_rcu(&key->rcu, tcp_ao_key_free_rcu);
+  48| 	}
+  49| 
+  50| 	key = tp->af_specific->ao_lookup(sk, sk, -1, -1);
+  51| 	if (key) {
+  52| 		/* if current_key or rnext_key were not provided,
+  53| 		 * use the first key matching the peer
+  54| 		 */
+  55| 		if (!ao_info->current_key)
+  56| 			ao_info->current_key = key;
+  57| 		if (!ao_info->rnext_key)
+  58| 			ao_info->rnext_key = key;
+  59| 		tp->tcp_header_len += tcp_ao_len_aligned(key);
+  60| 
+  61| 		ao_info->lisn = htonl(tp->write_seq);
+  62| 		ao_info->snd_sne = 0;
+  63| 	} else {
+  64| 		/* Can't happen: tcp_connect() verifies that there's
+  65| 		 * at least one tcp-ao key that matches the remote peer.
+  66| 		 */
+  67| 		WARN_ON_ONCE(1);
+  68| 		rcu_assign_pointer(tp->ao_info, NULL);
+  69| 		kfree(ao_info);
+  70| 	}
+  71| }
+===== END OF A4201 =====
+
+===== FUNCTION A9694 =====
+   1| int tty_port_open(struct tty_port *port, struct tty_struct *tty,
+   2| 							struct file *filp)
+   3| {
+   4| 	scoped_guard(spinlock_irq, &port->lock)
+   5| 		++port->count;
+   6| 	tty_port_tty_set(port, tty);
+   7| 
+   8| 	/*
+   9| 	 * Do the device-specific open only if the hardware isn't
+  10| 	 * already initialized. Serialize open and shutdown using the
+  11| 	 * port mutex.
+  12| 	 */
+  13| 
+  14| 	scoped_guard(mutex, &port->mutex) {
+  15| 		if (tty_port_initialized(port))
+  16| 			break;
+  17| 		clear_bit(TTY_IO_ERROR, &tty->flags);
+  18| 		if (port->ops->activate) {
+  19| 			int retval = port->ops->activate(port, tty);
+  20| 			if (retval) {
+  21| 				set_bit(TTY_IO_ERROR, &tty->flags);
+  22| 				return retval;
+  23| 			}
+  24| 		}
+  25| 		tty_port_set_initialized(port, true);
+  26| 	}
+  27| 	return tty_port_block_til_ready(port, tty, filp);
+  28| }
+===== END OF A9694 =====
+
+===== FUNCTION A1565 =====
+   1| static int xsk_map_gen_lookup(struct bpf_map *map, struct bpf_insn *insn_buf)
+   2| {
+   3| 	const int ret = BPF_REG_0, mp = BPF_REG_1, index = BPF_REG_2;
+   4| 	struct bpf_insn *insn = insn_buf;
+   5| 
+   6| 	*insn++ = BPF_LDX_MEM(BPF_W, ret, index, 0);
+   7| 	*insn++ = BPF_JMP32_IMM(BPF_JGE, ret, map->max_entries, 5);
+   8| 	*insn++ = BPF_ALU64_IMM(BPF_LSH, ret, ilog2(sizeof(struct xsk_sock *)));
+   9| 	*insn++ = BPF_ALU64_IMM(BPF_ADD, mp, offsetof(struct xsk_map, xsk_map));
+  10| 	*insn++ = BPF_ALU64_REG(BPF_ADD, ret, mp);
+  11| 	*insn++ = BPF_LDX_MEM(BPF_SIZEOF(struct xsk_sock *), ret, ret, 0);
+  12| 	*insn++ = BPF_JMP_IMM(BPF_JA, 0, 0, 1);
+  13| 	*insn++ = BPF_MOV64_IMM(ret, 0);
+  14| 	return insn - insn_buf;
+  15| }
+===== END OF A1565 =====
+
+===== FUNCTION A2584 =====
+   1| int amdgpu_gem_userptr_ioctl(struct drm_device *dev, void *data,
+   2| 			     struct drm_file *filp)
+   3| {
+   4| 	struct ttm_operation_ctx ctx = { true, false };
+   5| 	struct amdgpu_device *adev = drm_to_adev(dev);
+   6| 	struct drm_amdgpu_gem_userptr *args = data;
+   7| 	struct amdgpu_fpriv *fpriv = filp->driver_priv;
+   8| 	struct drm_gem_object *gobj;
+   9| 	struct amdgpu_hmm_range *range;
+  10| 	struct amdgpu_bo *bo;
+  11| 	uint32_t handle;
+  12| 	int r;
+  13| 
+  14| 	args->addr = untagged_addr(args->addr);
+  15| 
+  16| 	if (offset_in_page(args->addr | args->size))
+  17| 		return -EINVAL;
+  18| 
+  19| 	if (!access_ok((void __user *)(uintptr_t)args->addr, args->size))
+  20| 		return -EFAULT;
+  21| 
+  22| 	/* reject unknown flag values */
+  23| 	if (args->flags & ~(AMDGPU_GEM_USERPTR_READONLY |
+  24| 	    AMDGPU_GEM_USERPTR_ANONONLY | AMDGPU_GEM_USERPTR_VALIDATE |
+  25| 	    AMDGPU_GEM_USERPTR_REGISTER))
+  26| 		return -EINVAL;
+  27| 
+  28| 	if (!(args->flags & AMDGPU_GEM_USERPTR_READONLY) &&
+  29| 	     !(args->flags & AMDGPU_GEM_USERPTR_REGISTER)) {
+  30| 
+  31| 		/* if we want to write to it we must install a MMU notifier */
+  32| 		return -EACCES;
+  33| 	}
+  34| 
+  35| 	/* create a gem object to contain this object in */
+  36| 	r = amdgpu_gem_object_create(adev, args->size, 0, AMDGPU_GEM_DOMAIN_CPU,
+  37| 				     0, ttm_bo_type_device, NULL, &gobj, fpriv->xcp_id + 1);
+  38| 	if (r)
+  39| 		return r;
+  40| 
+  41| 	bo = gem_to_amdgpu_bo(gobj);
+  42| 	bo->preferred_domains = AMDGPU_GEM_DOMAIN_GTT;
+  43| 	bo->allowed_domains = AMDGPU_GEM_DOMAIN_GTT;
+  44| 	bo->parent = amdgpu_bo_ref(fpriv->vm.root.bo);
+  45| 	r = amdgpu_ttm_tt_set_userptr(&bo->tbo, args->addr, args->flags);
+  46| 	if (r)
+  47| 		goto release_object;
+  48| 
+  49| 	r = amdgpu_hmm_register(bo, args->addr);
+  50| 	if (r)
+  51| 		goto release_object;
+  52| 
+  53| 	if (args->flags & AMDGPU_GEM_USERPTR_VALIDATE) {
+  54| 		range = amdgpu_hmm_range_alloc(NULL);
+  55| 		if (unlikely(!range))
+  56| 			return -ENOMEM;
+  57| 		r = amdgpu_ttm_tt_get_user_pages(bo, range);
+  58| 		if (r) {
+  59| 			amdgpu_hmm_range_free(range);
+  60| 			goto release_object;
+  61| 		}
+  62| 		r = amdgpu_bo_reserve(bo, true);
+  63| 		if (r)
+  64| 			goto user_pages_done;
+  65| 
+  66| 		amdgpu_ttm_tt_set_user_pages(bo->tbo.ttm, range);
+  67| 
+  68| 		amdgpu_bo_placement_from_domain(bo, AMDGPU_GEM_DOMAIN_GTT);
+  69| 		r = ttm_bo_validate(&bo->tbo, &bo->placement, &ctx);
+  70| 		amdgpu_bo_unreserve(bo);
+  71| 		if (r)
+  72| 			goto user_pages_done;
+  73| 	}
+  74| 
+  75| 	r = drm_gem_handle_create(filp, gobj, &handle);
+  76| 	if (r)
+  77| 		goto user_pages_done;
+  78| 
+  79| 	args->handle = handle;
+  80| 
+  81| user_pages_done:
+  82| 	if (args->flags & AMDGPU_GEM_USERPTR_VALIDATE)
+  83| 		amdgpu_hmm_range_free(range);
+  84| release_object:
+  85| 	drm_gem_object_put(gobj);
+  86| 
+  87| 	return r;
+  88| }
+===== END OF A2584 =====
+
+END OF BATCH e5_post_code_B09

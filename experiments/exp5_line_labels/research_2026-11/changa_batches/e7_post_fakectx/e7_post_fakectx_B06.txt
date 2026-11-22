@@ -1,0 +1,1923 @@
+BATCH e7_post_fakectx_B06: 9 functions. IDs in order: F3205, F1549, F2861, F9615, F6333, F7445, F1712, F8028, F9781
+
+===== FUNCTION F3205 =====
+   1| bool					// O - `true` on success, `false` on failure
+   2| pdfioDictSetStringf(
+   3|     pdfio_dict_t  *dict,		// I - Dictionary
+   4|     const char    *key,			// I - Key
+   5|     const char    *format,		// I - `printf`-style format string
+   6|     ...)				// I - Additional arguments as needed
+   7| {
+   8|   char		buffer[8192];		// String buffer
+   9|   va_list	ap;			// Argument list
+  10| 
+  11| 
+  12|   // Range check input...
+  13|   if (!dict || !key || !format)
+  14|     return (false);
+  15| 
+  16|   // Set the key/value pair...
+  17|   va_start(ap, format);
+  18|   vsnprintf(buffer, sizeof(buffer), format, ap);
+  19|   va_end(ap);
+  20| 
+  21|   return (pdfioDictSetString(dict, key, pdfioStringCreate(dict->pdf, buffer)));
+  22| }
+===== END OF F3205 =====
+===== CONTEXT FOR F3205 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function hex_encode() (referenced by the target function) ---- */
+static inline void hex_encode(unsigned char *str, int len, unsigned char *out)
+{
+   int i;
+   for (i = 0; i < len; ++i) {
+      out[0] = itoa16[str[i]>>4];
+      out[1] = itoa16[str[i]&0xF];
+      out += 2;
+   }
+}
+
+/* ---- same file: definition referenced by the target function ---- */
+FUNC_DECODER(dissector_mysql);
+void mysql_init(void);
+
+===== END OF CONTEXT FOR F3205 =====
+
+===== FUNCTION F1549 =====
+    1| static int qc_info_fill_table(THD *thd, TABLE_LIST *tables,
+    2|                                               COND *cond)
+    3| {
+    4|   int status= 1;
+    5|   CHARSET_INFO *scs= system_charset_info;
+    6|   TABLE *table= tables->table;
+    7|   HASH *queries = qc->get_queries();
+    8| 
+    9|   /* one must have PROCESS privilege to see others' queries */
+   10|   if (check_global_access(thd, PROCESS_ACL, true))
+   11|     return 0;
+   12| 
+   13|   if (qc->try_lock(thd))
+   14|     return 0; // QC is or is being disabled
+   15| 
+   16|   /* loop through all queries in the query cache */
+   17|   for (uint i= 0; i < queries->records; i++)
+   18|   {
+   19|     const uchar *query_cache_block_raw;
+   20|     Query_cache_block* query_cache_block;
+   21|     Query_cache_query* query_cache_query;
+   22|     Query_cache_query_flags flags;
+   23|     uint result_blocks_count;
+   24|     ulonglong result_blocks_size;
+   25|     ulonglong result_blocks_size_used;
+   26|     Query_cache_block *first_result_block;
+   27|     Query_cache_block *result_block;
+   28|     const char *statement_text;
+   29|     size_t statement_text_length;
+   30|     size_t flags_length;
+   31|     const char *key, *db;
+   32|     size_t key_length, db_length;
+   33|     LEX_CSTRING sql_mode_str;
+   34|     const String *tz;
+   35|     CHARSET_INFO *cs_client;
+   36|     CHARSET_INFO *cs_result;
+   37|     CHARSET_INFO *collation;
+   38| 
+   39|     query_cache_block_raw = my_hash_element(queries, i);
+   40|     query_cache_block = (Query_cache_block*)query_cache_block_raw;
+   41|     if (unlikely(!query_cache_block ||
+   42|                  query_cache_block->type != Query_cache_block::QUERY))
+   43|       continue;
+   44| 
+   45|     query_cache_query = query_cache_block->query();
+   46| 
+   47|     /* Get the actual SQL statement for this query cache query */
+   48|     statement_text = (const char*)query_cache_query->query();
+   49|     statement_text_length = strlen(statement_text);
+   50|     /* We truncate SQL statements up to MAX_STATEMENT_TEXT_LENGTH in our I_S table */
+   51|     table->field[COLUMN_STATEMENT_TEXT]->store((char*)statement_text,
+   52|            MY_MIN(statement_text_length, MAX_STATEMENT_TEXT_LENGTH), scs);
+   53| 
+   54|     /* get the entire key that identifies this query cache query */
+   55|     key = (const char*)query_cache_query_get_key(query_cache_block_raw,
+   56|                                                  &key_length, 0);
+   57|     /* get and store the flags */
+   58|     flags_length= key_length - QUERY_CACHE_FLAGS_SIZE;
+   59|     memcpy(&flags, key+flags_length, QUERY_CACHE_FLAGS_SIZE);
+   60|     table->field[COLUMN_LIMIT]->store(flags.limit, 0);
+   61|     table->field[COLUMN_MAX_SORT_LENGTH]->store(flags.max_sort_length, 0);
+   62|     table->field[COLUMN_GROUP_CONCAT_MAX_LENGTH]->store(flags.group_concat_max_len, 0);
+   63| 
+   64|     cs_client= get_charset(flags.character_set_client_num, MYF(MY_WME));
+   65|     if (likely(cs_client))
+   66|       table->field[COLUMN_CHARACTER_SET_CLIENT]->
+   67|         store(&cs_client->cs_name, scs);
+   68|     else
+   69|       table->field[COLUMN_CHARACTER_SET_CLIENT]->
+   70|         store(STRING_WITH_LEN(unknown), scs);
+   71| 
+   72|     cs_result= get_charset(flags.character_set_results_num, MYF(MY_WME));
+   73|     if (likely(cs_result))
+   74|       table->field[COLUMN_CHARACTER_SET_RESULT]->store(&cs_result->cs_name, scs);
+   75|     else
+   76|       table->field[COLUMN_CHARACTER_SET_RESULT]->
+   77|         store(STRING_WITH_LEN(unknown), scs);
+   78| 
+   79|     collation= get_charset(flags.collation_connection_num, MYF(MY_WME));
+   80|     if (likely(collation))
+   81|       table->field[COLUMN_COLLATION]-> store(&collation->coll_name, scs);
+   82|     else
+   83|       table->field[COLUMN_COLLATION]-> store(STRING_WITH_LEN(unknown), scs);
+   84| 
+   85|     tz= flags.time_zone->get_name();
+   86|     if (likely(tz))
+   87|       table->field[COLUMN_TIMEZONE]->store(tz->ptr(), tz->length(), scs);
+   88|     else
+   89|       table->field[COLUMN_TIMEZONE]-> store(STRING_WITH_LEN(unknown), scs);
+   90|     table->field[COLUMN_DEFAULT_WEEK_FORMAT]->store(flags.default_week_format, 0);
+   91|     table->field[COLUMN_DIV_PRECISION_INCREMENT]->store(flags.div_precision_increment, 0);
+   92| 
+   93|     sql_mode_string_representation(thd, flags.sql_mode, &sql_mode_str);
+   94|     table->field[COLUMN_SQL_MODE]->store(sql_mode_str.str, sql_mode_str.length, scs);
+   95| 
+   96|     table->field[COLUMN_LC_TIME_NAMES]->store(flags.lc_time_names->name,strlen(flags.lc_time_names->name), scs);
+   97| 
+   98|     table->field[COLUMN_CLIENT_LONG_FLAG]->store(flags.client_long_flag, 0);
+   99|     table->field[COLUMN_CLIENT_PROTOCOL_41]->store(flags.client_protocol_41, 0);
+  100|     table->field[COLUMN_CLIENT_EXTENDED_METADATA]->
+  101|       store(flags.client_extended_metadata, 0);
+  102|     table->field[COLUMN_PROTOCOL_TYPE]->store(flags.protocol_type, 0);
+  103|     table->field[COLUMN_MORE_RESULTS_EXISTS]->store(flags.more_results_exists, 0);
+  104|     table->field[COLUMN_IN_TRANS]->store(flags.in_trans, 0);
+  105|     table->field[COLUMN_AUTOCOMMIT]->store(flags.autocommit, 0);
+  106|     table->field[COLUMN_PKT_NR]->store(flags.pkt_nr, 0);
+  107|     table->field[COLUMN_HITS]->store(query_cache_query->hits(), 0);
+  108| 
+  109|     /* The database against which the statement is executed is part of the
+  110|        query cache query key
+  111|      */
+  112|     compile_time_assert(QUERY_CACHE_DB_LENGTH_SIZE == 2); 
+  113|     db= key + statement_text_length + 1 + QUERY_CACHE_DB_LENGTH_SIZE;
+  114|     db_length= uint2korr(db - QUERY_CACHE_DB_LENGTH_SIZE);
+  115|     set_if_smaller(db_length, (size_t)(key + key_length - QUERY_CACHE_FLAGS_SIZE - db));
+  116| 
+  117|     table->field[COLUMN_STATEMENT_SCHEMA]->store(db, db_length, scs);
+  118| 
+  119|     /* If we have result blocks, process them */
+  120|     first_result_block= query_cache_query->result();
+  121|     if(query_cache_query->is_results_ready() &&
+  122|        first_result_block)
+  123|     {
+  124|       /* initialize so we can loop over the result blocks*/
+  125|       result_block= first_result_block;
+  126|       result_blocks_count = 1;
+  127|       result_blocks_size = result_block->length;
+  128|       result_blocks_size_used = result_block->used;
+  129| 
+  130|       /* loop over the result blocks*/
+  131|       while((result_block= result_block->next)!=first_result_block)
+  132|       {
+  133|         /* calculate total number of result blocks */
+  134|         result_blocks_count++;
+  135|         /* calculate total size of result blocks */
+  136|         result_blocks_size += result_block->length;
+  137|         /* calculate total of used size of result blocks */
+  138|         result_blocks_size_used += result_block->used;
+  139|       }
+  140|     }
+  141|     else
+  142|     {
+  143|       result_blocks_count = 0;
+  144|       result_blocks_size = 0;
+  145|       result_blocks_size_used = 0;
+  146|     }
+  147|     table->field[COLUMN_RESULT_BLOCKS_COUNT]->store(result_blocks_count, 0);
+  148|     table->field[COLUMN_RESULT_BLOCKS_SIZE]->store(result_blocks_size, 0);
+  149|     table->field[COLUMN_RESULT_BLOCKS_SIZE_USED]->
+  150|       store(result_blocks_size_used, 0);
+  151| 
+  152|     if (schema_table_store_record(thd, table))
+  153|       goto cleanup;
+  154|   }
+  155|   status = 0;
+  156| 
+  157| cleanup:
+  158|   qc->unlock();
+  159|   return status;
+  160| }
+===== END OF F1549 =====
+===== CONTEXT FOR F1549 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function Lz4Decoder::Lz4Decoder() (referenced by the target function) ---- */
+Lz4Decoder::Lz4Decoder(int fd) :
+    m_fd(fd),
+    m_decoded(),
+    m_decoder(LZ4_createStreamDecode()),
+    m_decompressed(),
+    m_decompressed_pos(0),
+    m_compressed(),
+    m_compressed_size(0),
+    m_decompressed_size(0)
+{
+    if (!m_decoder) {
+        throw std::runtime_error("LZ4 Decoder: Failed to create stream decoder");
+    }
+}
+
+/* ---- same file: function Lz4Decoder::decode() (referenced by the target function) ---- */
+DecodeBuffer &Lz4Decoder::decode() {
+    while (!m_decoded.enough_data()) {
+        // Read the header.
+        if (!read_header()) {
+            // There is not enough data to read the whole header.
+            break;
+        }
+
+        // Read the body of the message.
+        if (!read_body()) {
+            // There is not enough data to read the whole body.
+            break;
+        }
+
+        // Decompress the readed message and add it to the decode buffer.
+        decompress();
+    }
+
+    if (m_decoded.is_eof_reached() && m_compressed.size() != 0) {
+        throw std::runtime_error("Incomplete compressed message received");
+    }
+
+    return m_decoded;
+}
+
+===== END OF CONTEXT FOR F1549 =====
+
+===== FUNCTION F2861 =====
+    1| FUNC_DECODER(dissector_vnc)
+    2| {
+    3|    DECLARE_DISP_PTR_END(ptr, end);
+    4|    struct ec_session *s = NULL;
+    5|    void *ident = NULL;
+    6|    char tmp[MAX_ASCII_ADDR_LEN];
+    7|    struct vnc_status *conn_status;
+    8| 
+    9|    /* don't complain about unused var */
+   10|    (void) DECODE_DATALEN;
+   11|    (void) DECODED_LEN;
+   12|    
+   13|    /* Packets coming from the server */
+   14|    if (FROM_SERVER("vnc", PACKET)) {
+   15| 
+   16|       /* Interesting packets have len >= 4 */
+   17|       if (PACKET->DATA.len < 4)
+   18|          return NULL;
+   19| 
+   20|       dissect_create_ident(&ident, PACKET, DISSECT_CODE(dissector_vnc));
+   21| 
+   22|       /* if the session does not exist... */
+   23|       if (session_get(&s, ident, DISSECT_IDENT_LEN) == -E_NOTFOUND) {
+   24| 
+   25|          /* This is the first packet from the server (protocol version) */
+   26|          if (!strncmp((const char*)ptr, "RFB ", 4)) {
+   27| 
+   28|             DEBUG_MSG("\tdissector_vnc BANNER");
+   29| 
+   30|             /* Catch the banner that is like "RFB xxx.yyy" */
+   31|             PACKET->DISSECTOR.banner = strdup((const char*)ptr);
+   32|             /* remove the \n */
+   33|             if ( (ptr = (u_char*)strchr(PACKET->DISSECTOR.banner, '\n')) != NULL )
+   34|                *ptr = '\0';
+   35| 
+   36|             /* create the new session */
+   37|             dissect_create_session(&s, PACKET, DISSECT_CODE(dissector_vnc));
+   38| 
+   39|             /* remember the state (used later) */
+   40|             SAFE_CALLOC(s->data, 1, sizeof(struct vnc_status));
+   41| 
+   42|             conn_status = (struct vnc_status *) s->data;
+   43|             conn_status->status = WAIT_AUTH;
+   44|             strncpy((char*)conn_status->banner, PACKET->DISSECTOR.banner, 16);
+   45| 
+   46|             /* save the session */
+   47|             session_put(s);
+   48|          }
+   49|       } else { /* The session exists */
+   50| 
+   51|          conn_status = (struct vnc_status *) s->data;
+   52| 
+   53|          /* If we are waiting for auth scheme by the server */
+   54|          if (conn_status->status == WAIT_AUTH) {
+   55| 
+   56|             /* Authentication scheme requested by the server:
+   57|              *  0 - Connection Failed
+   58|              *  1 - No Authentication
+   59|              *  2 - VNC Authentication
+   60|              */
+   61| 
+   62|             DEBUG_MSG("\tDissector_vnc AUTH");
+   63| 
+   64|             /* No authentication required!!! */
+   65|             if (!memcmp(ptr, "\x00\x00\x00\x01", 4)) {
+   66| 
+   67|                /*
+   68|                 * Free authentication will be notified on
+   69|                 * next client's packet
+   70|                 */
+   71|                if(!strstr((const char*)conn_status->banner, "008")) { /* TightVNC hack */
+   72|                     conn_status->status = NO_AUTH;
+   73|                }
+   74|             } else if (!memcmp(ptr, "\x00\x00\x00\x00", 4)) { /* Connection Failed */
+   75|                if(!strstr((const char*)conn_status->banner, "008")) { /* TightVNC hack */
+   76|                   /*...so destroy the session*/
+   77|                   dissect_wipe_session(PACKET, DISSECT_CODE(dissector_vnc));
+   78|                   SAFE_FREE(ident);
+   79|                   return NULL;
+   80|                }
+   81| 
+   82|             } else if (!memcmp(ptr, "\x00\x00\x00\x02", 4)) { /* VNC Auth required */
+   83|                /* Skip Authentication type code (if the challenge is in the same packet) */
+   84|                ptr+=4;
+   85| 
+   86|                /* ...and waits for the challenge */
+   87|                conn_status->status = WAIT_CHALLENGE;
+   88|             }
+   89|             else { /* search for challenge packet */
+   90|                char buffer[17];
+   91|                if(PACKET->DATA.len >= 16) {
+   92|                   memcpy(buffer, ptr, 16);
+   93|                   buf[16] = 0;
+   94|                   if(!strstr(buffer, "VNCAUTH_") && PACKET->DATA.len == 16) {
+   95|                      /* Saves the server challenge (16byte) in the session data */
+   96|                      conn_status->status = WAIT_RESPONSE;
+   97|                      memcpy(conn_status->challenge, ptr, 16);
+   98|                   }
+   99|                }
+  100|             }
+  101|          }
+  102| 
+  103|          /* We are waiting for the server challenge */
+  104|          if ((conn_status->status == WAIT_CHALLENGE) && (ptr < end)) {
+  105|             char buffer[17];
+  106|             if(PACKET->DATA.len >= 16) {
+  107|                memcpy(buffer, ptr, 16);
+  108|                buf[16] = 0;
+  109|                /* Saves the server challenge (16byte) in the session data */
+  110|                if(!strstr(buffer, "VNCAUTH_") && PACKET->DATA.len == 16) {
+  111|                   DEBUG_MSG("\tDissector_vnc CHALLENGE");
+  112|                   conn_status->status = WAIT_RESPONSE;
+  113|                   memcpy(conn_status->challenge, ptr, 16);
+  114|                }
+  115|             }
+  116|          } else if (conn_status->status == WAIT_RESULT) { /* We are waiting for login result */
+  117| 
+  118|             /* Login Result
+  119|              *  0 - Ok
+  120|              *  1 - Failed
+  121|              *  2 - Too many attempts
+  122|              */
+  123|             DEBUG_MSG("\tDissector_vnc RESULT");
+  124| 
+  125|             if (!memcmp(ptr, "\x00\x00\x00\x00", 4))
+  126|                conn_status->status = LOGIN_OK;
+  127|             else if (!memcmp(ptr, "\x00\x00\x00\x01", 4))
+  128|                conn_status->status = LOGIN_FAILED;
+  129|             else if (!memcmp(ptr, "\x00\x00\x00\x02", 4))
+  130|                conn_status->status = LOGIN_TOOMANY;
+  131|          }
+  132|       }
+  133|    } else { /* Packets coming from the client */
+  134| 
+  135|       dissect_create_ident(&ident, PACKET, DISSECT_CODE(dissector_vnc));
+  136| 
+  137|       /* Only if we catched the connection from the beginning */
+  138|       if (session_get(&s, ident, DISSECT_IDENT_LEN) == E_SUCCESS) {
+  139| 
+  140|          /* We have to catch even ACKs to dump
+  141|             LOGIN FAILURE information on a client's packet */
+  142|          conn_status = (struct vnc_status *) s->data;
+  143| 
+  144|          /* If there is no auth! */
+  145|          if (conn_status->status == NO_AUTH) {
+  146| 
+  147|             DEBUG_MSG("\tDissector_vnc NOAUTH");
+  148| 
+  149|             PACKET->DISSECTOR.user = strdup("VNC");
+  150|             PACKET->DISSECTOR.pass = strdup("No Password!!!");
+  151| 
+  152|             DISSECT_MSG("VNC : %s:%d -> No authentication required\n", ip_addr_ntoa(&PACKET->L3.dst, tmp),
+  153|                                                                     ntohs(PACKET->L4.dst));
+  154|             dissect_wipe_session(PACKET, DISSECT_CODE(dissector_vnc));
+  155|          } else    /* If we have catched server result */
+  156| 
+  157|             if (conn_status->status >= LOGIN_OK) {
+  158|                u_char *str_ptr, index;
+  159| 
+  160|                DEBUG_MSG("\tDissector_vnc DUMP ENCRYPTED");
+  161| 
+  162|                PACKET->DISSECTOR.user = strdup("VNC");
+  163|                SAFE_CALLOC(PACKET->DISSECTOR.pass, 256, sizeof(char));
+  164| 
+  165|                /* Dump Challenge and Response */
+  166|                snprintf(PACKET->DISSECTOR.pass, 11, "Challenge:");
+  167|                str_ptr = (u_char*)PACKET->DISSECTOR.pass + strlen(PACKET->DISSECTOR.pass);
+  168| 
+  169|                for (index = 0; index < 16; index++)
+  170|                   snprintf((char*)str_ptr + (index * 2), 3, "%.2x", conn_status->challenge[index]);
+  171| 
+  172|                strcat((char*)str_ptr, " Response:");
+  173|                str_ptr =(u_char*) PACKET->DISSECTOR.pass + strlen(PACKET->DISSECTOR.pass);
+  174| 
+  175|                for (index = 0; index < 16; index++)
+  176|                   snprintf((char*)str_ptr + (index * 2), 3, "%.2x", conn_status->response[index]);
+  177| 
+  178|                if (conn_status->status > LOGIN_OK) {
+  179|                   PACKET->DISSECTOR.failed = 1;
+  180|                   DISSECT_MSG("VNC : %s:%d -> %s (Login Failed)\n", ip_addr_ntoa(&PACKET->L3.dst, tmp),
+  181|                                                                  ntohs(PACKET->L4.dst),
+  182|                                                                  PACKET->DISSECTOR.pass);
+  183|                } else {
+  184|                   DISSECT_MSG("VNC : %s:%d -> %s\n", ip_addr_ntoa(&PACKET->L3.dst, tmp),
+  185|                                                   ntohs(PACKET->L4.dst),
+  186|                                                   PACKET->DISSECTOR.pass);
+  187|                }
+  188| 
+  189|                dissect_wipe_session(PACKET, DISSECT_CODE(dissector_vnc));
+  190|          } else { /* If we are waiting for client response (don't care ACKs) */
+  191|             if (conn_status->status == WAIT_RESPONSE && PACKET->DATA.len >= 16) {
+  192|                unsigned char challenge[33];
+  193|                unsigned char response[33];
+  194|                hex_encode(conn_status->challenge, 16, challenge);
+  195|                challenge[32] = 0;
+  196|                hex_encode(ptr, 16, response);
+  197|                response[32] = 0;
+  198|                DEBUG_MSG("\tDissector_vnc RESPONSE");
+  199|                /* Saves the client response (16byte) in the session data */
+  200|                conn_status->status = WAIT_RESULT;
+  201|                memcpy(conn_status->response, ptr, 16);
+  202|                /* even possibly wrong passwords can be useful */
+  203|                DISSECT_MSG("%s-%d:$vnc$*%s*%s\n", ip_addr_ntoa(&PACKET->L3.dst, tmp), ntohs(PACKET->L4.dst), challenge, response);
+  204|             }
+  205|          }
+  206|       }
+  207|    }
+  208| 
+  209|    SAFE_FREE(ident);
+  210|    return NULL;
+  211| }
+===== END OF F2861 =====
+===== CONTEXT FOR F2861 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function z_vrfy_rtio_sqe_copy_in_get_handles() (it references the target function) ---- */
+static inline int z_vrfy_rtio_sqe_copy_in_get_handles(struct rtio *r, const struct rtio_sqe *sqes,
+						      struct rtio_sqe **handle, size_t sqe_count)
+{
+	K_OOPS(K_SYSCALL_OBJ(r, K_OBJ_RTIO));
+
+	K_OOPS(K_SYSCALL_MEMORY_ARRAY_READ(sqes, sqe_count, sizeof(struct rtio_sqe)));
+	if (handle != NULL) {
+		K_OOPS(K_SYSCALL_MEMORY_WRITE(handle, sizeof(*handle)));
+	}
+	struct rtio_sqe *sqe;
+	uint32_t acquirable = rtio_sqe_acquirable(r);
+
+	if (acquirable < sqe_count) {
+		return -ENOMEM;
+	}
+
+
+	for (int i = 0; i < sqe_count; i++) {
+		sqe = rtio_sqe_acquire(r);
+		__ASSERT_NO_MSG(sqe != NULL);
+		if (handle != NULL && i == 0) {
+			*handle = sqe;
+		}
+		*sqe = sqes[i];
+
+		if (!rtio_vrfy_sqe(sqe)) {
+			rtio_sqe_drop_all(r);
+			K_OOPS(true);
+		}
+	}
+
+	/* Already copied *and* verified, no need to redo */
+	return z_impl_rtio_sqe_copy_in_get_handles(r, NULL, NULL, 0);
+}
+
+===== END OF CONTEXT FOR F2861 =====
+
+===== FUNCTION F9615 =====
+    1| bool MobiDoc::ParseHeader() {
+    2|     ReportIf(!pdbReader);
+    3|     if (!pdbReader) {
+    4|         return false;
+    5|     }
+    6| 
+    7|     if (pdbReader->GetRecordCount() == 0) {
+    8|         return false;
+    9|     }
+   10| 
+   11|     docType = GetPdbDocType(pdbReader->GetDbType());
+   12|     if (PdbDocType::Unknown == docType) {
+   13|         logf("unknown pdb type/creator\n");
+   14|         return false;
+   15|     }
+   16| 
+   17|     auto rec = pdbReader->GetRecord(0);
+   18|     u8* firstRecData = (u8*)rec.s;
+   19|     int recSize = rec.len;
+   20|     if (!firstRecData || recSize < kPalmDocHeaderLen) {
+   21|         log(StrL("failed to read record 0\n"));
+   22|         return false;
+   23|     }
+   24| 
+   25|     PalmDocHeader palmDocHdr;
+   26|     DecodePalmDocHeader(firstRecData, &palmDocHdr);
+   27|     compressionType = palmDocHdr.compressionType;
+   28|     if (!IsValidCompression(compressionType)) {
+   29|         logf("MobiDoc::ParseHeader: unknown compression type %d\n", (int)compressionType);
+   30|         return false;
+   31|     }
+   32|     if (PdbDocType::Mobipocket == docType) {
+   33|         // TODO: this needs to be surfaced to the client so
+   34|         // that we can show the right error message
+   35|         if (palmDocHdr.mobi.encrType != kEncryptionNone) {
+   36|             logf("encryption is unsupported\n");
+   37|             return false;
+   38|         }
+   39|     }
+   40|     docRecCount = palmDocHdr.recordsCount;
+   41|     if (docRecCount == pdbReader->GetRecordCount()) {
+   42|         // catch the case where a broken document has an off-by-one error
+   43|         // cf. https://code.google.com/archive/p/sumatrapdf/issues/2529
+   44|         docRecCount--;
+   45|     }
+   46|     constexpr u32 kMaxMobiTextSize = 256 * 1024 * 1024;
+   47|     if (palmDocHdr.uncompressedDocSize > kMaxMobiTextSize) {
+   48|         logf("MOBI text is too large\n");
+   49|         return false;
+   50|     }
+   51|     docUncompressedSize = (int)palmDocHdr.uncompressedDocSize;
+   52| 
+   53|     if (kPalmDocHeaderLen == recSize) {
+   54|         // TODO: calculate imageFirstRec / imagesCount
+   55|         return PdbDocType::Mobipocket != docType;
+   56|     }
+   57|     if (kPalmDocHeaderLen + kMobiHeaderMinLen > recSize) {
+   58|         logf("not enough data for decoding MobiHeader\n");
+   59|         // id and hdrLen
+   60|         return false;
+   61|     }
+   62| 
+   63|     MobiHeader mobiHdr;
+   64|     int mobiDataLen = recSize - kPalmDocHeaderLen;
+   65|     DecodeMobiDocHeader(firstRecData + kPalmDocHeaderLen, mobiDataLen, &mobiHdr);
+   66|     if (!str::EqN(StrL("MOBI"), Str(mobiHdr.id, 4), 4)) {
+   67|         logf("MobiHeader.id is not 'MOBI'\n");
+   68|         return false;
+   69|     }
+   70|     if (mobiHdr.drmEntriesCount != (u32)-1) {
+   71|         logf("DRM is unsupported\n");
+   72|         // load an empty document and display a warning
+   73|         compressionType = kCompressionUnsupportedDrm;
+   74|         Str v = strconv::WStrToCodePage(mobiHdr.textEncoding, WStrL(L"DRM"));
+   75|         AddPropOwned(props, DocProp::UnsupportedFeatures, v);
+   76|         str::Free(v);
+   77|     }
+   78|     textEncoding = (int)mobiHdr.textEncoding;
+   79| 
+   80|     // compare unsigned: a bogus imageFirstRec of e.g. 0xfffffff0 would pass as
+   81|     // a negative int and index records before the first one
+   82|     if (mobiHdr.imageFirstRec < (u32)pdbReader->GetRecordCount()) {
+   83|         imageFirstRec = (int)mobiHdr.imageFirstRec;
+   84|         if (0 == imageFirstRec) {
+   85|             // I don't think this should ever happen but I've seen it
+   86|             imagesCount = 0;
+   87|         } else {
+   88|             imagesCount = pdbReader->GetRecordCount() - imageFirstRec;
+   89|         }
+   90|     }
+   91|     if (kPalmDocHeaderLen + (int)mobiHdr.hdrLen > recSize) {
+   92|         logf("MobiHeader too big\n");
+   93|         return false;
+   94|     }
+   95| 
+   96|     bool hasExtraFlags = (mobiHdr.hdrLen >= 228); // TODO: also only if mobiFormatVersion >= 5?
+   97|     if (hasExtraFlags) {
+   98|         u16 flags = mobiHdr.extraDataFlags;
+   99|         multibyte = ((flags & 1) != 0);
+  100|         while (flags > 1) {
+  101|             if (0 != (flags & 2)) {
+  102|                 trailersCount++;
+  103|             }
+  104|             flags = flags >> 1;
+  105|         }
+  106|     }
+  107| 
+  108|     if (kCompressionHuff == compressionType) {
+  109|         ReportIf(PdbDocType::Mobipocket != docType);
+  110|         rec = pdbReader->GetRecord((int)mobiHdr.huffmanFirstRec);
+  111|         int huffRecSize = rec.len;
+  112|         u8* recData = (u8*)rec.s;
+  113|         if (!recData) {
+  114|             return false;
+  115|         }
+  116|         ReportIf(nullptr != huffDic);
+  117|         huffDic = new HuffDicDecompressor();
+  118|         if (!huffDic->SetHuffData(recData, huffRecSize)) {
+  119|             return false;
+  120|         }
+  121|         int cdicsCount = (int)mobiHdr.huffmanRecCount - 1;
+  122|         if (cdicsCount > kCdicsMax) {
+  123|             logf("MobiDoc::ParseHeader: cdicsCount: %d, kCdicsMax: %d\n", cdicsCount, kCdicsMax);
+  124|             ReportDebugIf(true);
+  125|             return false;
+  126|         }
+  127|         for (int i = 0; i < cdicsCount; i++) {
+  128|             rec = pdbReader->GetRecord((int)mobiHdr.huffmanFirstRec + 1 + i);
+  129|             recData = (u8*)rec.s;
+  130|             huffRecSize = rec.len;
+  131|             if (!recData) {
+  132|                 return false;
+  133|             }
+  134|             if (huffRecSize > (u32)-1) {
+  135|                 return false;
+  136|             }
+  137|             if (!huffDic->AddCdicData(recData, (u32)huffRecSize)) {
+  138|                 return false;
+  139|             }
+  140|         }
+  141|     }
+  142| 
+  143|     if ((mobiHdr.exthFlags & 0x40)) {
+  144|         u32 offset = kPalmDocHeaderLen + mobiHdr.hdrLen;
+  145|         DecodeExthHeader(firstRecData + offset, (int)(recSize - offset));
+  146|     }
+  147| 
+  148|     LoadImages();
+  149|     return true;
+  150| }
+===== END OF F9615 =====
+===== CONTEXT FOR F9615 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function sqlite3changeset_next() (referenced by the target function) ---- */
+int sqlite3changeset_next(sqlite3_changeset_iter *p){
+  return sessionChangesetNext(p, 0, 0, 0);
+}
+
+/* ---- same file: function sqlite3changeset_pk() (referenced by the target function) ---- */
+int sqlite3changeset_pk(
+  sqlite3_changeset_iter *pIter,  /* Iterator object */
+  unsigned char **pabPK,          /* OUT: Array of boolean - true for PK cols */
+  int *pnCol                      /* OUT: Number of entries in output array */
+){
+  *pabPK = pIter->abPK;
+  if( pnCol ) *pnCol = pIter->nCol;
+  return SQLITE_OK;
+}
+
+/* ---- same file: function sessionSelectRow() (referenced by the target function) ---- */
+static int sessionSelectRow(
+  sqlite3 *db,                    /* Database handle */
+  const char *zTab,               /* Table name */
+  SessionApplyCtx *p              /* Session changeset-apply context */
+){
+  /* TODO */
+  return sessionSelectStmt(db, p->bIgnoreNoop,
+      "main", zTab, p->bRowid, p->nCol, p->azCol, p->abPK, &p->pSelect, &p->zErr
+  );
+}
+
+/* ---- same file: function sessionUpdateFree() (referenced by the target function) ---- */
+static void sessionUpdateFree(SessionApplyCtx *p){
+  SessionUpdate *pUp;
+  SessionUpdate *pNext;
+  for(pUp=p->pUp; pUp; pUp=pNext){
+    pNext = pUp->pNext;
+    sqlite3_finalize(pUp->pStmt);
+    sqlite3_free(pUp);
+  }
+  p->pUp = 0;
+  sqlite3_free(p->aUpdateMask);
+  p->aUpdateMask = 0;
+}
+
+/* ---- same file: function sqlite3changeset_op() (referenced by the target function) ---- */
+int sqlite3changeset_op(
+  sqlite3_changeset_iter *pIter,  /* Iterator handle */
+  const char **pzTab,             /* OUT: Pointer to table name */
+  int *pnCol,                     /* OUT: Number of columns in table */
+  int *pOp,                       /* OUT: SQLITE_INSERT, DELETE or UPDATE */
+  int *pbIndirect                 /* OUT: True if change is indirect */
+){
+  *pOp = pIter->op;
+  *pnCol = pIter->nCol;
+  *pzTab = pIter->zTab;
+  if( pbIndirect ) *pbIndirect = pIter->bIndirect;
+  return SQLITE_OK;
+}
+
+/* ---- same file: function sqlite3changeset_finalize() (referenced by the target function) ---- */
+int sqlite3changeset_finalize(sqlite3_changeset_iter *p){
+  int rc = SQLITE_OK;
+  if( p ){
+    int i;                        /* Used to iterate through p->apValue[] */
+    rc = p->rc;
+    if( p->apValue ){
+      for(i=0; i<p->nCol*2; i++) sqlite3ValueFree(p->apValue[i]);
+    }
+    sqlite3_free(p->tblhdr.aBuf);
+    sqlite3_free(p->in.buf.aBuf);
+    sqlite3_free(p);
+  }
+  return rc;
+}
+
+/* ---- same file: function sessionStat1Sql() (referenced by the target function) ---- */
+static int sessionStat1Sql(sqlite3 *db, SessionApplyCtx *p){
+  int rc = sessionSelectRow(db, "sqlite_stat1", p);
+  if( rc==SQLITE_OK ){
+    rc = sessionPrepare(db, &p->pInsert, 0,
+        "INSERT INTO main.sqlite_stat1 VALUES(?1, "
+        "CASE WHEN length(?2)=0 AND typeof(?2)='blob' THEN NULL ELSE ?2 END, "
+        "?3)"
+    );
+  }
+  if( rc==SQLITE_OK ){
+    rc = sessionPrepare(db, &p->pDelete, 0,
+        "DELETE FROM main.sqlite_stat1 WHERE tbl=?1 AND idx IS "
+        "CASE WHEN length(?2)=0 AND typeof(?2)='blob' THEN NULL ELSE ?2 END "
+        "AND (?4 OR stat IS ?3)"
+    );
+  }
+  return rc;
+}
+
+/* ---- same file: function sqlite3changeset_apply() (referenced by the target function) ---- */
+int sqlite3changeset_apply(
+  sqlite3 *db,                    /* Apply change to "main" db of this handle */
+  int nChangeset,                 /* Size of changeset in bytes */
+  void *pChangeset,               /* Changeset blob */
+  int(*xFilter)(
+    void *pCtx,                   /* Copy of sixth arg to _apply() */
+    const char *zTab              /* Table name */
+  ),
+  int(*xConflict)(
+    void *pCtx,                   /* Copy of fifth arg to _apply() */
+    int eConflict,                /* DATA, MISSING, CONFLICT, CONSTRAINT */
+    sqlite3_changeset_iter *p     /* Handle describing change and conflict */
+  ),
+  void *pCtx                      /* First argument passed to xConflict */
+){
+  return sessionChangesetApplyV23(db, 
+      nChangeset, pChangeset, 0, 0, 
+      xFilter, 0, xConflict, pCtx, 
+      0, 0, 0
+  );
+}
+
+/* ---- same file: function sessionInsertRow() (referenced by the target function) ---- */
+static int sessionInsertRow(
+  sqlite3 *db,                    /* Database handle */
+  const char *zTab,               /* Table name */
+  SessionApplyCtx *p              /* Session changeset-apply context */
+){
+  int rc = SQLITE_OK;
+  int i;
+  SessionBuffer buf = {0, 0, 0};
+
+  sessionAppendStr(&buf, "INSERT INTO main.", &rc);
+  sessionAppendIdent(&buf, zTab, &rc);
+  sessionAppendStr(&buf, "(", &rc);
+  for(i=0; i<p->nCol; i++){
+    if( i!=0 ) sessionAppendStr(&buf, ", ", &rc);
+    sessionAppendIdent(&buf, p->azCol[i], &rc);
+  }
+
+  sessionAppendStr(&buf, ") VALUES(?", &rc);
+  for(i=1; i<p->nCol; i++){
+    sessionAppendStr(&buf, ", ?", &rc);
+  }
+  sessionAppendStr(&buf, ")", &rc);
+
+  if( rc==SQLITE_OK ){
+    rc = sessionPrepare(db, &p->pInsert, &p->zErr, (char*)buf.aBuf);
+  }
+  sqlite3_free(buf.aBuf);
+  return rc;
+}
+
+/* ---- same file: function sessionDeleteRow() (referenced by the target function) ---- */
+static int sessionDeleteRow(
+  sqlite3 *db,                    /* Database handle */
+  const char *zTab,               /* Table name */
+  SessionApplyCtx *p              /* Session changeset-apply context */
+){
+  int i;
+  const char *zSep = "";
+  int rc = SQLITE_OK;
+  SessionBuffer buf = {0, 0, 0};
+  int nPk = 0;
+
+  sessionAppendStr(&buf, "DELETE FROM main.", &rc);
+  sessionAppendIdent(&buf, zTab, &rc);
+  sessionAppendStr(&buf, " WHERE ", &rc);
+
+  for(i=0; i<p->nCol; i++){
+    if( p->abPK[i] ){
+      nPk++;
+      sessionAppendStr(&buf, zSep, &rc);
+      sessionAppendIdent(&buf, p->azCol[i], &rc);
+      sessionAppendStr(&buf, " = ?", &rc);
+      sessionAppendInteger(&buf, i+1, &rc);
+      zSep = " AND ";
+    }
+  }
+
+  if( nPk<p->nCol ){
+    sessionAppendStr(&buf, " AND (?", &rc);
+    sessionAppendInteger(&buf, p->nCol+1, &rc);
+    sessionAppendStr(&buf, " OR ", &rc);
+
+    zSep = "";
+    for(i=0; i<p->nCol; i++){
+      if( !p->abPK[i] ){
+        sessionAppendStr(&buf, zSep, &rc);
+        sessionAppendIdent(&buf, p->azCol[i], &rc);
+        sessionAppendStr(&buf, " IS ?", &rc);
+        sessionAppendInteger(&buf, i+1, &rc);
+        zSep = "AND ";
+      }
+    }
+    sessionAppendStr(&buf, ")", &rc);
+  }
+
+  if( rc==SQLITE_OK ){
+    rc = sessionPrepare(db, &p->pDelete, &p->zErr, (char*)buf.aBuf);
+  }
+  sqlite3_free(buf.aBuf);
+
+  return rc;
+}
+
+/* ---- same file: function sessionApplyOneWithRetry() (referenced by the target function) ---- */
+static int sessionApplyOneWithRetry(
+  sqlite3 *db,                    /* Apply change to "main" db of this handle */
+  sqlite3_changeset_iter *pIter,  /* Changeset iterator to read change from */
+  SessionApplyCtx *pApply,        /* Apply context */
+  int(*xConflict)(void*, int, sqlite3_changeset_iter*),
+  void *pCtx                      /* First argument passed to xConflict */
+){
+  int bReplace = 0;
+  int bRetry = 0;
+  int rc;
+
+  rc = sessionApplyOneOp(pIter, pApply, xConflict, pCtx, &bReplace, &bRetry);
+  if( rc==SQLITE_OK ){
+    /* If the bRetry flag is set, the change has not been applied due to an
+    ** SQLITE_CHANGESET_DATA problem (i.e. this is an UPDATE or DELETE and
+    ** a row with the correct PK is present in the db, but one or more other
+    ** fields do not contain the expected values) and the conflict handler 
+    ** returned SQLITE_CHANGESET_REPLACE. In this case retry the operation,
+    ** but pass NULL as the final argument so that sessionApplyOneOp() ignores
+    ** the SQLITE_CHANGESET_DATA problem.  */
+    if( bRetry ){
+      assert( pIter->op==SQLITE_UPDATE || pIter->op==SQLITE_DELETE );
+      rc = sessionApplyOneOp(pIter, pApply, xConflict, pCtx, 0, 0);
+    }
+
+    /* If the bReplace flag is set, the change is an INSERT that has not
+    ** been performed because the database already contains a row with the
+    ** specified primary key and the conflict handler returned
+    ** SQLITE_CHANGESET_REPLACE. In this case remove the conflicting row
+    ** before reattempting the INSERT.  */
+    else if( bReplace ){
+      assert( pIter->op==SQLITE_INSERT );
+      rc = sqlite3_exec(db, "SAVEPOINT replace_op", 0, 0, 0);
+      if( rc==SQLITE_OK ){
+        rc = sessionBindRow(pIter, 
+            sqlite3changeset_new, pApply->nCol, pApply->abPK, pApply->pDelete);
+        sqlite3_bind_int(pApply->pDelete, pApply->nCol+1, 1);
+      }
+      if( rc==SQLITE_OK ){
+        sqlite3_step(pApply->pDelete);
+        rc = sqlite3_reset(pApply->pDelete);
+      }
+      if( rc==SQLITE_OK ){
+        rc = sessionApplyOneOp(pIter, pApply, xConflict, pCtx, 0, 0);
+      }
+      if( rc==SQLITE_OK ){
+        rc = sqlite3_exec(db, "RELEASE replace_op", 0, 0, 0);
+      }
+    }
+  }
+
+  return rc;
+}
+
+/* ---- same file: definition referenced by the target function ---- */
+typedef struct SessionApplyCtx SessionApplyCtx;
+struct SessionApplyCtx {
+  sqlite3 *db;
+  sqlite3_stmt *pDelete;          /* DELETE statement */
+  sqlite3_stmt *pInsert;          /* INSERT statement */
+  sqlite3_stmt *pSelect;          /* SELECT statement */
+  int nCol;                       /* Size of azCol[] and abPK[] arrays */
+  const char **azCol;             /* Array of column names */
+  u8 *abPK;                       /* Boolean array - true if column is in PK */
+  u32 *aUpdateMask;               /* Used by sessionUpdateFind */
+  SessionUpdate *pUp;
+  int bStat1;                     /* True if table is sqlite_stat1 */
+  int bDeferConstraints;          /* True to defer constraints */
+  int bInvertConstraints;         /* Invert when iterating constraints buffer */
+  SessionBuffer constraints;      /* Deferred constraints are stored here */
+  SessionBuffer rebase;           /* Rebase information (if any) here */
+  u8 bRebaseStarted;              /* If table header is already in rebase */
+  u8 bRebase;                     /* True to collect rebase information */
+  u8 bIgnoreNoop;                 /* True to ignore no-op conflicts */
+  u8 bNoUpdateLoop;               /* No update-loop processing */
+  int bRowid;
+  char *zErr;                     /* Error message, if any */
+};
+
+===== END OF CONTEXT FOR F9615 =====
+
+===== FUNCTION F6333 =====
+   1| bool socket_t::impl::rdma_recv(void * data, size_t size) {
+   2|     rdma_conn * c = rdma.get();
+   3|     uint8_t * dst = (uint8_t *)data;
+   4|     size_t rem = size;
+   5|     while (rem > 0) {
+   6|         struct ibv_wc wc;
+   7|         if (!rdma_poll(c->rcq, &wc)) return false;
+   8| 
+   9|         int slot = (int)wc.wr_id;
+  10|         size_t got = wc.byte_len;
+  11|         memcpy(dst, c->rx_slot(slot), got);
+  12| 
+  13|         if (!c->post_rx(slot)) return false;
+  14| 
+  15|         dst += got;
+  16|         rem -= got;
+  17|     }
+  18|     return true;
+  19| }
+===== END OF F6333 =====
+===== CONTEXT FOR F6333 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function distance() (referenced by the target function) ---- */
+static inline float distance(float x, float y, int band)
+{
+    //return pow(fabs(x-y), 2.0);
+    float tmp = x - y;
+    return tmp * tmp;
+}
+
+/* ---- same file: definition referenced by the target function ---- */
+#define POW_TABLE_SIZE (1<<11)
+#define POW_TABLE_OFFSET 3
+#define OPT_SIZE ((1<<15) + 3000)
+
+/* ---- same file: definition referenced by the target function ---- */
+typedef struct NellyMoserEncodeContext {
+    AVCodecContext  *avctx;
+    int             last_frame;
+    AVFloatDSPContext *fdsp;
+    AVTXContext    *mdct_ctx;
+    av_tx_fn        mdct_fn;
+    AudioFrameQueue afq;
+    DECLARE_ALIGNED(32, float, mdct_out)[NELLY_SAMPLES];
+    DECLARE_ALIGNED(32, float, in_buff)[NELLY_SAMPLES];
+    DECLARE_ALIGNED(32, float, buf)[3 * NELLY_BUF_LEN];     ///< sample buffer
+    float           (*opt )[OPT_SIZE];
+    uint8_t         (*path)[OPT_SIZE];
+} NellyMoserEncodeContext;
+
+/* ---- same file: function encode_block() (it references the target function) ---- */
+static void encode_block(NellyMoserEncodeContext *s, unsigned char *output, int output_size)
+{
+    PutBitContext pb;
+    int i, j, band, block, best_idx, power_idx = 0;
+    float power_val, coeff, coeff_sum;
+    float pows[NELLY_FILL_LEN];
+    int bits[NELLY_BUF_LEN], idx_table[NELLY_BANDS];
+    float cand[NELLY_BANDS];
+
+    apply_mdct(s);
+
+    init_put_bits(&pb, output, output_size);
+
+    i = 0;
+    for (band = 0; band < NELLY_BANDS; band++) {
+        coeff_sum = 0;
+        for (j = 0; j < ff_nelly_band_sizes_table[band]; i++, j++) {
+            coeff_sum += s->mdct_out[i                ] * s->mdct_out[i                ]
+                       + s->mdct_out[i + NELLY_BUF_LEN] * s->mdct_out[i + NELLY_BUF_LEN];
+        }
+        cand[band] =
+            log2(FFMAX(1.0, coeff_sum / (ff_nelly_band_sizes_table[band] << 7))) * 1024.0;
+    }
+
+    if (s->avctx->trellis) {
+        get_exponent_dynamic(s, cand, idx_table);
+    } else {
+        get_exponent_greedy(s, cand, idx_table);
+    }
+
+    i = 0;
+    for (band = 0; band < NELLY_BANDS; band++) {
+        if (band) {
+            power_idx += ff_nelly_delta_table[idx_table[band]];
+            put_bits(&pb, 5, idx_table[band]);
+        } else {
+            power_idx = ff_nelly_init_table[idx_table[0]];
+            put_bits(&pb, 6, idx_table[0]);
+        }
+        power_val = pow_table[power_idx & 0x7FF] / (1 << ((power_idx >> 11) + POW_TABLE_OFFSET));
+        for (j = 0; j < ff_nelly_band_sizes_table[band]; i++, j++) {
+            s->mdct_out[i] *= power_val;
+            s->mdct_out[i + NELLY_BUF_LEN] *= power_val;
+            pows[i] = power_idx;
+        }
+    }
+
+    ff_nelly_get_sample_bits(pows, bits);
+
+    for (block = 0; block < 2; block++) {
+        for (i = 0; i < NELLY_FILL_LEN; i++) {
+            if (bits[i] > 0) {
+                const float *table = ff_nelly_dequantization_table + (1 << bits[i]) - 1;
+                coeff = s->mdct_out[block * NELLY_BUF_LEN + i];
+                best_idx =
+                    quant_lut[av_clip (
+                            coeff * quant_lut_mul[bits[i]] + quant_lut_add[bits[i]],
+                            quant_lut_offset[bits[i]],
+                            quant_lut_offset[bits[i]+1] - 1
+                            )];
+	/* ... rest of this item omitted for length ... */
+
+===== END OF CONTEXT FOR F6333 =====
+
+===== FUNCTION F7445 =====
+   1| void Slice::constructSingleRefPicList( const PicList& rcPicList, RefPicList listId )
+   2| {
+   3|   ReferencePictureList& rRPL = m_RPL[listId];
+   4| 
+   5|   uint32_t numOfActiveRef = getNumRefIdx( listId );
+   6|   CHECK( rRPL.getNumRefEntries() < numOfActiveRef,
+   7|          "For each i equal to 0 or 1, num_ref_entries[ i ][ RplsIdx[ i ] ] shall not be less than NumRefIdxActive[ i ]." );
+   8|   for( int ii = 0; ii < rRPL.getNumRefEntries(); ii++ )
+   9|   {
+  10|     Picture* pcRefPic = nullptr;
+  11|     int      refPOC   = 0;
+  12| 
+  13|     if( !rRPL.isRefPicLongterm( ii ) )
+  14|     {
+  15|       refPOC   = getPOC() + rRPL.getRefPicIdentifier( ii );
+  16|       // A same-layer STRP entry must not resolve to the current POC: that is either the current
+  17|       // picture or a stale POC-colliding picture, neither valid for inter prediction (only the
+  18|       // separate inter-layer path may reference the current POC, in a different layer).
+  19|       CHECK( refPOC == getPOC(), "An STRP entry must not refer to a picture with the current POC" );
+  20|       pcRefPic = xGetRefPic( rcPicList, refPOC, m_pcPic->layerId );
+  21|       CHECK( !pcRefPic, "Picture pointer missing from ref pic list" );
+  22| 
+  23|       pcRefPic->dpbReferenceMark = Picture::ShortTerm;
+  24|     }
+  25|     else
+  26|     {
+  27|       refPOC   = rRPL.calcLTRefPOC( getPOC(), getSPS()->getBitsForPOC(), ii );
+  28|       pcRefPic = xGetLongTermRefPic( rcPicList, refPOC, rRPL.getDeltaPocMSBPresentFlag( ii ), m_pcPic->layerId, true );
+  29|       CHECK( !pcRefPic, "Picture pointer missing from ref pic list" );
+  30|       if( !rRPL.getDeltaPocMSBPresentFlag( ii ) )
+  31|         refPOC = pcRefPic->getPOC();
+  32| 
+  33|       CHECK( getPOC() - refPOC >= ( 1 << 24 ),
+  34|              "There shall be no LTRP entry in RefPicList[ 0 ] or RefPicList[ 1 ] for which the difference between the PicOrderCntVal of the"
+  35|              " current picture and the PicOrderCntVal of the picture referred to by the entry is greater than or equal to 2^24." );
+  36| 
+  37|       pcRefPic->dpbReferenceMark = Picture::LongTerm;
+  38|     }
+  39| 
+  40|     CHECK( pcRefPic->getPOC() != refPOC, "reference picture as wrong POC" );
+  41|     CHECK_FATAL(pcRefPic->chromaFormat != getPic()->chromaFormat,"reference picture has wrong chroma format");
+  42| 
+  43|     if( ii < numOfActiveRef )
+  44|     {
+  45|       m_apcRefPicList    [listId][ii] = pcRefPic;
+  46|       m_aiRefPOCList     [listId][ii] = refPOC;
+  47|       m_bIsUsedAsLongTerm[listId][ii] = pcRefPic->dpbReferenceMark == Picture::LongTerm;
+  48| 
+  49|       CHECK( !m_apcRefPicList[listId][ii] || m_apcRefPicList[listId][ii]->getTLayer() > getTLayer(),
+  50|              "The picture referred to by each active entry in RefPicList[ 0 ] or RefPicList[ 1 ] shall be present in the DPB and shall"
+  51|              " have TemporalId less than or equal to that of the current picture." );
+  52|       CHECK( !m_pcPic, "m_pcPic not set yet" );
+  53|       CHECK( m_apcRefPicList[listId][ii] == m_pcPic || m_apcRefPicList[listId][ii]->cs->picHeader->getNonReferencePictureFlag(),
+  54|              "The picture referred to by each entry in RefPicList[ 0 ] or RefPicList[ 1 ] shall not be the current picture"
+  55|              " and shall have ph_non_ref_pic_flag equal to 0." );
+  56|       CHECK( getNalUnitType() == NAL_UNIT_CODED_SLICE_STSA && m_apcRefPicList[listId][ii]->getTLayer() == getTLayer(),
+  57|              "When the current slice has nal_unit_type equal to STSA_NUT, there shall be no active entry in RefPicList[ 0 ] or RefPicList[ 1 ]"
+  58|              " that has TemporalId equal to that of the current picture and nuh_layer_id equal to that of the current picture." );
+  59| 
+  60|       for( int j = 0; j < ii; ++j )
+  61|       {
+  62|         CHECK( m_apcRefPicList[listId][j] == m_apcRefPicList[listId][ii] && m_bIsUsedAsLongTerm[listId][j] != m_bIsUsedAsLongTerm[listId][ii],
+  63|                "An STRP entry in RefPicList[ 0 ] or RefPicList[ 1 ] of a slice of a picture and an LTRP entry in RefPicList[ 0 ] or RefPicList[ 1 ]"
+  64|                " of the same slice or a different slice of the same picture shall not refer to the same picture." )
+  65|       }
+  66|     }
+  67|   }
+  68| }
+===== END OF F7445 =====
+===== CONTEXT FOR F7445 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function ProfileInteger() (referenced by the target function) ---- */
+
+/*
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%                                                                             %
+%                                                                             %
+%                                                                             %
+%   R e a d P S I m a g e                                                     %
+%                                                                             %
+%                                                                             %
+%                                                                             %
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%
+%  ReadPSImage() reads a Postscript image file and returns it.  It allocates
+%  the memory necessary for the new Image structure and returns a pointer
+%  to the new image.
+%
+%  The format of the ReadPSImage method is:
+%
+%      Image *ReadPSImage(const ImageInfo *image_info,ExceptionInfo *exception)
+%
+%  A description of each parameter follows:
+%
+%    o image_info: the image info.
+%
+%    o exception: return any errors or warnings in this structure.
+%
+*/
+
+static inline int ProfileInteger(MagickByteBuffer *buffer,short int *hex_digits)
+{
+  int
+    c,
+    l,
+    value;
+
+  ssize_t
+    i;
+
+  l=0;
+  value=0;
+  for (i=0; i < 2; )
+  {
+    c=ReadMagickByteBuffer(buffer);
+    if ((c == EOF) || ((c == '%') && (l == '%')))
+      {
+        value=(-1);
+        break;
+      }
+    l=c;
+    c&=0xff;
+    if (isxdigit(c) == MagickFalse)
+      continue;
+    value=(int) ((size_t) value << 4)+hex_digits[c];
+    i++;
+  }
+  return(value);
+}
+
+/* ---- same file: function ReadPSImage() (it references the target function) ---- */
+static Image *ReadPSImage(const ImageInfo *image_info,ExceptionInfo *exception)
+{
+  char
+    command[MagickPathExtent],
+    *density,
+    filename[MagickPathExtent],
+    input_filename[MagickPathExtent],
+    message[MagickPathExtent],
+    *options,
+    postscript_filename[MagickPathExtent];
+
+  const char
+    *option;
+
+  const DelegateInfo
+    *delegate_info;
+
+  GeometryInfo
+    geometry_info;
+
+  Image
+    *image,
+    *next,
+    *postscript_image;
+
+  ImageInfo
+    *read_info;
+
+  int
+    file;
+
+  MagickBooleanType
+    crop,
+    fitPage,
+    status;
+
+  MagickStatusType
+    flags;
+
+  PointInfo
+    delta,
+    resolution;
+
+  PSInfo
+    info;
+
+  RectangleInfo
+    page;
+
+  ssize_t
+    count,
+    i;
+
+  unsigned long
+    scene;
+
+  /*
+    Open image file.
+  */
+  assert(image_info != (const ImageInfo *) NULL);
+	/* ... rest of this item omitted for length ... */
+
+===== END OF CONTEXT FOR F7445 =====
+
+===== FUNCTION F1712 =====
+    1| int
+    2| http_header_recv(struct netbuf *nb)
+    3| {
+    4| 	struct connection	*c;
+    5| 	size_t			len;
+    6| 	struct http_header	*hdr;
+    7| 	struct http_request	*req;
+    8| 	u_int8_t		*end_headers;
+    9| 	int			h, i, v, skip, l;
+   10| 	char			*headers[HTTP_REQ_HEADER_MAX];
+   11| 	char			*value, *host, *request[4], *hbuf;
+   12| 
+   13| 	c = nb->owner;
+   14| 
+   15| 	if (nb->s_off < 4)
+   16| 		return (KORE_RESULT_OK);
+   17| 
+   18| 	if (!isalpha(nb->buf[0])) {
+   19| 		http_error_response(c, HTTP_STATUS_BAD_REQUEST);
+   20| 		return (KORE_RESULT_ERROR);
+   21| 	}
+   22| 
+   23| 	skip = 4;
+   24| 	end_headers = kore_mem_find(nb->buf, nb->s_off, "\r\n\r\n", 4);
+   25| 	if (end_headers == NULL) {
+   26| 		end_headers = kore_mem_find(nb->buf, nb->s_off, "\n\n", 2);
+   27| 		if (end_headers == NULL) {
+   28| 			if (nb->s_off == http_header_max) {
+   29| 				http_error_response(c,
+   30| 				    HTTP_STATUS_REQUEST_ENTITY_TOO_LARGE);
+   31| 				return (KORE_RESULT_ERROR);
+   32| 			}
+   33| 			return (KORE_RESULT_OK);
+   34| 		}
+   35| 		skip = 2;
+   36| 	}
+   37| 
+   38| 	*end_headers = '\0';
+   39| 	end_headers += skip;
+   40| 	len = end_headers - nb->buf;
+   41| 	hbuf = (char *)nb->buf;
+   42| 
+   43| 	h = kore_split_string(hbuf, "\r\n", headers, HTTP_REQ_HEADER_MAX);
+   44| 	if (h < 2) {
+   45| 		http_error_response(c, HTTP_STATUS_BAD_REQUEST);
+   46| 		return (KORE_RESULT_OK);
+   47| 	}
+   48| 
+   49| 	v = kore_split_string(headers[0], " ", request, 4);
+   50| 	if (v != 3) {
+   51| 		http_error_response(c, HTTP_STATUS_BAD_REQUEST);
+   52| 		return (KORE_RESULT_OK);
+   53| 	}
+   54| 
+   55| 	skip = 0;
+   56| 	host = NULL;
+   57| 	for (i = 0; i < h; i++) {
+   58| 		if (strncasecmp(headers[i], "host", 4))
+   59| 			continue;
+   60| 
+   61| 		if ((host = http_validate_header(headers[i])) == NULL) {
+   62| 			http_error_response(c, HTTP_STATUS_BAD_REQUEST);
+   63| 			return (KORE_RESULT_OK);
+   64| 		}
+   65| 
+   66| 		if (*host == '\0') {
+   67| 			http_error_response(c, HTTP_STATUS_BAD_REQUEST);
+   68| 			return (KORE_RESULT_OK);
+   69| 		}
+   70| 
+   71| 		skip = i;
+   72| 		break;
+   73| 	}
+   74| 
+   75| 	if (host == NULL) {
+   76| 		http_error_response(c, HTTP_STATUS_BAD_REQUEST);
+   77| 		return (KORE_RESULT_OK);
+   78| 	}
+   79| 
+   80| 	req = http_request_new(c, host, request[0], request[1], request[2]);
+   81| 	if (req == NULL)
+   82| 		return (KORE_RESULT_OK);
+   83| 
+   84| 	/* take full ownership of the buffer. */
+   85| 	req->headers = nb->buf;
+   86| 	nb->buf = NULL;
+   87| 	nb->m_len = 0;
+   88| 
+   89| 	for (i = 1; i < h; i++) {
+   90| 		if (i == skip)
+   91| 			continue;
+   92| 
+   93| 		if ((value = http_validate_header(headers[i])) == NULL) {
+   94| 			req->flags |= HTTP_REQUEST_DELETE;
+   95| 			http_error_response(c, HTTP_STATUS_BAD_REQUEST);
+   96| 			return (KORE_RESULT_OK);
+   97| 		}
+   98| 
+   99| 		if (*value == '\0') {
+  100| 			req->flags |= HTTP_REQUEST_DELETE;
+  101| 			http_error_response(c, HTTP_STATUS_BAD_REQUEST);
+  102| 			return (KORE_RESULT_OK);
+  103| 		}
+  104| 
+  105| 		hdr = kore_pool_get(&http_header_pool);
+  106| 		hdr->header = headers[i];
+  107| 		hdr->value = value;
+  108| 		TAILQ_INSERT_TAIL(&(req->req_headers), hdr, list);
+  109| 
+  110| 		if (req->agent == NULL &&
+  111| 		    !strcasecmp(hdr->header, "user-agent"))
+  112| 			req->agent = hdr->value;
+  113| 
+  114| 		if (req->referer == NULL &&
+  115| 		    !strcasecmp(hdr->header, "referer"))
+  116| 			req->referer = hdr->value;
+  117| 	}
+  118| 
+  119| 	if (req->flags & HTTP_REQUEST_EXPECT_BODY) {
+  120| 		if (http_body_max == 0) {
+  121| 			req->flags |= HTTP_REQUEST_DELETE;
+  122| 			http_error_response(req->owner,
+  123| 			    HTTP_STATUS_METHOD_NOT_ALLOWED);
+  124| 			return (KORE_RESULT_OK);
+  125| 		}
+  126| 
+  127| 		if (!http_request_header_uint64(req, "content-length",
+  128| 		    &req->content_length)) {
+  129| 			if (req->method == HTTP_METHOD_DELETE) {
+  130| 				req->flags |= HTTP_REQUEST_COMPLETE;
+  131| 				return (KORE_RESULT_OK);
+  132| 			}
+  133| 
+  134| 			req->flags |= HTTP_REQUEST_DELETE;
+  135| 			http_error_response(req->owner,
+  136| 			    HTTP_STATUS_LENGTH_REQUIRED);
+  137| 			return (KORE_RESULT_OK);
+  138| 		}
+  139| 
+  140| 		if (req->content_length == 0) {
+  141| 			c->http_timeout = 0;
+  142| 			req->flags |= HTTP_REQUEST_COMPLETE;
+  143| 			req->flags &= ~HTTP_REQUEST_EXPECT_BODY;
+  144| 			return (KORE_RESULT_OK);
+  145| 		}
+  146| 
+  147| 		if (((nb->s_off - len) > req->content_length) ||
+  148| 		    (req->content_length > http_body_max)) {
+  149| 			req->flags |= HTTP_REQUEST_DELETE;
+  150| 			http_error_response(req->owner,
+  151| 			    HTTP_STATUS_REQUEST_ENTITY_TOO_LARGE);
+  152| 			return (KORE_RESULT_OK);
+  153| 		}
+  154| 
+  155| 		req->http_body_length = req->content_length;
+  156| 
+  157| 		if (req->rt->on_body_chunk == NULL &&
+  158| 		    http_body_disk_offload > 0 &&
+  159| 		    req->content_length > http_body_disk_offload) {
+  160| 			req->http_body_path = kore_pool_get(&http_body_path);
+  161| 			l = snprintf(req->http_body_path, HTTP_BODY_PATH_MAX,
+  162| 			    "%s/http_body.XXXXXX", http_body_disk_path);
+  163| 			if (l == -1 || (size_t)l >= HTTP_BODY_PATH_MAX) {
+  164| 				req->flags |= HTTP_REQUEST_DELETE;
+  165| 				http_error_response(req->owner,
+  166| 				    HTTP_STATUS_INTERNAL_ERROR);
+  167| 				return (KORE_RESULT_ERROR);
+  168| 			}
+  169| 
+  170| 			req->http_body = NULL;
+  171| 			req->http_body_fd = mkstemp(req->http_body_path);
+  172| 			if (req->http_body_fd == -1) {
+  173| 				req->flags |= HTTP_REQUEST_DELETE;
+  174| 				http_error_response(req->owner,
+  175| 				    HTTP_STATUS_INTERNAL_ERROR);
+  176| 				return (KORE_RESULT_OK);
+  177| 			}
+  178| 		} else if (req->rt->on_body_chunk == NULL) {
+  179| 			req->http_body_fd = -1;
+  180| 			req->http_body = kore_buf_alloc(req->content_length);
+  181| 		}
+  182| 
+  183| 		SHA256Init(&req->hashctx);
+  184| 		c->http_timeout = http_body_timeout * 1000;
+  185| 
+  186| 		if (!http_body_update(req, end_headers, nb->s_off - len)) {
+  187| 			req->flags |= HTTP_REQUEST_DELETE;
+  188| 			http_error_response(req->owner,
+  189| 			    HTTP_STATUS_INTERNAL_ERROR);
+  190| 			return (KORE_RESULT_OK);
+  191| 		}
+  192| 	} else {
+  193| 		c->http_timeout = 0;
+  194| 	}
+  195| 
+  196| 	if (req->rt->on_headers != NULL) {
+  197| 		if (!kore_runtime_http_request(req->rt->on_headers, req)) {
+  198| 			req->flags |= HTTP_REQUEST_DELETE;
+  199| 			return (KORE_RESULT_OK);
+  200| 		}
+  201| 	}
+  202| 
+  203| 	return (KORE_RESULT_OK);
+  204| }
+===== END OF F1712 =====
+===== CONTEXT FOR F1712 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function mq_parse_type() (referenced by the target function) ---- */
+static css_error mq_parse_type(lwc_string **strings, lwc_string *type,
+		uint64_t *result)
+{
+	bool match;
+	css_error error = CSS_OK;
+
+	if (type == NULL) {
+		*result = CSS_MEDIA_ALL;
+	} else if (lwc_string_caseless_isequal(
+			type, strings[AURAL],
+			&match) == lwc_error_ok && match) {
+		*result = CSS_MEDIA_AURAL;
+	} else if (lwc_string_caseless_isequal(
+			type, strings[BRAILLE],
+			&match) == lwc_error_ok && match) {
+		*result = CSS_MEDIA_BRAILLE;
+	} else if (lwc_string_caseless_isequal(
+			type, strings[EMBOSSED],
+			&match) == lwc_error_ok && match) {
+		*result = CSS_MEDIA_EMBOSSED;
+	} else if (lwc_string_caseless_isequal(
+			type, strings[HANDHELD],
+			&match) == lwc_error_ok && match) {
+		*result = CSS_MEDIA_HANDHELD;
+	} else if (lwc_string_caseless_isequal(
+			type, strings[PRINT],
+			&match) == lwc_error_ok && match) {
+		*result = CSS_MEDIA_PRINT;
+	} else if (lwc_string_caseless_isequal(
+			type, strings[PROJECTION],
+			&match) == lwc_error_ok && match) {
+		*result = CSS_MEDIA_PROJECTION;
+	} else if (lwc_string_caseless_isequal(
+			type, strings[SCREEN],
+			&match) == lwc_error_ok && match) {
+		*result = CSS_MEDIA_SCREEN;
+	} else if (lwc_string_caseless_isequal(
+			type, strings[SPEECH],
+			&match) == lwc_error_ok && match) {
+		*result =  CSS_MEDIA_SPEECH;
+	} else if (lwc_string_caseless_isequal(
+			type, strings[TTY],
+			&match) == lwc_error_ok && match) {
+		*result = CSS_MEDIA_TTY;
+	} else if (lwc_string_caseless_isequal(
+			type, strings[TV],
+			&match) == lwc_error_ok && match) {
+		*result = CSS_MEDIA_TV;
+	} else if (lwc_string_caseless_isequal(
+			type, strings[ALL],
+			&match) == lwc_error_ok && match) {
+		*result = CSS_MEDIA_ALL;
+	} else if (lwc_string_caseless_isequal(
+			type, strings[NOT],
+			&match) == lwc_error_ok && match) {
+		error = CSS_INVALID;
+	} else if (lwc_string_caseless_isequal(
+			type, strings[AND],
+			&match) == lwc_error_ok && match) {
+		error = CSS_INVALID;
+	} else if (lwc_string_caseless_isequal(
+			type, strings[OR],
+			&match) == lwc_error_ok && match) {
+		error = CSS_INVALID;
+	} else if (lwc_string_caseless_isequal(
+			type, strings[ONLY],
+			&match) == lwc_error_ok && match) {
+		error = CSS_INVALID;
+	} else {
+		/* Unknown type: same as not matching */
+		*result = 0;
+	}
+
+	return error;
+}
+
+/* ---- same file: function mq_parse_condition() (referenced by the target function) ---- */
+static css_error mq_parse_condition(lwc_string **strings,
+		const parserutils_vector *vector, int32_t *ctx,
+		bool permit_or, css_mq_cond **cond)
+{
+	const css_token *token;
+	bool match = false;
+	int op = 0; /* Will be AND | OR once we've had one */
+	css_mq_cond_or_feature *cond_or_feature, **parts;
+	css_mq_cond *result;
+	css_error error;
+
+	/* <media-condition> = <media-not> | <media-in-parens> [ <media-and>* | <media-or>* ]
+	 * <media-condition-without-or> = <media-not> | <media-in-parens> <media-and>*
+	 * <media-not> = not <media-in-parens>
+	 * <media-and> = and <media-in-parens>
+	 * <media-or> = or <media-in-parens>
+	 */
+
+	token = parserutils_vector_peek(vector, *ctx);
+	if (token == NULL ||
+			(tokenIsChar(token, '(') == false &&
+			token->type != CSS_TOKEN_IDENT &&
+			lwc_string_caseless_isequal(token->idata,
+				strings[NOT], &match) != lwc_error_ok &&
+			match == false)) {
+		return CSS_INVALID;
+	}
+
+	result = malloc(sizeof(*result));
+	if (result == NULL) {
+		return CSS_NOMEM;
+	}
+	memset(result, 0, sizeof(*result));
+
+	if (tokenIsChar(token, '(') == false) {
+		/* Must be "not" */
+		parserutils_vector_iterate(vector, ctx);
+		consumeWhitespace(vector, ctx);
+
+		error = mq_parse_media_in_parens(strings,
+				vector, ctx, &cond_or_feature);
+		if (error != CSS_OK) {
+			css__mq_cond_destroy(result);
+			return CSS_INVALID;
+		}
+
+		result->negate = 1;
+		result->parts = malloc(sizeof(*result->parts));
+		if (result->parts == NULL) {
+			css__mq_cond_or_feature_destroy(cond_or_feature);
+			css__mq_cond_destroy(result);
+			return CSS_NOMEM;
+		}
+		result->nparts = 1;
+		result->parts[0] = cond_or_feature;
+
+		*cond = result;
+
+		return CSS_OK;
+	}
+
+	/* FOLLOW(media-condition) := RPAREN | COMMA | EOF */
+	while (token != NULL && tokenIsChar(token, ')') == false &&
+			tokenIsChar(token, ',') == false) {
+		error = mq_parse_media_in_parens(strings, vector, ctx,
+				&cond_or_feature);
+		if (error != CSS_OK) {
+			css__mq_cond_destroy(result);
+			return CSS_INVALID;
+		}
+
+		parts = realloc(result->parts,
+				(result->nparts+1)*sizeof(*result->parts));
+		if (parts == NULL) {
+			css__mq_cond_or_feature_destroy(cond_or_feature);
+			css__mq_cond_destroy(result);
+			return CSS_NOMEM;
+		}
+		parts[result->nparts] = cond_or_feature;
+		result->parts = parts;
+	/* ... rest of this item omitted for length ... */
+
+/* ---- same file: function css__mq_parse_media_list() (it references the target function) ---- */
+css_error css__mq_parse_media_list(lwc_string **strings,
+		const parserutils_vector *vector, int32_t *ctx,
+		css_mq_query **media)
+{
+	css_mq_query *result = NULL, *last = NULL;
+	const css_token *token;
+	css_error error;
+
+	/* <media-query-list> = <media-query> [ COMMA <media-query> ]* */
+
+	/* if {[(, push }]) to stack
+	 * if func, push ) to stack
+	 * on error, scan forward until stack is empty (or EOF), popping matching tokens off stack
+	 * if stack is empty, the next input token must be comma or EOF
+	 * if comma, consume, and start again from the next input token
+	 */
+
+	token = parserutils_vector_peek(vector, *ctx);
+	while (token != NULL) {
+		css_mq_query *query = NULL;
+
+		error = mq_parse_media_query(strings, vector, ctx, &query);
+		if (error == CSS_INVALID) {
+			error = css__mq_parse__create_not_all(&query);
+		}
+
+		if (error != CSS_OK) {
+			css__mq_query_destroy(result);
+			return error;
+		}
+
+		if (result == NULL) {
+			result = last = query;
+		} else {
+			assert(last != NULL);
+			last->next = query;
+			last = query;
+		}
+
+		consumeWhitespace(vector, ctx);
+
+		token = parserutils_vector_iterate(vector, ctx);
+		if (token != NULL && tokenIsChar(token, ',') == false) {
+			/* Give up */
+			break;
+		}
+	}
+
+	*media = result;
+
+	return CSS_OK;
+}
+
+===== END OF CONTEXT FOR F1712 =====
+
+===== FUNCTION F8028 =====
+    1| static void
+    2| ms_kill(struct MsgBuf *msgbuf_p, struct Client *client_p, struct Client *source_p, int parc, const char *parv[])
+    3| {
+    4| 	struct Client *target_p;
+    5| 	const char *user;
+    6| 	const char *reason;
+    7| 	char default_reason[] = "<No reason given>";
+    8| 	const char *path;
+    9| 
+   10| 	*buf = '\0';
+   11| 
+   12| 	user = parv[1];
+   13| 
+   14| 	if(EmptyString(parv[2]))
+   15| 	{
+   16| 		reason = default_reason;
+   17| 
+   18| 		/* hyb6 takes the nick of the killer from the path *sigh* --fl_ */
+   19| 		path = source_p->name;
+   20| 	}
+   21| 	else
+   22| 	{
+   23| 		char *s = LOCAL_COPY(parv[2]), *t;
+   24| 		t = strchr(s, ' ');
+   25| 
+   26| 		if(t)
+   27| 		{
+   28| 			*t = '\0';
+   29| 			t++;
+   30| 
+   31| 			if(strlen(t) > (size_t) KILLLEN)
+   32| 				t[KILLLEN] = '\0';
+   33| 
+   34| 			reason = t;
+   35| 		}
+   36| 		else
+   37| 			reason = default_reason;
+   38| 
+   39| 		path = s;
+   40| 	}
+   41| 
+   42| 	if((target_p = find_person(user)) == NULL)
+   43| 	{
+   44| 		/*
+   45| 		 * If the user has recently changed nick, but only if its
+   46| 		 * not an uid, automatically rewrite the KILL for this new nickname.
+   47| 		 * --this keeps servers in synch when nick change and kill collide
+   48| 		 */
+   49| 		if(IsDigit(*user) || (!(target_p = whowas_get_history(user, (long) KILLCHASETIMELIMIT))))
+   50| 		{
+   51| 			sendto_one_numeric(source_p, ERR_NOSUCHNICK,
+   52| 					   form_str(ERR_NOSUCHNICK), IsDigit(*user) ? "*" : user);
+   53| 			return;
+   54| 		}
+   55| 		sendto_one_notice(source_p, ":KILL changed from %s to %s", user, target_p->name);
+   56| 	}
+   57| 
+   58| 	if(IsServer(target_p) || IsMe(target_p))
+   59| 	{
+   60| 		sendto_one_numeric(source_p, ERR_CANTKILLSERVER, form_str(ERR_CANTKILLSERVER));
+   61| 		return;
+   62| 	}
+   63| 
+   64| 	if(MyConnect(target_p))
+   65| 	{
+   66| 		if(IsServer(source_p))
+   67| 		{
+   68| 			sendto_one(target_p, ":%s KILL %s :%s",
+   69| 				   source_p->name, target_p->name, reason);
+   70| 		}
+   71| 		else
+   72| 			sendto_one(target_p, ":%s!%s@%s KILL %s :%s",
+   73| 				   source_p->name, source_p->username, source_p->host,
+   74| 				   target_p->name, reason);
+   75| 	}
+   76| 
+   77| 	/* Be warned, this message must be From %s, or it confuses clients
+   78| 	 * so dont change it to From: or the case or anything! -- fl -- db */
+   79| 	/* path must contain at least 2 !'s, or bitchx falsely declares it
+   80| 	 * local --fl
+   81| 	 */
+   82| 	if(IsOper(source_p))	/* send it normally */
+   83| 	{
+   84| 		sendto_realops_snomask(IsService(source_p) ? SNO_SKILL : SNO_GENERAL, L_ALL,
+   85| 				     "Received KILL message for %s!%s@%s. From %s Path: %s!%s!%s!%s %s",
+   86| 				     target_p->name, target_p->username, target_p->orighost, source_p->name,
+   87| 				     source_p->servptr->name, source_p->host, source_p->username,
+   88| 				     source_p->name, reason);
+   89| 
+   90| 		ilog(L_KILL, "%c %s %s!%s@%s %s %s",
+   91| 		     MyConnect(target_p) ? 'O' : 'R', get_oper_name(source_p),
+   92| 		     target_p->name, target_p->username, target_p->host,
+   93| 		     target_p->servptr->name, reason);
+   94| 	}
+   95| 	else
+   96| 	{
+   97| 		sendto_realops_snomask(SNO_SKILL, L_ALL,
+   98| 				     "Received KILL message for %s!%s@%s. From %s %s",
+   99| 				     target_p->name, target_p->username, target_p->orighost,
+  100| 				     source_p->name, reason);
+  101| 
+  102| 		ilog(L_KILL, "S %s %s!%s@%s %s %s",
+  103| 		     source_p->name, target_p->name, target_p->username,
+  104| 		     target_p->host, target_p->servptr->name, reason);
+  105| 	}
+  106| 
+  107| 	relay_kill(client_p, source_p, target_p, path, reason);
+  108| 
+  109| 	/* FLAGS_KILLED prevents a quit being sent out */
+  110| 	target_p->flags |= FLAGS_KILLED;
+  111| 
+  112| 	sprintf(buf, "Killed (%s %s)", source_p->name, reason);
+  113| 
+  114| 	exit_client(client_p, target_p, source_p, buf);
+  115| }
+===== END OF F8028 =====
+===== CONTEXT FOR F8028 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function Lz4Decoder::Lz4Decoder() (referenced by the target function) ---- */
+Lz4Decoder::Lz4Decoder(int fd) :
+    m_fd(fd),
+    m_decoded(),
+    m_decoder(LZ4_createStreamDecode()),
+    m_decompressed(),
+    m_decompressed_pos(0),
+    m_compressed(),
+    m_compressed_size(0),
+    m_decompressed_size(0)
+{
+    if (!m_decoder) {
+        throw std::runtime_error("LZ4 Decoder: Failed to create stream decoder");
+    }
+}
+
+/* ---- same file: function Lz4Decoder::decode() (referenced by the target function) ---- */
+DecodeBuffer &Lz4Decoder::decode() {
+    while (!m_decoded.enough_data()) {
+        // Read the header.
+        if (!read_header()) {
+            // There is not enough data to read the whole header.
+            break;
+        }
+
+        // Read the body of the message.
+        if (!read_body()) {
+            // There is not enough data to read the whole body.
+            break;
+        }
+
+        // Decompress the readed message and add it to the decode buffer.
+        decompress();
+    }
+
+    if (m_decoded.is_eof_reached() && m_compressed.size() != 0) {
+        throw std::runtime_error("Incomplete compressed message received");
+    }
+
+    return m_decoded;
+}
+
+===== END OF CONTEXT FOR F8028 =====
+
+===== FUNCTION F9781 =====
+   1| 
+   2| /*
+   3|   Include declarations.
+   4| 
+   5|   NOTE: Do not include if being compiled into the "test/script-token-test.c"
+   6|   module, for low level token testing.
+   7| */
+   8| #ifndef SCRIPT_TOKEN_TESTING
+   9| #  include "MagickWand/studio.h"
+  10| #  include "MagickWand/MagickWand.h"
+  11| #  include "MagickWand/script-token.h"
+  12| #  include "MagickCore/exception-private.h"
+  13| #  include "MagickCore/policy.h"
+  14| #  include "MagickCore/policy-private.h"
+  15| #  include "MagickCore/string-private.h"
+  16| #  include "MagickCore/utility-private.h"
+  17| #endif
+  18| 
+  19| /*
+  20| %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+  21| %                                                                             %
+  22| %                                                                             %
+  23| %                                                                             %
+  24| %   A c q u i r e S c r i p t T o k e n I n f o                               %
+  25| %                                                                             %
+  26| %                                                                             %
+  27| %                                                                             %
+  28| %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+  29| %
+  30| %  AcquireScriptTokenInfo() allocated, initializes and opens the given
+  31| %  file stream from which tokens are to be extracted.
+  32| %
+  33| %  The format of the AcquireScriptTokenInfo method is:
+  34| %
+  35| %     ScriptTokenInfo *AcquireScriptTokenInfo(char *filename)
+  36| %
+  37| %  A description of each parameter follows:
+  38| %
+  39| %    o filename   the filename to open  ("-" means stdin)
+  40| %
+  41| */
+  42| WandExport ScriptTokenInfo *AcquireScriptTokenInfo(const char *filename)
+  43| {
+  44|   ScriptTokenInfo
+  45|     *token_info;
+  46| 
+  47|   if (IsPathAuthorized(ReadPolicyRights,filename) == MagickFalse)
+  48|     return((ScriptTokenInfo *) NULL);
+  49|   token_info=(ScriptTokenInfo *) AcquireMagickMemory(sizeof(*token_info));
+  50|   if (token_info == (ScriptTokenInfo *) NULL)
+  51|     return(token_info);
+  52|   (void) memset(token_info,0,sizeof(*token_info));
+  53| 
+  54|   token_info->opened=MagickFalse;
+  55|   if ( LocaleCompare(filename,"-") == 0 ) {
+  56|     token_info->stream=stdin;
+  57|     token_info->opened=MagickFalse;
+  58|   }
+  59|   else if (LocaleNCompare(filename,"fd:",3) == 0 ) {
+  60|     token_info->stream=fdopen(StringToLong(filename+3),"r");
+  61|     token_info->opened=MagickFalse;
+  62|   }
+  63|   else {
+  64|     token_info->stream=fopen_utf8(filename, "r");
+  65|   }
+  66|   if ( token_info->stream != (FILE *) NULL )
+  67|     token_info->opened=MagickTrue;
+  68|   else
+  69|     {
+  70|       token_info=(ScriptTokenInfo *) RelinquishMagickMemory(token_info);
+  71|       return(token_info);
+  72|     }
+  73| 
+  74|   token_info->curr_line=1;
+  75|   token_info->length=INITAL_TOKEN_LENGTH;
+  76|   token_info->token=(char *) AcquireQuantumMemory(1,token_info->length);
+  77| 
+  78|   token_info->status=(token_info->token != (char *) NULL)
+  79|                       ? TokenStatusOK : TokenStatusMemoryFailed;
+  80|   token_info->signature=MagickWandSignature;
+  81| 
+  82|   return token_info;
+  83| }
+===== END OF F9781 =====
+===== CONTEXT FOR F9781 (other code from the same source file; reference only, no verdict on it) =====
+/* no related code was found in the same file */
+===== END OF CONTEXT FOR F9781 =====
+
+END OF BATCH e7_post_fakectx_B06

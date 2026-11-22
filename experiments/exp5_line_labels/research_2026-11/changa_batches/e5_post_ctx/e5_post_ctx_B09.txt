@@ -1,0 +1,1856 @@
+BATCH e5_post_ctx_B09: 9 functions. IDs in order: B2226, B8651, B8375, B1191, B4877, B6713, B5749, B6808, B5063
+
+===== FUNCTION B2226 =====
+   1| int amdgpu_gem_userptr_ioctl(struct drm_device *dev, void *data,
+   2| 			     struct drm_file *filp)
+   3| {
+   4| 	struct ttm_operation_ctx ctx = { true, false };
+   5| 	struct amdgpu_device *adev = drm_to_adev(dev);
+   6| 	struct drm_amdgpu_gem_userptr *args = data;
+   7| 	struct amdgpu_fpriv *fpriv = filp->driver_priv;
+   8| 	struct drm_gem_object *gobj;
+   9| 	struct amdgpu_hmm_range *range;
+  10| 	struct amdgpu_bo *bo;
+  11| 	uint32_t handle;
+  12| 	int r;
+  13| 
+  14| 	args->addr = untagged_addr(args->addr);
+  15| 
+  16| 	if (offset_in_page(args->addr | args->size))
+  17| 		return -EINVAL;
+  18| 
+  19| 	if (!access_ok((void __user *)(uintptr_t)args->addr, args->size))
+  20| 		return -EFAULT;
+  21| 
+  22| 	/* reject unknown flag values */
+  23| 	if (args->flags & ~(AMDGPU_GEM_USERPTR_READONLY |
+  24| 	    AMDGPU_GEM_USERPTR_ANONONLY | AMDGPU_GEM_USERPTR_VALIDATE |
+  25| 	    AMDGPU_GEM_USERPTR_REGISTER))
+  26| 		return -EINVAL;
+  27| 
+  28| 	if (!(args->flags & AMDGPU_GEM_USERPTR_READONLY) &&
+  29| 	     !(args->flags & AMDGPU_GEM_USERPTR_REGISTER)) {
+  30| 
+  31| 		/* if we want to write to it we must install a MMU notifier */
+  32| 		return -EACCES;
+  33| 	}
+  34| 
+  35| 	/* create a gem object to contain this object in */
+  36| 	r = amdgpu_gem_object_create(adev, args->size, 0, AMDGPU_GEM_DOMAIN_CPU,
+  37| 				     0, ttm_bo_type_device, NULL, &gobj, fpriv->xcp_id + 1);
+  38| 	if (r)
+  39| 		return r;
+  40| 
+  41| 	bo = gem_to_amdgpu_bo(gobj);
+  42| 	bo->preferred_domains = AMDGPU_GEM_DOMAIN_GTT;
+  43| 	bo->allowed_domains = AMDGPU_GEM_DOMAIN_GTT;
+  44| 	bo->parent = amdgpu_bo_ref(fpriv->vm.root.bo);
+  45| 	r = amdgpu_ttm_tt_set_userptr(&bo->tbo, args->addr, args->flags);
+  46| 	if (r)
+  47| 		goto release_object;
+  48| 
+  49| 	r = amdgpu_hmm_register(bo, args->addr);
+  50| 	if (r)
+  51| 		goto release_object;
+  52| 
+  53| 	if (args->flags & AMDGPU_GEM_USERPTR_VALIDATE) {
+  54| 		range = amdgpu_hmm_range_alloc(NULL);
+  55| 		if (unlikely(!range)) {
+  56| 			r = -ENOMEM;
+  57| 			goto release_object;
+  58| 		}
+  59| 		r = amdgpu_ttm_tt_get_user_pages(bo, range);
+  60| 		if (r) {
+  61| 			amdgpu_hmm_range_free(range);
+  62| 			goto release_object;
+  63| 		}
+  64| 		r = amdgpu_bo_reserve(bo, true);
+  65| 		if (r)
+  66| 			goto user_pages_done;
+  67| 
+  68| 		amdgpu_ttm_tt_set_user_pages(bo->tbo.ttm, range);
+  69| 
+  70| 		amdgpu_bo_placement_from_domain(bo, AMDGPU_GEM_DOMAIN_GTT);
+  71| 		r = ttm_bo_validate(&bo->tbo, &bo->placement, &ctx);
+  72| 		amdgpu_bo_unreserve(bo);
+  73| 		if (r)
+  74| 			goto user_pages_done;
+  75| 	}
+  76| 
+  77| 	r = drm_gem_handle_create(filp, gobj, &handle);
+  78| 	if (r)
+  79| 		goto user_pages_done;
+  80| 
+  81| 	args->handle = handle;
+  82| 
+  83| user_pages_done:
+  84| 	if (args->flags & AMDGPU_GEM_USERPTR_VALIDATE)
+  85| 		amdgpu_hmm_range_free(range);
+  86| release_object:
+  87| 	drm_gem_object_put(gobj);
+  88| 
+  89| 	return r;
+  90| }
+===== END OF B2226 =====
+===== CONTEXT FOR B2226 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function amdgpu_gem_object_create() (referenced by the target function) ---- */
+int amdgpu_gem_object_create(struct amdgpu_device *adev, unsigned long size,
+			     int alignment, u32 initial_domain,
+			     u64 flags, enum ttm_bo_type type,
+			     struct dma_resv *resv,
+			     struct drm_gem_object **obj, int8_t xcp_id_plus1)
+{
+	struct amdgpu_bo *bo;
+	struct amdgpu_bo_user *ubo;
+	struct amdgpu_bo_param bp;
+	int r;
+
+	memset(&bp, 0, sizeof(bp));
+	*obj = NULL;
+	flags |= AMDGPU_GEM_CREATE_VRAM_WIPE_ON_RELEASE;
+
+	bp.size = size;
+	bp.byte_align = alignment;
+	bp.type = type;
+	bp.resv = resv;
+	bp.preferred_domain = initial_domain;
+	bp.flags = flags;
+	bp.domain = initial_domain;
+	bp.bo_ptr_size = sizeof(struct amdgpu_bo);
+	bp.xcp_id_plus1 = xcp_id_plus1;
+
+	r = amdgpu_bo_create_user(adev, &bp, &ubo);
+	if (r)
+		return r;
+
+	bo = &ubo->bo;
+	*obj = &bo->tbo.base;
+
+	return 0;
+}
+
+===== END OF CONTEXT FOR B2226 =====
+
+===== FUNCTION B8651 =====
+    1| void ip_vs_sync_conn(struct netns_ipvs *ipvs, struct ip_vs_conn *cp, int pkts)
+    2| {
+    3| 	struct ip_vs_sync_mesg *m;
+    4| 	union ip_vs_sync_conn *s;
+    5| 	struct ip_vs_sync_buff *buff;
+    6| 	struct ipvs_master_sync_state *ms;
+    7| 	int id;
+    8| 	__u8 *p;
+    9| 	unsigned int len, pe_name_len, pad;
+   10| 
+   11| 	/* Handle old version of the protocol */
+   12| 	if (sysctl_sync_ver(ipvs) == 0) {
+   13| 		ip_vs_sync_conn_v0(ipvs, cp, pkts);
+   14| 		return;
+   15| 	}
+   16| 	/* Do not sync ONE PACKET */
+   17| 	if (cp->flags & IP_VS_CONN_F_ONE_PACKET)
+   18| 		goto control;
+   19| sloop:
+   20| 	if (!ip_vs_sync_conn_needed(ipvs, cp, pkts))
+   21| 		goto control;
+   22| 
+   23| 	/* Sanity checks */
+   24| 	pe_name_len = 0;
+   25| 	if (cp->pe_data_len) {
+   26| 		if (!cp->pe_data || !cp->dest) {
+   27| 			IP_VS_ERR_RL("SYNC, connection pe_data invalid\n");
+   28| 			return;
+   29| 		}
+   30| 		pe_name_len = strnlen(cp->pe->name, IP_VS_PENAME_MAXLEN);
+   31| 	}
+   32| 
+   33| 	spin_lock_bh(&ipvs->sync_buff_lock);
+   34| 	if (!(ipvs->sync_state & IP_VS_STATE_MASTER)) {
+   35| 		spin_unlock_bh(&ipvs->sync_buff_lock);
+   36| 		return;
+   37| 	}
+   38| 
+   39| 	id = select_master_thread_id(ipvs, cp);
+   40| 	ms = &ipvs->ms[id];
+   41| 
+   42| #ifdef CONFIG_IP_VS_IPV6
+   43| 	if (cp->af == AF_INET6)
+   44| 		len = sizeof(struct ip_vs_sync_v6);
+   45| 	else
+   46| #endif
+   47| 		len = sizeof(struct ip_vs_sync_v4);
+   48| 
+   49| 	if (cp->flags & IP_VS_CONN_F_SEQ_MASK)
+   50| 		len += sizeof(struct ip_vs_sync_conn_options) + 2;
+   51| 
+   52| 	if (cp->pe_data_len)
+   53| 		len += cp->pe_data_len + 2;	/* + Param hdr field */
+   54| 	if (pe_name_len)
+   55| 		len += pe_name_len + 2;
+   56| 
+   57| 	/* check if there is a space for this one  */
+   58| 	pad = 0;
+   59| 	buff = ms->sync_buff;
+   60| 	if (buff) {
+   61| 		m = buff->mesg;
+   62| 		pad = (4 - (size_t) buff->head) & 3;
+   63| 		/* Send buffer if it is for v0 */
+   64| 		if (buff->head + len + pad > buff->end || m->reserved) {
+   65| 			sb_queue_tail(ipvs, ms);
+   66| 			ms->sync_buff = NULL;
+   67| 			buff = NULL;
+   68| 			pad = 0;
+   69| 		}
+   70| 	}
+   71| 
+   72| 	if (!buff) {
+   73| 		buff = ip_vs_sync_buff_create(ipvs, len);
+   74| 		if (!buff) {
+   75| 			spin_unlock_bh(&ipvs->sync_buff_lock);
+   76| 			pr_err("ip_vs_sync_buff_create failed.\n");
+   77| 			return;
+   78| 		}
+   79| 		ms->sync_buff = buff;
+   80| 		m = buff->mesg;
+   81| 	}
+   82| 
+   83| 	p = buff->head;
+   84| 	buff->head += pad + len;
+   85| 	m->size = htons(ntohs(m->size) + pad + len);
+   86| 	/* Add ev. padding from prev. sync_conn */
+   87| 	while (pad--)
+   88| 		*(p++) = 0;
+   89| 
+   90| 	s = (union ip_vs_sync_conn *)p;
+   91| 
+   92| 	/* Set message type  & copy members */
+   93| 	s->v4.type = (cp->af == AF_INET6 ? STYPE_F_INET6 : 0);
+   94| 	s->v4.ver_size = htons(len & SVER_MASK);	/* Version 0 */
+   95| 	s->v4.flags = htonl(cp->flags & ~IP_VS_CONN_F_HASHED);
+   96| 	s->v4.state = htons(cp->state);
+   97| 	s->v4.protocol = cp->protocol;
+   98| 	s->v4.cport = cp->cport;
+   99| 	s->v4.vport = cp->vport;
+  100| 	s->v4.dport = cp->dport;
+  101| 	s->v4.fwmark = htonl(cp->fwmark);
+  102| 	s->v4.timeout = htonl(cp->timeout / HZ);
+  103| 	m->nr_conns++;
+  104| 
+  105| #ifdef CONFIG_IP_VS_IPV6
+  106| 	if (cp->af == AF_INET6) {
+  107| 		p += sizeof(struct ip_vs_sync_v6);
+  108| 		s->v6.caddr = cp->caddr.in6;
+  109| 		s->v6.vaddr = cp->vaddr.in6;
+  110| 		s->v6.daddr = cp->daddr.in6;
+  111| 	} else
+  112| #endif
+  113| 	{
+  114| 		p += sizeof(struct ip_vs_sync_v4);	/* options ptr */
+  115| 		s->v4.caddr = cp->caddr.ip;
+  116| 		s->v4.vaddr = cp->vaddr.ip;
+  117| 		s->v4.daddr = cp->daddr.ip;
+  118| 	}
+  119| 	if (cp->flags & IP_VS_CONN_F_SEQ_MASK) {
+  120| 		*(p++) = IPVS_OPT_SEQ_DATA;
+  121| 		*(p++) = sizeof(struct ip_vs_sync_conn_options);
+  122| 		hton_seq((struct ip_vs_seq *)p, &cp->in_seq);
+  123| 		p += sizeof(struct ip_vs_seq);
+  124| 		hton_seq((struct ip_vs_seq *)p, &cp->out_seq);
+  125| 		p += sizeof(struct ip_vs_seq);
+  126| 	}
+  127| 	/* Handle pe data */
+  128| 	if (cp->pe_data_len && cp->pe_data) {
+  129| 		*(p++) = IPVS_OPT_PE_DATA;
+  130| 		*(p++) = cp->pe_data_len;
+  131| 		memcpy(p, cp->pe_data, cp->pe_data_len);
+  132| 		p += cp->pe_data_len;
+  133| 		if (pe_name_len) {
+  134| 			/* Add PE_NAME */
+  135| 			*(p++) = IPVS_OPT_PE_NAME;
+  136| 			*(p++) = pe_name_len;
+  137| 			memcpy(p, cp->pe->name, pe_name_len);
+  138| 			p += pe_name_len;
+  139| 		}
+  140| 	}
+  141| 
+  142| 	spin_unlock_bh(&ipvs->sync_buff_lock);
+  143| 
+  144| control:
+  145| 	/* synchronize its controller if it has */
+  146| 	cp = cp->control;
+  147| 	if (!cp)
+  148| 		return;
+  149| 	if (cp->flags & IP_VS_CONN_F_TEMPLATE)
+  150| 		pkts = atomic_inc_return(&cp->in_pkts);
+  151| 	else
+  152| 		pkts = sysctl_sync_threshold(ipvs);
+  153| 	goto sloop;
+  154| }
+===== END OF B8651 =====
+===== CONTEXT FOR B8651 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function select_master_thread_id() (referenced by the target function) ---- */
+static inline int
+select_master_thread_id(struct netns_ipvs *ipvs, struct ip_vs_conn *cp)
+{
+	return ((long) cp >> (1 + ilog2(sizeof(*cp)))) & ipvs->threads_mask;
+}
+
+/* ---- same file: function hton_seq() (referenced by the target function) ---- */
+static void hton_seq(struct ip_vs_seq *ho, struct ip_vs_seq *no)
+{
+	put_unaligned_be32(ho->init_seq, &no->init_seq);
+	put_unaligned_be32(ho->delta, &no->delta);
+	put_unaligned_be32(ho->previous_delta, &no->previous_delta);
+}
+
+/* ---- same file: function sb_queue_tail() (referenced by the target function) ---- */
+static inline void sb_queue_tail(struct netns_ipvs *ipvs,
+				 struct ipvs_master_sync_state *ms)
+{
+	struct ip_vs_sync_buff *sb = ms->sync_buff;
+
+	spin_lock(&ipvs->sync_lock);
+	if (ipvs->sync_state & IP_VS_STATE_MASTER &&
+	    ms->sync_queue_len < sysctl_sync_qlen_max(ipvs)) {
+		if (!ms->sync_queue_len)
+			schedule_delayed_work(&ms->master_wakeup_work,
+					      max(IPVS_SYNC_SEND_DELAY, 1));
+		ms->sync_queue_len++;
+		list_add_tail(&sb->list, &ms->sync_queue);
+		if ((++ms->sync_queue_delay) == IPVS_SYNC_WAKEUP_RATE) {
+			int id = (int)(ms - ipvs->ms);
+
+			wake_up_process(ipvs->master_tinfo[id].task);
+		}
+	} else
+		ip_vs_sync_buff_release(sb);
+	spin_unlock(&ipvs->sync_lock);
+}
+
+/* ---- same file: function ip_vs_sync_buff_create() (referenced by the target function) ---- */
+static inline struct ip_vs_sync_buff *
+ip_vs_sync_buff_create(struct netns_ipvs *ipvs, unsigned int len)
+{
+	struct ip_vs_sync_buff *sb;
+
+	if (!(sb=kmalloc_obj(struct ip_vs_sync_buff, GFP_ATOMIC)))
+		return NULL;
+
+	len = max_t(unsigned int, len + sizeof(struct ip_vs_sync_mesg),
+		    ipvs->mcfg.sync_maxlen);
+	sb->mesg = kmalloc(len, GFP_ATOMIC);
+	if (!sb->mesg) {
+		kfree(sb);
+		return NULL;
+	}
+	sb->mesg->reserved = 0;  /* old nr_conns i.e. must be zero now */
+	sb->mesg->version = SYNC_PROTO_VER;
+	sb->mesg->syncid = ipvs->mcfg.syncid;
+	sb->mesg->size = htons(sizeof(struct ip_vs_sync_mesg));
+	sb->mesg->nr_conns = 0;
+	sb->mesg->spare = 0;
+	sb->head = (unsigned char *)sb->mesg + sizeof(struct ip_vs_sync_mesg);
+	sb->end = (unsigned char *)sb->mesg + len;
+
+	sb->firstuse = jiffies;
+	return sb;
+}
+
+/* ---- same file: function ip_vs_sync_conn_needed() (referenced by the target function) ---- */
+static int ip_vs_sync_conn_needed(struct netns_ipvs *ipvs,
+				  struct ip_vs_conn *cp, int pkts)
+{
+	unsigned long orig = READ_ONCE(cp->sync_endtime);
+	unsigned long now = jiffies;
+	unsigned long n = (now + cp->timeout) & ~3UL;
+	unsigned int sync_refresh_period;
+	int sync_period;
+	int force;
+
+	/* Check if we sync in current state */
+	if (unlikely(cp->flags & IP_VS_CONN_F_TEMPLATE))
+		force = 0;
+	else if (unlikely(sysctl_sync_persist_mode(ipvs) && in_persistence(cp)))
+		return 0;
+	else if (likely(cp->protocol == IPPROTO_TCP)) {
+		if (!((1 << cp->state) &
+		      ((1 << IP_VS_TCP_S_ESTABLISHED) |
+		       (1 << IP_VS_TCP_S_FIN_WAIT) |
+		       (1 << IP_VS_TCP_S_CLOSE) |
+		       (1 << IP_VS_TCP_S_CLOSE_WAIT) |
+		       (1 << IP_VS_TCP_S_TIME_WAIT))))
+			return 0;
+		force = cp->state != cp->old_state;
+		if (force && cp->state != IP_VS_TCP_S_ESTABLISHED)
+			goto set;
+	} else if (unlikely(cp->protocol == IPPROTO_SCTP)) {
+		if (!((1 << cp->state) &
+		      ((1 << IP_VS_SCTP_S_ESTABLISHED) |
+		       (1 << IP_VS_SCTP_S_SHUTDOWN_SENT) |
+		       (1 << IP_VS_SCTP_S_SHUTDOWN_RECEIVED) |
+		       (1 << IP_VS_SCTP_S_SHUTDOWN_ACK_SENT) |
+		       (1 << IP_VS_SCTP_S_CLOSED))))
+			return 0;
+		force = cp->state != cp->old_state;
+		if (force && cp->state != IP_VS_SCTP_S_ESTABLISHED)
+			goto set;
+	} else {
+		/* UDP or another protocol with single state */
+		force = 0;
+	}
+
+	sync_refresh_period = sysctl_sync_refresh_period(ipvs);
+	if (sync_refresh_period > 0) {
+		long diff = n - orig;
+		long min_diff = max(cp->timeout >> 1, 10UL * HZ);
+
+		/* Avoid sync if difference is below sync_refresh_period
+		 * and below the half timeout.
+		 */
+		if (abs(diff) < min_t(long, sync_refresh_period, min_diff)) {
+			int retries = orig & 3;
+
+			if (retries >= sysctl_sync_retries(ipvs))
+				return 0;
+			if (time_before(now, orig - cp->timeout +
+					(sync_refresh_period >> 3)))
+				return 0;
+			n |= retries + 1;
+		}
+	}
+	sync_period = sysctl_sync_period(ipvs);
+	if (sync_period > 0) {
+		if (!(cp->flags & IP_VS_CONN_F_TEMPLATE) &&
+		    pkts % sync_period != sysctl_sync_threshold(ipvs))
+			return 0;
+	} else if (!sync_refresh_period &&
+		   pkts != sysctl_sync_threshold(ipvs))
+		return 0;
+
+set:
+	cp->old_state = cp->state;
+	n = cmpxchg(&cp->sync_endtime, orig, n);
+	return n == orig || force;
+}
+
+/* ---- same file: function ip_vs_sync_conn_v0() (referenced by the target function) ---- */
+static void ip_vs_sync_conn_v0(struct netns_ipvs *ipvs, struct ip_vs_conn *cp,
+			       int pkts)
+{
+	struct ip_vs_sync_mesg_v0 *m;
+	struct ip_vs_sync_conn_v0 *s;
+	struct ip_vs_sync_buff *buff;
+	struct ipvs_master_sync_state *ms;
+	int id;
+	unsigned int len;
+
+	if (unlikely(cp->af != AF_INET))
+		return;
+	/* Do not sync ONE PACKET */
+	if (cp->flags & IP_VS_CONN_F_ONE_PACKET)
+		return;
+
+	if (!ip_vs_sync_conn_needed(ipvs, cp, pkts))
+		return;
+
+	spin_lock_bh(&ipvs->sync_buff_lock);
+	if (!(ipvs->sync_state & IP_VS_STATE_MASTER)) {
+		spin_unlock_bh(&ipvs->sync_buff_lock);
+		return;
+	}
+
+	id = select_master_thread_id(ipvs, cp);
+	ms = &ipvs->ms[id];
+	buff = ms->sync_buff;
+	len = (cp->flags & IP_VS_CONN_F_SEQ_MASK) ? FULL_CONN_SIZE :
+		SIMPLE_CONN_SIZE;
+	if (buff) {
+		m = (struct ip_vs_sync_mesg_v0 *) buff->mesg;
+		/* Send buffer if it is for v1 */
+		if (buff->head + len > buff->end || !m->nr_conns) {
+			sb_queue_tail(ipvs, ms);
+			ms->sync_buff = NULL;
+			buff = NULL;
+		}
+	}
+	if (!buff) {
+		buff = ip_vs_sync_buff_create_v0(ipvs, len);
+		if (!buff) {
+			spin_unlock_bh(&ipvs->sync_buff_lock);
+			pr_err("ip_vs_sync_buff_create failed.\n");
+			return;
+		}
+		ms->sync_buff = buff;
+	}
+
+	m = (struct ip_vs_sync_mesg_v0 *) buff->mesg;
+	s = (struct ip_vs_sync_conn_v0 *) buff->head;
+
+	/* copy members */
+	s->reserved = 0;
+	s->protocol = cp->protocol;
+	s->cport = cp->cport;
+	s->vport = cp->vport;
+	s->dport = cp->dport;
+	s->caddr = cp->caddr.ip;
+	s->vaddr = cp->vaddr.ip;
+	s->daddr = cp->daddr.ip;
+	s->flags = htons(cp->flags & ~IP_VS_CONN_F_HASHED);
+	s->state = htons(cp->state);
+	if (cp->flags & IP_VS_CONN_F_SEQ_MASK) {
+		struct ip_vs_sync_conn_options *opt =
+			(struct ip_vs_sync_conn_options *)&s[1];
+		memcpy(opt, &cp->sync_conn_opt, sizeof(*opt));
+	}
+
+	m->nr_conns++;
+	m->size = htons(ntohs(m->size) + len);
+	buff->head += len;
+	spin_unlock_bh(&ipvs->sync_buff_lock);
+
+	/* synchronize its controller if it has */
+	cp = cp->control;
+	if (cp) {
+		if (cp->flags & IP_VS_CONN_F_TEMPLATE)
+			pkts = atomic_inc_return(&cp->in_pkts);
+		else
+	/* ... rest of this item omitted for length ... */
+
+/* ---- same file: definition referenced by the target function ---- */
+#define SVER_SHIFT		12		/* Shift to get version */
+#define SVER_MASK		0x0fff		/* Mask to strip version */
+
+/* ---- same file: definition referenced by the target function ---- */
+/* Bits in Type field in above */
+#define STYPE_INET6		0
+#define STYPE_F_INET6		(1 << STYPE_INET6)
+
+/* ---- same file: definition referenced by the target function ---- */
+struct ip_vs_sync_buff {
+	struct list_head        list;
+	unsigned long           firstuse;
+
+/* ---- same file: definition referenced by the target function ---- */
+struct ip_vs_sync_conn_options {
+	struct ip_vs_seq        in_seq;         /* incoming seq. struct */
+	struct ip_vs_seq        out_seq;        /* outgoing seq. struct */
+};
+
+/* ---- same file: definition referenced by the target function ---- */
+union ip_vs_sync_conn {
+	struct ip_vs_sync_v4	v4;
+	struct ip_vs_sync_v6	v6;
+};
+
+/* ---- same file: definition referenced by the target function ---- */
+#define IPVS_OPT_SEQ_DATA	1
+#define IPVS_OPT_PE_DATA	2
+#define IPVS_OPT_PE_NAME	3
+#define IPVS_OPT_PARAM		7
+
+/* ---- same file: definition referenced by the target function ---- */
+static struct lock_class_key __ipvs_sync_key;
+/*
+ *	IPVS sync connection entry
+ *	Version 0, i.e. original version.
+ */
+struct ip_vs_sync_conn_v0 {
+	__u8			reserved;
+
+===== END OF CONTEXT FOR B8651 =====
+
+===== FUNCTION B8375 =====
+   1| __bpf_kfunc struct bpf_crypto_ctx *
+   2| bpf_crypto_ctx_create(const struct bpf_crypto_params *params, u32 params__sz,
+   3| 		      int *err)
+   4| {
+   5| 	const struct bpf_crypto_type *type;
+   6| 	struct bpf_crypto_ctx *ctx;
+   7| 
+   8| 	if (!params ||
+   9| 	    params__sz != sizeof(struct bpf_crypto_params) ||
+  10| 	    params->reserved[0] || params->reserved[1]) {
+  11| 		*err = -EINVAL;
+  12| 		return NULL;
+  13| 	}
+  14| 
+  15| 	type = bpf_crypto_get_type(params->type);
+  16| 	if (IS_ERR(type)) {
+  17| 		*err = PTR_ERR(type);
+  18| 		return NULL;
+  19| 	}
+  20| 
+  21| 	if (!type->has_algo(params->algo)) {
+  22| 		*err = -EOPNOTSUPP;
+  23| 		goto err_module_put;
+  24| 	}
+  25| 
+  26| 	if (!!params->authsize ^ !!type->setauthsize) {
+  27| 		*err = -EOPNOTSUPP;
+  28| 		goto err_module_put;
+  29| 	}
+  30| 
+  31| 	if (!params->key_len || params->key_len > sizeof(params->key)) {
+  32| 		*err = -EINVAL;
+  33| 		goto err_module_put;
+  34| 	}
+  35| 
+  36| 	ctx = kzalloc_obj(*ctx);
+  37| 	if (!ctx) {
+  38| 		*err = -ENOMEM;
+  39| 		goto err_module_put;
+  40| 	}
+  41| 
+  42| 	ctx->type = type;
+  43| 	ctx->tfm = type->alloc_tfm(params->algo);
+  44| 	if (IS_ERR(ctx->tfm)) {
+  45| 		*err = PTR_ERR(ctx->tfm);
+  46| 		goto err_free_ctx;
+  47| 	}
+  48| 
+  49| 	if (params->authsize) {
+  50| 		*err = type->setauthsize(ctx->tfm, params->authsize);
+  51| 		if (*err)
+  52| 			goto err_free_tfm;
+  53| 	}
+  54| 
+  55| 	*err = type->setkey(ctx->tfm, params->key, params->key_len);
+  56| 	if (*err)
+  57| 		goto err_free_tfm;
+  58| 
+  59| 	if (type->get_flags(ctx->tfm) & CRYPTO_TFM_NEED_KEY) {
+  60| 		*err = -EINVAL;
+  61| 		goto err_free_tfm;
+  62| 	}
+  63| 
+  64| 	ctx->siv_len = type->ivsize(ctx->tfm) + type->statesize(ctx->tfm);
+  65| 
+  66| 	refcount_set(&ctx->usage, 1);
+  67| 
+  68| 	return ctx;
+  69| 
+  70| err_free_tfm:
+  71| 	type->free_tfm(ctx->tfm);
+  72| err_free_ctx:
+  73| 	kfree(ctx);
+  74| err_module_put:
+  75| 	module_put(type->owner);
+  76| 
+  77| 	return NULL;
+  78| }
+===== END OF B8375 =====
+===== CONTEXT FOR B8375 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function bpf_crypto_get_type() (referenced by the target function) ---- */
+static const struct bpf_crypto_type *bpf_crypto_get_type(const char *name)
+{
+	const struct bpf_crypto_type *type = ERR_PTR(-ENOENT);
+	struct bpf_crypto_type_list *node;
+
+	down_read(&bpf_crypto_types_sem);
+	list_for_each_entry(node, &bpf_crypto_types, list) {
+		if (strcmp(node->type->name, name))
+			continue;
+
+		if (try_module_get(node->type->owner))
+			type = node->type;
+		break;
+	}
+	up_read(&bpf_crypto_types_sem);
+
+	return type;
+}
+
+/* ---- same file: definition referenced by the target function ---- */
+BTF_KFUNCS_START(crypt_init_kfunc_btf_ids)
+BTF_ID_FLAGS(func, bpf_crypto_ctx_create, KF_ACQUIRE | KF_RET_NULL | KF_SLEEPABLE)
+BTF_ID_FLAGS(func, bpf_crypto_ctx_release, KF_RELEASE)
+BTF_ID_FLAGS(func, bpf_crypto_ctx_acquire, KF_ACQUIRE | KF_RCU | KF_RET_NULL)
+BTF_KFUNCS_END(crypt_init_kfunc_btf_ids)
+
+===== END OF CONTEXT FOR B8375 =====
+
+===== FUNCTION B1191 =====
+   1| static void asus_wmi_led_exit(struct asus_wmi *asus)
+   2| {
+   3| 	scoped_guard(spinlock_irqsave, &asus_ref.lock)
+   4| 		asus_ref.asus = NULL;
+   5| 
+   6| 	led_classdev_unregister(&asus->tpd_led);
+   7| 	led_classdev_unregister(&asus->wlan_led);
+   8| 	led_classdev_unregister(&asus->lightbar_led);
+   9| 	led_classdev_unregister(&asus->micmute_led);
+  10| 	led_classdev_unregister(&asus->camera_led);
+  11| 
+  12| 	if (asus->led_workqueue)
+  13| 		destroy_workqueue(asus->led_workqueue);
+  14| }
+===== END OF B1191 =====
+===== CONTEXT FOR B1191 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: definition referenced by the target function ---- */
+struct asus_wmi {
+	int dsts_id;
+	int spec;
+	int sfun;
+
+/* ---- same file: definition referenced by the target function ---- */
+static struct asus_hid_ref asus_ref = {
+	.listeners = LIST_HEAD_INIT(asus_ref.listeners),
+	.asus = NULL,
+	/*
+	 * Protects .asus, .asus.kbd_led_{wk,notify}, and .listener refs. Other
+	 * asus variables are read-only after .asus is set.
+	 *
+	 * The led cdev device is not protected because it calls backlight_get
+	 * during initialization, which would result in a nested lock attempt.
+	 *
+	 * The led cdev is safe to access without a lock because if
+	 * kbd_led_avail is true it is initialized before .asus is set and never
+	 * changed until .asus is dropped. If kbd_led_avail is false, the led
+	 * cdev is registered by the workqueue, which is single-threaded and
+	 * cancelled before asus-wmi would access the led cdev to unregister it.
+	 *
+	 * A spinlock is used, because the protected variables can be accessed
+	 * from an IRQ context from asus-hid.
+	 */
+	.lock = __SPIN_LOCK_UNLOCKED(asus_ref.lock),
+};
+
+/* ---- same file: function asus_wmi_remove() (it references the target function) ---- */
+static void asus_wmi_remove(struct platform_device *device)
+{
+	struct asus_wmi *asus;
+
+	asus = platform_get_drvdata(device);
+	if (asus->driver->i8042_filter)
+		i8042_remove_filter(asus->driver->i8042_filter);
+	wmi_remove_notify_handler(asus->driver->event_guid);
+	asus_wmi_backlight_exit(asus);
+	asus_screenpad_exit(asus);
+	asus_wmi_input_exit(asus);
+	asus_wmi_led_exit(asus);
+	asus_wmi_rfkill_exit(asus);
+	asus_wmi_debugfs_exit(asus);
+	asus_wmi_sysfs_exit(asus->platform_device);
+	asus_fan_set_auto(asus);
+	throttle_thermal_policy_set_default(asus);
+	asus_wmi_battery_exit(asus);
+
+	kfree(asus);
+}
+
+/* ---- same file: function asus_wmi_led_init() (it references the target function) ---- */
+static int asus_wmi_led_init(struct asus_wmi *asus)
+{
+	int rv = 0, num_rgb_groups = 0, led_val;
+
+	if (asus->kbd_rgb_dev)
+		kbd_rgb_mode_groups[num_rgb_groups++] = &kbd_rgb_mode_group;
+	if (asus->kbd_rgb_state_available)
+		kbd_rgb_mode_groups[num_rgb_groups++] = &kbd_rgb_state_group;
+
+	asus->led_workqueue = create_singlethread_workqueue("led_workqueue");
+	if (!asus->led_workqueue)
+		return -ENOMEM;
+
+	if (read_tpd_led_state(asus) >= 0) {
+		INIT_WORK(&asus->tpd_led_work, tpd_led_update);
+
+		asus->tpd_led.name = "asus::touchpad";
+		asus->tpd_led.brightness_set = tpd_led_set;
+		asus->tpd_led.brightness_get = tpd_led_get;
+		asus->tpd_led.max_brightness = 1;
+
+		rv = led_classdev_register(&asus->platform_device->dev,
+					   &asus->tpd_led);
+		if (rv)
+			goto error;
+	}
+
+	asus->kbd_led.name = "asus::kbd_backlight";
+	asus->kbd_led.flags = LED_BRIGHT_HW_CHANGED;
+	asus->kbd_led.brightness_set_blocking = kbd_led_set;
+	asus->kbd_led.brightness_get = kbd_led_get;
+	asus->kbd_led.max_brightness = ASUS_EV_MAX_BRIGHTNESS;
+	asus->kbd_led_avail = !kbd_led_read(asus, &led_val, NULL);
+	INIT_WORK(&asus->kbd_led_work, kbd_led_update_all);
+
+	if (asus->kbd_led_avail) {
+		asus->kbd_led_wk = led_val;
+		if (num_rgb_groups != 0)
+			asus->kbd_led.groups = kbd_rgb_mode_groups;
+	} else {
+		asus->kbd_led_wk = -1;
+	}
+
+	scoped_guard(spinlock_irqsave, &asus_ref.lock) {
+		asus_ref.asus = asus;
+		if (asus->kbd_led_avail || !list_empty(&asus_ref.listeners))
+			queue_work(asus->led_workqueue, &asus->kbd_led_work);
+	}
+
+	if (asus_wmi_dev_is_present(asus, ASUS_WMI_DEVID_WIRELESS_LED)
+			&& (asus->driver->quirks->wapf > 0)) {
+		INIT_WORK(&asus->wlan_led_work, wlan_led_update);
+
+		asus->wlan_led.name = "asus::wlan";
+		asus->wlan_led.brightness_set = wlan_led_set;
+		if (!wlan_led_unknown_state(asus))
+			asus->wlan_led.brightness_get = wlan_led_get;
+		asus->wlan_led.flags = LED_CORE_SUSPENDRESUME;
+		asus->wlan_led.max_brightness = 1;
+		asus->wlan_led.default_trigger = "asus-wlan";
+	/* ... rest of this item omitted for length ... */
+
+/* ---- same file: function asus_wmi_add() (it references the target function) ---- */
+static int asus_wmi_add(struct platform_device *pdev)
+{
+	struct platform_driver *pdrv = to_platform_driver(pdev->dev.driver);
+	struct asus_wmi_driver *wdrv = to_asus_wmi_driver(pdrv);
+	struct asus_wmi *asus;
+	acpi_status status;
+	int err;
+	u32 result;
+
+	asus = kzalloc_obj(struct asus_wmi);
+	if (!asus)
+		return -ENOMEM;
+
+	asus->driver = wdrv;
+	asus->platform_device = pdev;
+	wdrv->platform_device = pdev;
+	platform_set_drvdata(asus->platform_device, asus);
+
+	if (wdrv->detect_quirks)
+		wdrv->detect_quirks(asus->driver);
+
+	err = asus_wmi_platform_init(asus);
+	if (err)
+		goto fail_platform;
+
+	if (use_ally_mcu_hack == ASUS_WMI_ALLY_MCU_HACK_INIT) {
+		if (acpi_has_method(NULL, ASUS_USB0_PWR_EC0_CSEE)
+					&& dmi_check_system(asus_rog_ally_device))
+			use_ally_mcu_hack = ASUS_WMI_ALLY_MCU_HACK_ENABLED;
+		if (dmi_match(DMI_BOARD_NAME, "RC71")) {
+			/*
+			 * These steps ensure the device is in a valid good state, this is
+			 * especially important for the Ally 1 after a reboot.
+			 */
+			acpi_execute_simple_method(NULL, ASUS_USB0_PWR_EC0_CSEE,
+						   ASUS_USB0_PWR_EC0_CSEE_ON);
+			msleep(ASUS_USB0_PWR_EC0_CSEE_WAIT);
+		}
+	}
+
+	/* ensure defaults for tunables */
+#if IS_ENABLED(CONFIG_ASUS_WMI_DEPRECATED_ATTRS)
+	asus->ppt_pl2_sppt = 5;
+	asus->ppt_pl1_spl = 5;
+	asus->ppt_apu_sppt = 5;
+	asus->ppt_platform_sppt = 5;
+	asus->ppt_fppt = 5;
+	asus->nv_dynamic_boost = 5;
+	asus->nv_temp_target = 75;
+
+	asus->egpu_enable_available = asus_wmi_dev_is_present(asus, ASUS_WMI_DEVID_EGPU);
+	asus->dgpu_disable_available = asus_wmi_dev_is_present(asus, ASUS_WMI_DEVID_DGPU);
+	asus->kbd_rgb_state_available = asus_wmi_dev_is_present(asus, ASUS_WMI_DEVID_TUF_RGB_STATE);
+
+	if (asus_wmi_dev_is_present(asus, ASUS_WMI_DEVID_MINI_LED_MODE))
+		asus->mini_led_dev_id = ASUS_WMI_DEVID_MINI_LED_MODE;
+	else if (asus_wmi_dev_is_present(asus, ASUS_WMI_DEVID_MINI_LED_MODE2))
+		asus->mini_led_dev_id = ASUS_WMI_DEVID_MINI_LED_MODE2;
+
+	if (asus_wmi_dev_is_present(asus, ASUS_WMI_DEVID_GPU_MUX))
+	/* ... rest of this item omitted for length ... */
+
+===== END OF CONTEXT FOR B1191 =====
+
+===== FUNCTION B4877 =====
+   1| static void amdgpu_gem_object_close(struct drm_gem_object *obj,
+   2| 				    struct drm_file *file_priv)
+   3| {
+   4| 	struct amdgpu_bo *bo = gem_to_amdgpu_bo(obj);
+   5| 	struct amdgpu_device *adev = amdgpu_ttm_adev(bo->tbo.bdev);
+   6| 	struct amdgpu_fpriv *fpriv = file_priv->driver_priv;
+   7| 	struct amdgpu_vm *vm = &fpriv->vm;
+   8| 
+   9| 	struct dma_fence *fence = NULL;
+  10| 	struct amdgpu_bo_va *bo_va;
+  11| 	struct drm_exec exec;
+  12| 	long r;
+  13| 
+  14| 	drm_exec_init(&exec, DRM_EXEC_IGNORE_DUPLICATES, 0);
+  15| 	drm_exec_until_all_locked(&exec) {
+  16| 		r = drm_exec_prepare_obj(&exec, &bo->tbo.base, 1);
+  17| 		drm_exec_retry_on_contention(&exec);
+  18| 		if (unlikely(r))
+  19| 			goto out_unlock;
+  20| 
+  21| 		r = amdgpu_vm_lock_pd(vm, &exec, 0);
+  22| 		drm_exec_retry_on_contention(&exec);
+  23| 		if (unlikely(r))
+  24| 			goto out_unlock;
+  25| 	}
+  26| 
+  27| 	bo_va = amdgpu_vm_bo_find(vm, bo);
+  28| 	/* the fence is attached once per bo_va, so keep it for other handles */
+  29| 	if (bo_va && --bo_va->ref_count)
+  30| 		goto out_unlock;
+  31| 
+  32| 	if (!amdgpu_vm_is_bo_always_valid(vm, bo))
+  33| 		amdgpu_evf_mgr_detach_fence(&fpriv->evf_mgr, bo);
+  34| 	if (!bo_va)
+  35| 		goto out_unlock;
+  36| 
+  37| 	amdgpu_vm_bo_del(adev, bo_va);
+  38| 	amdgpu_vm_bo_update_shared(bo);
+  39| 	if (!amdgpu_vm_ready(vm))
+  40| 		goto out_unlock;
+  41| 
+  42| 	r = amdgpu_vm_clear_freed(adev, vm, &fence);
+  43| 	if (unlikely(r < 0) && !drm_dev_is_unplugged(adev_to_drm(adev)))
+  44| 		dev_err(adev->dev, "failed to clear page "
+  45| 			"tables on GEM object close (%ld)\n", r);
+  46| 	if (r || !fence)
+  47| 		goto out_unlock;
+  48| 
+  49| 	amdgpu_bo_fence(bo, fence, true);
+  50| 	dma_fence_put(fence);
+  51| 
+  52| out_unlock:
+  53| 	if (r && !drm_dev_is_unplugged(adev_to_drm(adev)))
+  54| 		dev_err(adev->dev, "leaking bo va (%ld)\n", r);
+  55| 	drm_exec_fini(&exec);
+  56| }
+===== END OF B4877 =====
+===== CONTEXT FOR B4877 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: definition referenced by the target function ---- */
+const struct drm_gem_object_funcs amdgpu_gem_object_funcs = {
+	.free = amdgpu_gem_object_free,
+	.open = amdgpu_gem_object_open,
+	.close = amdgpu_gem_object_close,
+	.export = amdgpu_gem_prime_export,
+	.vmap = drm_gem_ttm_vmap,
+	.vunmap = drm_gem_ttm_vunmap,
+	.mmap = amdgpu_gem_object_mmap,
+	.vm_ops = &amdgpu_gem_vm_ops,
+};
+
+===== END OF CONTEXT FOR B4877 =====
+
+===== FUNCTION B6713 =====
+   1| STATIC int
+   2| xrep_xattr_full_reset(
+   3| 	struct xrep_xattr	*rx)
+   4| {
+   5| 	struct xfs_scrub	*sc = rx->sc;
+   6| 	struct xfs_attr_sf_hdr	*hdr;
+   7| 	struct xfs_ifork	*ifp = &sc->tempip->i_af;
+   8| 	int			error;
+   9| 
+  10| 	trace_xrep_xattr_full_reset(sc->ip, sc->tempip);
+  11| 
+  12| 	/* The temporary file's data fork had better not be in btree format. */
+  13| 	if (sc->tempip->i_df.if_format == XFS_DINODE_FMT_BTREE) {
+  14| 		ASSERT(0);
+  15| 		return -EIO;
+  16| 	}
+  17| 
+  18| 	/*
+  19| 	 * We begin in transaction context with sc->ip ILOCKed but not joined
+  20| 	 * to the transaction.  To reset to the initial state, we must hold
+  21| 	 * sc->ip's ILOCK to prevent rename from updating parent pointer
+  22| 	 * information and the tempfile's ILOCK to clear its contents.
+  23| 	 */
+  24| 	xchk_iunlock(rx->sc, XFS_ILOCK_EXCL);
+  25| 	xrep_tempfile_ilock_both(sc);
+  26| 	xfs_trans_ijoin(sc->tp, sc->ip, 0);
+  27| 	xfs_trans_ijoin(sc->tp, sc->tempip, 0);
+  28| 
+  29| 	/*
+  30| 	 * Free all the blocks of the attr fork of the temp file, and reset
+  31| 	 * it back to local format.
+  32| 	 */
+  33| 	if (xfs_ifork_has_extents(&sc->tempip->i_af)) {
+  34| 		error = xrep_reap_ifork(sc, sc->tempip, XFS_ATTR_FORK);
+  35| 		if (error)
+  36| 			return error;
+  37| 
+  38| 		ASSERT(ifp->if_bytes == 0);
+  39| 		ifp->if_format = XFS_DINODE_FMT_LOCAL;
+  40| 		xfs_idata_realloc(sc->tempip, sizeof(*hdr), XFS_ATTR_FORK);
+  41| 	}
+  42| 
+  43| 	/* Reinitialize the attr fork to an empty shortform structure. */
+  44| 	hdr = ifp->if_data;
+  45| 	memset(hdr, 0, sizeof(*hdr));
+  46| 	hdr->totsize = cpu_to_be16(sizeof(*hdr));
+  47| 	xfs_trans_log_inode(sc->tp, sc->tempip, XFS_ILOG_CORE | XFS_ILOG_ADATA);
+  48| 
+  49| 	/*
+  50| 	 * Roll this transaction to commit our reset ondisk.  The tempfile
+  51| 	 * should no longer be joined to the transaction, so we drop its ILOCK.
+  52| 	 * This should leave us in transaction context with sc->ip ILOCKed but
+  53| 	 * not joined to the transaction.
+  54| 	 */
+  55| 	error = xrep_roll_trans(sc);
+  56| 	if (error)
+  57| 		return error;
+  58| 	xrep_tempfile_iunlock(sc);
+  59| 
+  60| 	/*
+  61| 	 * Erase any accumulated parent pointer updates now that we've erased
+  62| 	 * the tempfile's attr fork.  We're resetting the entire repair state
+  63| 	 * back to where we were initially, except now we won't flush salvaged
+  64| 	 * xattrs until the very end.
+  65| 	 */
+  66| 	mutex_lock(&rx->lock);
+  67| 	xfarray_truncate(rx->pptr_recs);
+  68| 	xfblob_truncate(rx->pptr_names);
+  69| 	mutex_unlock(&rx->lock);
+  70| 
+  71| 	rx->can_flush = false;
+  72| 	rx->attrs_found = 0;
+  73| 
+  74| 	ASSERT(xfarray_bytes(rx->xattr_records) == 0);
+  75| 	ASSERT(xfblob_bytes(rx->xattr_blobs) == 0);
+  76| 	return 0;
+  77| }
+===== END OF B6713 =====
+===== CONTEXT FOR B6713 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function xrep_xattr() (referenced by the target function) ---- */
+int
+xrep_xattr(
+	struct xfs_scrub	*sc)
+{
+	struct xrep_xattr	*rx = NULL;
+	int			error;
+
+	if (!xfs_inode_hasattr(sc->ip))
+		return -ENOENT;
+
+	/* The rmapbt is required to reap the old attr fork. */
+	if (!xfs_has_rmapbt(sc->mp))
+		return -EOPNOTSUPP;
+	/* We require atomic file exchange range to rebuild anything. */
+	if (!xfs_has_exchange_range(sc->mp))
+		return -EOPNOTSUPP;
+
+	error = xrep_xattr_setup_scan(sc, &rx);
+	if (error)
+		return error;
+
+	ASSERT(sc->ilock_flags & XFS_ILOCK_EXCL);
+
+	error = xrep_xattr_salvage_attributes(rx);
+	if (error)
+		goto out_scan;
+
+	if (rx->live_update_aborted) {
+		error = -EIO;
+		goto out_scan;
+	}
+
+	/* Last chance to abort before we start committing fixes. */
+	if (xchk_should_terminate(sc, &error))
+		goto out_scan;
+
+	error = xrep_xattr_rebuild_tree(rx);
+	if (error)
+		goto out_scan;
+
+out_scan:
+	xrep_xattr_teardown(rx);
+	return error;
+}
+
+/* ---- same file: definition referenced by the target function ---- */
+struct xrep_xattr {
+	struct xfs_scrub	*sc;
+
+/* ---- same file: function xrep_xattr_recover() (it references the target function) ---- */
+STATIC int
+xrep_xattr_recover(
+	struct xrep_xattr	*rx)
+{
+	struct xfs_bmbt_irec	got;
+	struct xfs_scrub	*sc = rx->sc;
+	struct xfs_da_geometry	*geo = sc->mp->m_attr_geo;
+	xfs_fileoff_t		offset;
+	xfs_extlen_t		len;
+	xfs_dablk_t		dabno;
+	int			nmap;
+	int			error;
+
+restart:
+	/*
+	 * Iterate each xattr leaf block in the attr fork to scan them for any
+	 * attributes that we might salvage.
+	 */
+	for (offset = 0;
+	     offset < XFS_MAX_FILEOFF;
+	     offset = got.br_startoff + got.br_blockcount) {
+		nmap = 1;
+		error = xfs_bmapi_read(sc->ip, offset, XFS_MAX_FILEOFF - offset,
+				&got, &nmap, XFS_BMAPI_ATTRFORK);
+		if (error)
+			return error;
+		if (nmap != 1)
+			return -EFSCORRUPTED;
+		if (!xfs_bmap_is_written_extent(&got))
+			continue;
+
+		for (dabno = round_up(got.br_startoff, geo->fsbcount);
+		     dabno < got.br_startoff + got.br_blockcount;
+		     dabno += len) {
+			xfs_fileoff_t	curr_offset = dabno - got.br_startoff;
+			xfs_extlen_t	maxlen;
+
+			if (xchk_should_terminate(rx->sc, &error))
+				return error;
+
+			maxlen = min_t(xfs_filblks_t, INT_MAX,
+					got.br_blockcount - curr_offset);
+			error = xrep_xattr_recover_block(rx, dabno,
+					curr_offset + got.br_startblock,
+					maxlen, &len);
+			if (error)
+				return error;
+
+			if (xrep_xattr_want_flush_stashed(rx)) {
+				error = xrep_xattr_flush_stashed(rx);
+				if (error)
+					return error;
+
+				if (xrep_xattr_saw_pptr_conflict(rx)) {
+					error = xrep_xattr_full_reset(rx);
+					if (error)
+						return error;
+
+					goto restart;
+				}
+	/* ... rest of this item omitted for length ... */
+
+===== END OF CONTEXT FOR B6713 =====
+
+===== FUNCTION B5749 =====
+   1| static u16 nvmet_pr_preempt(struct nvmet_req *req,
+   2| 			    struct nvmet_pr_registrant *reg,
+   3| 			    u8 rtype,
+   4| 			    struct nvmet_pr_acquire_data *d,
+   5| 			    bool abort)
+   6| {
+   7| 	struct nvmet_ctrl *ctrl = req->sq->ctrl;
+   8| 	struct nvmet_pr *pr = &req->ns->pr;
+   9| 	struct nvmet_pr_registrant *holder;
+  10| 	enum nvme_pr_type original_rtype;
+  11| 	u64 prkey = le64_to_cpu(d->prkey);
+  12| 	u16 status;
+  13| 
+  14| 	holder = rcu_dereference_protected(pr->holder, 1);
+  15| 	if (!holder)
+  16| 		return nvmet_pr_unreg_all_host_by_prkey(req, prkey,
+  17| 					&ctrl->hostid, abort);
+  18| 
+  19| 	original_rtype = holder->rtype;
+  20| 	if (original_rtype == NVME_PR_WRITE_EXCLUSIVE_ALL_REGS ||
+  21| 	    original_rtype == NVME_PR_EXCLUSIVE_ACCESS_ALL_REGS) {
+  22| 		if (!prkey) {
+  23| 			/*
+  24| 			 * To prevent possible access from other hosts, and
+  25| 			 * avoid terminate the holder, set the new holder
+  26| 			 * first before unregistering.
+  27| 			 */
+  28| 			nvmet_pr_set_new_holder(pr, rtype, reg);
+  29| 			nvmet_pr_unreg_all_others(req, &ctrl->hostid, abort);
+  30| 			return NVME_SC_SUCCESS;
+  31| 		}
+  32| 		return nvmet_pr_unreg_all_host_by_prkey(req, prkey,
+  33| 				&ctrl->hostid, abort);
+  34| 	}
+  35| 
+  36| 	if (holder == reg) {
+  37| 		status = nvmet_pr_update_reg_attr(pr, holder,
+  38| 				nvmet_pr_update_holder_rtype, &rtype);
+  39| 		if (!status && original_rtype != rtype)
+  40| 			nvmet_pr_resv_released(pr, &ctrl->hostid);
+  41| 		return status;
+  42| 	}
+  43| 
+  44| 	if (prkey == holder->rkey) {
+  45| 		/*
+  46| 		 * Same as before, set the new holder first.
+  47| 		 */
+  48| 		nvmet_pr_set_new_holder(pr, rtype, reg);
+  49| 		nvmet_pr_unreg_all_others_by_prkey(req, prkey, &ctrl->hostid,
+  50| 						abort);
+  51| 		if (original_rtype != rtype)
+  52| 			nvmet_pr_resv_released(pr, &reg->hostid);
+  53| 		return NVME_SC_SUCCESS;
+  54| 	}
+  55| 
+  56| 	if (prkey)
+  57| 		return nvmet_pr_unreg_all_host_by_prkey(req, prkey,
+  58| 					&ctrl->hostid, abort);
+  59| 	return NVME_SC_INVALID_FIELD | NVME_STATUS_DNR;
+  60| }
+===== END OF B5749 =====
+===== CONTEXT FOR B5749 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function nvmet_pr_set_new_holder() (referenced by the target function) ---- */
+static inline void nvmet_pr_set_new_holder(struct nvmet_pr *pr, u8 new_rtype,
+					   struct nvmet_pr_registrant *reg)
+{
+	reg->rtype = new_rtype;
+	rcu_assign_pointer(pr->holder, reg);
+}
+
+/* ---- same file: function nvmet_pr_update_holder_rtype() (referenced by the target function) ---- */
+static void nvmet_pr_update_holder_rtype(struct nvmet_pr_registrant *reg,
+					 void *attr)
+{
+	u8 new_rtype = *(u8 *)attr;
+
+	reg->rtype = new_rtype;
+}
+
+/* ---- same file: function nvmet_pr_unreg_all_others() (referenced by the target function) ---- */
+static void nvmet_pr_unreg_all_others(struct nvmet_req *req,
+				      uuid_t *send_hostid,
+				      bool abort)
+{
+	struct nvmet_pr_registrant *reg, *tmp;
+	struct nvmet_pr *pr = &req->ns->pr;
+	uuid_t hostid;
+
+	list_for_each_entry_safe(reg, tmp, &pr->registrant_list, entry) {
+		if (!uuid_equal(&reg->hostid, send_hostid)) {
+			uuid_copy(&hostid, &reg->hostid);
+			if (abort)
+				nvmet_pr_set_ctrl_to_abort(req, &hostid);
+			nvmet_pr_unregister_one(pr, reg);
+			nvmet_pr_registration_preempted(pr, &hostid);
+		}
+	}
+}
+
+/* ---- same file: function nvmet_pr_unreg_all_others_by_prkey() (referenced by the target function) ---- */
+static void nvmet_pr_unreg_all_others_by_prkey(struct nvmet_req *req,
+					       u64 prkey,
+					       uuid_t *send_hostid,
+					       bool abort)
+{
+	struct nvmet_pr_registrant *reg, *tmp;
+	struct nvmet_pr *pr = &req->ns->pr;
+	uuid_t hostid;
+
+	list_for_each_entry_safe(reg, tmp, &pr->registrant_list, entry) {
+		if (reg->rkey == prkey &&
+		    !uuid_equal(&reg->hostid, send_hostid)) {
+			uuid_copy(&hostid, &reg->hostid);
+			if (abort)
+				nvmet_pr_set_ctrl_to_abort(req, &hostid);
+			nvmet_pr_unregister_one(pr, reg);
+			nvmet_pr_registration_preempted(pr, &hostid);
+		}
+	}
+}
+
+/* ---- same file: function nvmet_pr_resv_released() (referenced by the target function) ---- */
+static void nvmet_pr_resv_released(struct nvmet_pr *pr, uuid_t *hostid)
+{
+	struct nvmet_ns *ns = nvmet_pr_to_ns(pr);
+	struct nvmet_subsys *subsys = ns->subsys;
+	struct nvmet_ctrl *ctrl;
+
+	if (test_bit(NVME_PR_NOTIFY_BIT_RESV_RELEASED, &pr->notify_mask))
+		return;
+
+	mutex_lock(&subsys->lock);
+	list_for_each_entry(ctrl, &subsys->ctrls, subsys_entry) {
+		if (!uuid_equal(&ctrl->hostid, hostid) &&
+		    nvmet_pr_find_registrant(pr, &ctrl->hostid)) {
+			nvmet_pr_add_resv_log(ctrl,
+				NVME_PR_LOG_RESERVATION_RELEASED, ns->nsid);
+			nvmet_add_async_event(ctrl, NVME_AER_CSS,
+				NVME_AEN_RESV_LOG_PAGE_AVAILABLE,
+				NVME_LOG_RESERVATION);
+		}
+	}
+	mutex_unlock(&subsys->lock);
+}
+
+/* ---- same file: function nvmet_pr_unreg_all_host_by_prkey() (referenced by the target function) ---- */
+static u16 nvmet_pr_unreg_all_host_by_prkey(struct nvmet_req *req, u64 prkey,
+					    uuid_t *send_hostid,
+					    bool abort)
+{
+	u16 status = NVME_SC_RESERVATION_CONFLICT | NVME_STATUS_DNR;
+	struct nvmet_pr_registrant *reg, *tmp;
+	struct nvmet_pr *pr = &req->ns->pr;
+	uuid_t hostid;
+
+	list_for_each_entry_safe(reg, tmp, &pr->registrant_list, entry) {
+		if (reg->rkey == prkey) {
+			status = NVME_SC_SUCCESS;
+			uuid_copy(&hostid, &reg->hostid);
+			if (abort)
+				nvmet_pr_set_ctrl_to_abort(req, &hostid);
+			nvmet_pr_unregister_one(pr, reg);
+			if (!uuid_equal(&hostid, send_hostid))
+				nvmet_pr_registration_preempted(pr, &hostid);
+		}
+	}
+	return status;
+}
+
+/* ---- same file: function nvmet_pr_update_reg_attr() (referenced by the target function) ---- */
+static u16 nvmet_pr_update_reg_attr(struct nvmet_pr *pr,
+			struct nvmet_pr_registrant *reg,
+			void (*change_attr)(struct nvmet_pr_registrant *reg,
+			void *attr),
+			void *attr)
+{
+	struct nvmet_pr_registrant *holder;
+	struct nvmet_pr_registrant *new;
+
+	holder = rcu_dereference_protected(pr->holder, 1);
+	if (reg != holder) {
+		change_attr(reg, attr);
+		return NVME_SC_SUCCESS;
+	}
+
+	new = kmalloc_obj(*new, GFP_ATOMIC);
+	if (!new)
+		return NVME_SC_INTERNAL;
+
+	new->rkey = holder->rkey;
+	new->rtype = holder->rtype;
+	uuid_copy(&new->hostid, &holder->hostid);
+	INIT_LIST_HEAD(&new->entry);
+
+	change_attr(new, attr);
+	list_replace_rcu(&holder->entry, &new->entry);
+	rcu_assign_pointer(pr->holder, new);
+	kfree_rcu(holder, rcu);
+
+	return NVME_SC_SUCCESS;
+}
+
+/* ---- same file: function __nvmet_execute_pr_acquire() (it references the target function) ---- */
+static u16 __nvmet_execute_pr_acquire(struct nvmet_req *req,
+				      struct nvmet_pr_registrant *reg,
+				      u8 acquire_act,
+				      u8 rtype,
+				      struct nvmet_pr_acquire_data *d)
+{
+	u16 status;
+
+	switch (acquire_act) {
+	case NVME_PR_ACQUIRE_ACT_ACQUIRE:
+		status = nvmet_pr_acquire(req, reg, rtype);
+		goto out;
+	case NVME_PR_ACQUIRE_ACT_PREEMPT:
+		status = nvmet_pr_preempt(req, reg, rtype, d, false);
+		goto inc_gen;
+	case NVME_PR_ACQUIRE_ACT_PREEMPT_AND_ABORT:
+		status = nvmet_pr_preempt(req, reg, rtype, d, true);
+		goto inc_gen;
+	default:
+		req->error_loc = offsetof(struct nvme_common_command, cdw10);
+		status = NVME_SC_INVALID_OPCODE | NVME_STATUS_DNR;
+		goto out;
+	}
+inc_gen:
+	if (!status)
+		atomic_inc(&req->ns->pr.generation);
+out:
+	return status;
+}
+
+===== END OF CONTEXT FOR B5749 =====
+
+===== FUNCTION B6808 =====
+    1| int xfrm_input(struct sk_buff *skb, int nexthdr, __be32 spi, int encap_type)
+    2| {
+    3| 	const struct xfrm_state_afinfo *afinfo;
+    4| 	struct net *net = dev_net(skb->dev);
+    5| 	struct net_device *dev = skb->dev;
+    6| 	int err;
+    7| 	__be32 seq;
+    8| 	__be32 seq_hi;
+    9| 	struct xfrm_state *x = NULL;
+   10| 	xfrm_address_t *daddr;
+   11| 	u32 mark = skb->mark;
+   12| 	unsigned int family = AF_UNSPEC;
+   13| 	int decaps = 0;
+   14| 	int async = 0;
+   15| 	bool xfrm_gro = false;
+   16| 	bool crypto_done = false;
+   17| 	struct xfrm_offload *xo = xfrm_offload(skb);
+   18| 	struct sec_path *sp;
+   19| 
+   20| 	if (encap_type < 0 || (xo && (xo->flags & XFRM_GRO || encap_type == 0 ||
+   21| 				      encap_type == UDP_ENCAP_ESPINUDP))) {
+   22| 		x = xfrm_input_state(skb);
+   23| 
+   24| 		if (unlikely(x->km.state != XFRM_STATE_VALID)) {
+   25| 			if (x->km.state == XFRM_STATE_ACQ)
+   26| 				XFRM_INC_STATS(net, LINUX_MIB_XFRMACQUIREERROR);
+   27| 			else
+   28| 				XFRM_INC_STATS(net,
+   29| 					       LINUX_MIB_XFRMINSTATEINVALID);
+   30| 
+   31| 			if (encap_type == -1)
+   32| 				dev_put(dev);
+   33| 			goto drop;
+   34| 		}
+   35| 
+   36| 		family = x->props.family;
+   37| 
+   38| 		/* An encap_type of -2 indicates reconstructed inner packet */
+   39| 		if (encap_type == -2)
+   40| 			goto resume_decapped;
+   41| 
+   42| 		/* An encap_type of -1 indicates async resumption. */
+   43| 		if (encap_type == -1) {
+   44| 			async = 1;
+   45| 			seq = XFRM_SKB_CB(skb)->seq.input.low;
+   46| 			spin_lock(&x->lock);
+   47| 			goto resume;
+   48| 		}
+   49| 		/* GRO call */
+   50| 		seq = XFRM_SPI_SKB_CB(skb)->seq;
+   51| 
+   52| 		if (xo && (xo->flags & CRYPTO_DONE)) {
+   53| 			crypto_done = true;
+   54| 			family = XFRM_SPI_SKB_CB(skb)->family;
+   55| 
+   56| 			if (!(xo->status & CRYPTO_SUCCESS)) {
+   57| 				if (xo->status &
+   58| 				    (CRYPTO_TRANSPORT_AH_AUTH_FAILED |
+   59| 				     CRYPTO_TRANSPORT_ESP_AUTH_FAILED |
+   60| 				     CRYPTO_TUNNEL_AH_AUTH_FAILED |
+   61| 				     CRYPTO_TUNNEL_ESP_AUTH_FAILED)) {
+   62| 
+   63| 					xfrm_audit_state_icvfail(x, skb,
+   64| 								 x->type->proto);
+   65| 					x->stats.integrity_failed++;
+   66| 					XFRM_INC_STATS(net, LINUX_MIB_XFRMINSTATEPROTOERROR);
+   67| 					goto drop;
+   68| 				}
+   69| 
+   70| 				if (xo->status & CRYPTO_INVALID_PROTOCOL) {
+   71| 					XFRM_INC_STATS(net, LINUX_MIB_XFRMINSTATEPROTOERROR);
+   72| 					goto drop;
+   73| 				}
+   74| 
+   75| 				XFRM_INC_STATS(net, LINUX_MIB_XFRMINBUFFERERROR);
+   76| 				goto drop;
+   77| 			}
+   78| 
+   79| 			if (xfrm_parse_spi(skb, nexthdr, &spi, &seq)) {
+   80| 				XFRM_INC_STATS(net, LINUX_MIB_XFRMINHDRERROR);
+   81| 				goto drop;
+   82| 			}
+   83| 
+   84| 			nexthdr = x->type_offload->input_tail(x, skb);
+   85| 		}
+   86| 
+   87| 		goto process;
+   88| 	}
+   89| 
+   90| 	family = XFRM_SPI_SKB_CB(skb)->family;
+   91| 
+   92| 	/* if tunnel is present override skb->mark value with tunnel i_key */
+   93| 	switch (family) {
+   94| 	case AF_INET:
+   95| 		if (XFRM_TUNNEL_SKB_CB(skb)->tunnel.ip4)
+   96| 			mark = be32_to_cpu(XFRM_TUNNEL_SKB_CB(skb)->tunnel.ip4->parms.i_key);
+   97| 		break;
+   98| 	case AF_INET6:
+   99| 		if (XFRM_TUNNEL_SKB_CB(skb)->tunnel.ip6)
+  100| 			mark = be32_to_cpu(XFRM_TUNNEL_SKB_CB(skb)->tunnel.ip6->parms.i_key);
+  101| 		break;
+  102| 	}
+  103| 
+  104| 	sp = secpath_set(skb);
+  105| 	if (!sp) {
+  106| 		XFRM_INC_STATS(net, LINUX_MIB_XFRMINERROR);
+  107| 		goto drop;
+  108| 	}
+  109| 
+  110| 	seq = 0;
+  111| 	if (!spi && xfrm_parse_spi(skb, nexthdr, &spi, &seq)) {
+  112| 		secpath_reset(skb);
+  113| 		XFRM_INC_STATS(net, LINUX_MIB_XFRMINHDRERROR);
+  114| 		goto drop;
+  115| 	}
+  116| 
+  117| 	daddr = (xfrm_address_t *)(skb_network_header(skb) +
+  118| 				   XFRM_SPI_SKB_CB(skb)->daddroff);
+  119| 	do {
+  120| 		sp = skb_sec_path(skb);
+  121| 
+  122| 		if (sp->len == XFRM_MAX_DEPTH) {
+  123| 			secpath_reset(skb);
+  124| 			XFRM_INC_STATS(net, LINUX_MIB_XFRMINBUFFERERROR);
+  125| 			goto drop;
+  126| 		}
+  127| 
+  128| 		x = xfrm_input_state_lookup(net, mark, daddr, spi, nexthdr, family);
+  129| 		if (x == NULL) {
+  130| 			secpath_reset(skb);
+  131| 			XFRM_INC_STATS(net, LINUX_MIB_XFRMINNOSTATES);
+  132| 			xfrm_audit_state_notfound(skb, family, spi, seq);
+  133| 			goto drop;
+  134| 		}
+  135| 
+  136| 		if (unlikely(x->dir && x->dir != XFRM_SA_DIR_IN)) {
+  137| 			secpath_reset(skb);
+  138| 			XFRM_INC_STATS(net, LINUX_MIB_XFRMINSTATEDIRERROR);
+  139| 			xfrm_audit_state_notfound(skb, family, spi, seq);
+  140| 			xfrm_state_put(x);
+  141| 			x = NULL;
+  142| 			goto drop;
+  143| 		}
+  144| 
+  145| 		skb->mark = xfrm_smark_get(skb->mark, x);
+  146| 
+  147| 		sp->xvec[sp->len++] = x;
+  148| 
+  149| 		skb_dst_force(skb);
+  150| 		if (!skb_dst(skb)) {
+  151| 			XFRM_INC_STATS(net, LINUX_MIB_XFRMINERROR);
+  152| 			goto drop;
+  153| 		}
+  154| 
+  155| process:
+  156| 		seq_hi = htonl(xfrm_replay_seqhi(x, seq));
+  157| 
+  158| 		XFRM_SKB_CB(skb)->seq.input.low = seq;
+  159| 		XFRM_SKB_CB(skb)->seq.input.hi = seq_hi;
+  160| 
+  161| 		spin_lock(&x->lock);
+  162| 
+  163| 		if (unlikely(x->km.state != XFRM_STATE_VALID)) {
+  164| 			if (x->km.state == XFRM_STATE_ACQ)
+  165| 				XFRM_INC_STATS(net, LINUX_MIB_XFRMACQUIREERROR);
+  166| 			else
+  167| 				XFRM_INC_STATS(net,
+  168| 					       LINUX_MIB_XFRMINSTATEINVALID);
+  169| 			goto drop_unlock;
+  170| 		}
+  171| 
+  172| 		if ((x->encap ? x->encap->encap_type : 0) != encap_type) {
+  173| 			XFRM_INC_STATS(net, LINUX_MIB_XFRMINSTATEMISMATCH);
+  174| 			goto drop_unlock;
+  175| 		}
+  176| 
+  177| 		if (xfrm_replay_check(x, skb, seq)) {
+  178| 			XFRM_INC_STATS(net, LINUX_MIB_XFRMINSTATESEQERROR);
+  179| 			goto drop_unlock;
+  180| 		}
+  181| 
+  182| 		if (xfrm_state_check_expire(x)) {
+  183| 			XFRM_INC_STATS(net, LINUX_MIB_XFRMINSTATEEXPIRED);
+  184| 			goto drop_unlock;
+  185| 		}
+  186| 
+  187| 		if (xfrm_tunnel_check(skb, x, family)) {
+  188| 			XFRM_INC_STATS(net, LINUX_MIB_XFRMINSTATEMODEERROR);
+  189| 			goto drop_unlock;
+  190| 		}
+  191| 
+  192| 		if (!crypto_done) {
+  193| 			spin_unlock(&x->lock);
+  194| 			dev_hold(dev);
+  195| 
+  196| 			nexthdr = x->type->input(x, skb);
+  197| 			if (nexthdr == -EINPROGRESS) {
+  198| 				if (async)
+  199| 					dev_put(dev);
+  200| 				return 0;
+  201| 			}
+  202| 
+  203| 			dev_put(dev);
+  204| 			spin_lock(&x->lock);
+  205| 		}
+  206| resume:
+  207| 		if (nexthdr < 0) {
+  208| 			if (nexthdr == -EBADMSG) {
+  209| 				xfrm_audit_state_icvfail(x, skb,
+  210| 							 x->type->proto);
+  211| 				x->stats.integrity_failed++;
+  212| 			}
+  213| 			XFRM_INC_STATS(net, LINUX_MIB_XFRMINSTATEPROTOERROR);
+  214| 			goto drop_unlock;
+  215| 		}
+  216| 
+  217| 		/* only the first xfrm gets the encap type */
+  218| 		encap_type = 0;
+  219| 
+  220| 		if (!crypto_done && xfrm_replay_recheck(x, skb, seq)) {
+  221| 			XFRM_INC_STATS(net, LINUX_MIB_XFRMINSTATESEQERROR);
+  222| 			goto drop_unlock;
+  223| 		}
+  224| 
+  225| 		xfrm_replay_advance(x, seq);
+  226| 
+  227| 		x->curlft.bytes += skb->len;
+  228| 		x->curlft.packets++;
+  229| 		x->lastused = ktime_get_real_seconds();
+  230| 
+  231| 		spin_unlock(&x->lock);
+  232| 
+  233| 		XFRM_MODE_SKB_CB(skb)->protocol = nexthdr;
+  234| 
+  235| 		err = xfrm_inner_mode_input(x, skb);
+  236| 		if (err == -EINPROGRESS) {
+  237| 			if (async)
+  238| 				dev_put(dev);
+  239| 			return 0;
+  240| 		} else if (err) {
+  241| 			XFRM_INC_STATS(net, LINUX_MIB_XFRMINSTATEMODEERROR);
+  242| 			goto drop;
+  243| 		}
+  244| resume_decapped:
+  245| 		if (x->outer_mode.flags & XFRM_MODE_FLAG_TUNNEL) {
+  246| 			decaps = 1;
+  247| 			break;
+  248| 		}
+  249| 
+  250| 		/*
+  251| 		 * We need the inner address.  However, we only get here for
+  252| 		 * transport mode so the outer address is identical.
+  253| 		 */
+  254| 		daddr = &x->id.daddr;
+  255| 		family = x->props.family;
+  256| 
+  257| 		err = xfrm_parse_spi(skb, nexthdr, &spi, &seq);
+  258| 		if (err < 0) {
+  259| 			XFRM_INC_STATS(net, LINUX_MIB_XFRMINHDRERROR);
+  260| 			goto drop;
+  261| 		}
+  262| 		crypto_done = false;
+  263| 	} while (!err);
+  264| 
+  265| 	rcu_read_lock();
+  266| 	err = xfrm_rcv_cb(skb, family, x->type->proto, 0);
+  267| 	if (err) {
+  268| 		rcu_read_unlock();
+  269| 		goto drop;
+  270| 	}
+  271| 
+  272| 	nf_reset_ct(skb);
+  273| 
+  274| 	if (decaps) {
+  275| 		sp = skb_sec_path(skb);
+  276| 		if (sp)
+  277| 			sp->olen = 0;
+  278| 		if (skb_valid_dst(skb))
+  279| 			skb_dst_drop(skb);
+  280| 		if (async)
+  281| 			dev_put(dev);
+  282| 		gro_cells_receive(&gro_cells, skb);
+  283| 		rcu_read_unlock();
+  284| 		return 0;
+  285| 	} else {
+  286| 		xo = xfrm_offload(skb);
+  287| 		if (xo)
+  288| 			xfrm_gro = xo->flags & XFRM_GRO;
+  289| 
+  290| 		err = -EAFNOSUPPORT;
+  291| 		afinfo = xfrm_state_afinfo_get_rcu(x->props.family);
+  292| 		if (likely(afinfo))
+  293| 			err = afinfo->transport_finish(skb, xfrm_gro || async);
+  294| 		if (xfrm_gro) {
+  295| 			sp = skb_sec_path(skb);
+  296| 			if (sp)
+  297| 				sp->olen = 0;
+  298| 			if (skb_valid_dst(skb))
+  299| 				skb_dst_drop(skb);
+  300| 			gro_cells_receive(&gro_cells, skb);
+  301| 		}
+  302| 
+  303| 		if (async)
+  304| 			dev_put(dev);
+  305| 		rcu_read_unlock();
+  306| 		return err;
+  307| 	}
+  308| 
+  309| drop_unlock:
+  310| 	spin_unlock(&x->lock);
+  311| drop:
+  312| 	if (async)
+  313| 		dev_put(dev);
+  314| 	xfrm_rcv_cb(skb, family, x && x->type ? x->type->proto : nexthdr, -1);
+  315| 	kfree_skb(skb);
+  316| 	return 0;
+  317| }
+===== END OF B6808 =====
+===== CONTEXT FOR B6808 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function xfrm_rcv_cb() (referenced by the target function) ---- */
+static int xfrm_rcv_cb(struct sk_buff *skb, unsigned int family, u8 protocol,
+		       int err)
+{
+	bool is_ipip = (protocol == IPPROTO_IPIP || protocol == IPPROTO_IPV6);
+	const struct xfrm_input_afinfo *afinfo;
+	int ret;
+
+	afinfo = xfrm_input_get_afinfo(family, is_ipip);
+	if (!afinfo)
+		return -EAFNOSUPPORT;
+
+	ret = afinfo->callback(skb, protocol, err);
+	rcu_read_unlock();
+
+	return ret;
+}
+
+/* ---- same file: function secpath_set() (referenced by the target function) ---- */
+struct sec_path *secpath_set(struct sk_buff *skb)
+{
+	struct sec_path *sp, *tmp = skb_ext_find(skb, SKB_EXT_SEC_PATH);
+
+	sp = skb_ext_add(skb, SKB_EXT_SEC_PATH);
+	if (!sp)
+		return NULL;
+
+	if (tmp) /* reused existing one (was COW'd if needed) */
+		return sp;
+
+	/* allocated new secpath */
+	memset(sp->ovec, 0, sizeof(sp->ovec));
+	sp->olen = 0;
+	sp->len = 0;
+	sp->verified_cnt = 0;
+
+	return sp;
+}
+
+/* ---- same file: function xfrm_inner_mode_input() (referenced by the target function) ---- */
+static int xfrm_inner_mode_input(struct xfrm_state *x,
+				 struct sk_buff *skb)
+{
+	switch (x->props.mode) {
+	case XFRM_MODE_BEET:
+	case XFRM_MODE_TUNNEL:
+		return xfrm_prepare_input(x, skb);
+	case XFRM_MODE_TRANSPORT:
+		if (x->props.family == AF_INET)
+			return xfrm4_transport_input(x, skb);
+		if (x->props.family == AF_INET6)
+			return xfrm6_transport_input(x, skb);
+		break;
+	case XFRM_MODE_ROUTEOPTIMIZATION:
+		WARN_ON_ONCE(1);
+		break;
+	default:
+		if (x->mode_cbs && x->mode_cbs->input)
+			return x->mode_cbs->input(x, skb);
+
+		WARN_ON_ONCE(1);
+		break;
+	}
+
+	return -EOPNOTSUPP;
+}
+
+/* ---- same file: function xfrm_parse_spi() (referenced by the target function) ---- */
+int xfrm_parse_spi(struct sk_buff *skb, u8 nexthdr, __be32 *spi, __be32 *seq)
+{
+	int offset, offset_seq;
+	int hlen;
+
+	switch (nexthdr) {
+	case IPPROTO_AH:
+		hlen = sizeof(struct ip_auth_hdr);
+		offset = offsetof(struct ip_auth_hdr, spi);
+		offset_seq = offsetof(struct ip_auth_hdr, seq_no);
+		break;
+	case IPPROTO_ESP:
+		hlen = sizeof(struct ip_esp_hdr);
+		offset = offsetof(struct ip_esp_hdr, spi);
+		offset_seq = offsetof(struct ip_esp_hdr, seq_no);
+		break;
+	case IPPROTO_COMP:
+		if (!pskb_may_pull(skb, sizeof(struct ip_comp_hdr)))
+			return -EINVAL;
+		*spi = htonl(ntohs(*(__be16 *)(skb_transport_header(skb) + 2)));
+		*seq = 0;
+		return 0;
+	default:
+		return 1;
+	}
+
+	if (!pskb_may_pull(skb, hlen))
+		return -EINVAL;
+
+	*spi = *(__be32 *)(skb_transport_header(skb) + offset);
+	*seq = *(__be32 *)(skb_transport_header(skb) + offset_seq);
+	return 0;
+}
+
+/* ---- same file: definition referenced by the target function ---- */
+EXPORT_SYMBOL(xfrm_input);
+
+/* ---- same file: function xfrm_input_resume() (it references the target function) ---- */
+int xfrm_input_resume(struct sk_buff *skb, int nexthdr)
+{
+	return xfrm_input(skb, nexthdr, 0, -1);
+}
+
+===== END OF CONTEXT FOR B6808 =====
+
+===== FUNCTION B5063 =====
+   1| static int __init gic_acpi_parse_iaffid(union acpi_subtable_headers *header,
+   2| 					const unsigned long end)
+   3| {
+   4| 	struct acpi_madt_generic_interrupt *gicc = (struct acpi_madt_generic_interrupt *)header;
+   5| 	int cpu;
+   6| 
+   7| 	if (!(gicc->flags & (ACPI_MADT_ENABLED | ACPI_MADT_GICC_ONLINE_CAPABLE)))
+   8| 		return 0;
+   9| 
+  10| 	if (gicc->irs_id != current_irsid)
+  11| 		return 0;
+  12| 
+  13| 	cpu = get_logical_index(gicc->arm_mpidr);
+  14| 
+  15| 	if (gicc->iaffid & ~GENMASK(current_iaffid_bits - 1, 0)) {
+  16| 		pr_warn("CPU %d iaffid 0x%x exceeds IRS iaffid bits\n", cpu, gicc->iaffid);
+  17| 		return 0;
+  18| 	}
+  19| 
+  20| 	/* Bind the IAFFID and the CPU */
+  21| 	per_cpu(cpu_iaffid, cpu).iaffid = gicc->iaffid;
+  22| 	per_cpu(cpu_iaffid, cpu).valid = true;
+  23| 	pr_debug("Processed IAFFID %u for CPU%d", per_cpu(cpu_iaffid, cpu).iaffid, cpu);
+  24| 
+  25| 	/* We also know that the CPU is connected to this IRS */
+  26| 	per_cpu(per_cpu_irs_data, cpu) = current_irs_data;
+  27| 
+  28| 	return 0;
+  29| }
+===== END OF B5063 =====
+===== CONTEXT FOR B5063 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function gicv5_irs_acpi_init_affinity() (it references the target function) ---- */
+static int __init gicv5_irs_acpi_init_affinity(u32 irsid, struct gicv5_irs_chip_data *irs_data)
+{
+	u32 idr;
+
+	current_irsid = irsid;
+	current_irs_data = irs_data;
+
+	idr = irs_readl_relaxed(irs_data, GICV5_IRS_IDR1);
+	current_iaffid_bits = FIELD_GET(GICV5_IRS_IDR1_IAFFID_BITS, idr) + 1;
+
+	acpi_table_parse_madt(ACPI_MADT_TYPE_GENERIC_INTERRUPT, gic_acpi_parse_iaffid, 0);
+
+	return 0;
+}
+
+===== END OF CONTEXT FOR B5063 =====
+
+END OF BATCH e5_post_ctx_B09

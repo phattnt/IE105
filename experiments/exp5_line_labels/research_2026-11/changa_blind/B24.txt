@@ -1,0 +1,1922 @@
+BATCH B24: 9 functions. IDs in order: F7549, F4982, F4656, F1255, F5076, F4097, F3695, F3573, F9364
+
+===== FUNCTION F7549 =====
+    1| int
+    2| globus_gss_assist_token_get_fd(
+    3|     void *                              arg,
+    4|     void **                             bufp,
+    5|     size_t *                            sizep)
+    6| {
+    7|     unsigned char                       int_buf[5];
+    8|     unsigned char *                     pp;
+    9|     unsigned char *                     bp = NULL;
+   10|     int                                 bsize;
+   11|     int                                 dsize;
+   12|     int                                 size;
+   13|     void *                              cp;
+   14|     FILE *                              fd;
+   15|     int                                 bytesread;
+   16|     int                                 return_value = 0;
+   17|     static char *                       _function_name_ =
+   18|         "globus_gss_assist_token_get_fd";
+   19|     GLOBUS_I_GSI_GSS_ASSIST_DEBUG_ENTER;
+   20| 
+   21|     fd = (FILE *) arg;
+   22|     if ((bytesread = fread(int_buf, 1, 4, fd)) != 4)
+   23|     {
+   24|         fprintf(stderr,_GASL("Failed reading length %d\n"),bytesread);
+   25|         return_value = GLOBUS_GSS_ASSIST_TOKEN_EOF;
+   26|         goto exit;
+   27|     }
+   28| 
+   29|     GLOBUS_I_GSI_GSS_ASSIST_DEBUG_FPRINTF(
+   30|         4, (globus_i_gsi_gss_assist_debug_fstream,
+   31|             _GASL("token read:%2.2x%2.2x%2.2x%2.2x\n"),
+   32|             int_buf[0], int_buf[1], int_buf[2], int_buf[3]));
+   33| 
+   34|     /*
+   35|      * Check if we are receiving an SSL/TLS token directly.
+   36|      * SSL/TLS tokens will start with a flag byte in the twenties
+   37|      * followed by major version and minor version:
+   38|      * SSLv2 (2,0), SSLv3 (3,0), TLSv1.0 (3,1), TLSv1.1 (3,2), TLSv1.2 (3,3)
+   39|      * TLSv1.3 also uses (3,3) for compatibility reasons.
+   40|      * Also check for an SSLv2 backward-compatible hello token:
+   41|      * (high bit set in byte 0, byte 2 is 1).
+   42|      */
+   43| 
+   44|     if (((int_buf[0] >= 20) && (int_buf[0] <= 26)
+   45|          && ((int_buf[1] == 3)
+   46|              || (int_buf[1] == 2 && int_buf[2] == 0)))
+   47|         || ((int_buf[0] & 0x80) && int_buf[2] == 1))
+   48|     {
+   49|         /* Looks like an SSL token - read rest of length */
+   50| 
+   51|         if (fread(&int_buf[4], 1, 1, fd) != 1)
+   52|         {
+   53|             GLOBUS_I_GSI_GSS_ASSIST_DEBUG_FPRINTF(
+   54|                 3, (globus_i_gsi_gss_assist_debug_fstream,
+   55|                     "%s", _GASL("FAILED READING EXTRA BYTE\n")));
+   56|             return_value = GLOBUS_GSS_ASSIST_TOKEN_EOF;
+   57|             goto exit;
+   58|         }
+   59| 
+   60|         GLOBUS_I_GSI_GSS_ASSIST_DEBUG_FPRINTF(
+   61|             4, (globus_i_gsi_gss_assist_debug_fstream,
+   62|                 _GASL("reading SSL token %.2x%.2x%.2x%.2x%.2x\n"),
+   63|                 int_buf[0], int_buf[1], int_buf[2], int_buf[3], int_buf[4]));
+   64| 
+   65|         if ((int_buf[0] & 0x80) && int_buf[2] == 1)
+   66|         {
+   67|             /* Looks like an SSLv2 backward-compatible hello token.
+   68|              * Length is the following 2 bytes in header.
+   69|              * We read in 5 bytes, 2 length bytes and 3 extra,
+   70|              * so we only need the next (dsize - 3) bytes.
+   71|              */
+   72|             dsize = ( (((unsigned int) (int_buf[0] & 0x7f)) << 8)
+   73|                     |  ((unsigned int) int_buf[1]) ) - 3;
+   74|             /* An SSLv2 record length below 3 underflows dsize (and thus
+   75|              * size = dsize + 5), yielding an undersized malloc that the
+   76|              * fixed 5-byte memcpy and the (size_t)-cast fread overflow.
+   77|              * Reject it, mirroring the lower-bound guard the raw-length
+   78|              * branch already applies below. */
+   79|             if (dsize < 0 || dsize > (1 << 24))
+   80|             {
+   81|                 return_value = GLOBUS_GSS_ASSIST_TOKEN_ERR_BAD_SIZE;
+   82|                 goto exit;
+   83|             }
+   84|         }
+   85|         else
+   86|         {
+   87|             dsize = ( (((unsigned int) int_buf[3]) << 8)
+   88|                     |  ((unsigned int) int_buf[4]) );
+   89|         }
+   90| 
+   91|         /* If we are using the Globus GSSAPI, with
+   92|          * international version, we may be using the
+   93|          * "26" type, where the length is really the hash
+   94|          * length, and there is a hash, 8 byte seq and
+   95|          * 4 byte data length following. We need to get
+   96|          * these as well.
+   97|          */
+   98| 
+   99|         if (int_buf[0] == 26)
+  100|         {
+  101|             bsize = dsize + 12;  /* MD, seq, data-length */
+  102|             bp = (void *)malloc(bsize);
+  103|             if (!bp)
+  104|             {
+  105|                 return_value = GLOBUS_GSS_ASSIST_TOKEN_ERR_MALLOC;
+  106|                 goto exit;
+  107|             }
+  108|             if (fread(bp, 1, bsize, fd) != bsize)
+  109|             {
+  110|                 return_value = GLOBUS_GSS_ASSIST_TOKEN_EOF;
+  111|                 goto exit;
+  112|             }
+  113|             dsize = ( (((unsigned int) bp[bsize-4]) << 24)
+  114|                     | (((unsigned int) bp[bsize-3]) << 16)
+  115|                     | (((unsigned int) bp[bsize-2]) << 8)
+  116|                     |  ((unsigned int) bp[bsize-1]) );
+  117| 
+  118|             size = bsize + dsize + 5;
+  119|         }
+  120|         else
+  121|         {
+  122|             size = dsize + 5;
+  123|         }
+  124|         cp = (void *)malloc(size);
+  125|         if (!cp)
+  126|         {
+  127|             return_value = GLOBUS_GSS_ASSIST_TOKEN_ERR_MALLOC;
+  128|             goto exit;
+  129|         }
+  130| 
+  131|         /* reassemble token header from in_buf and bp */
+  132| 
+  133|         pp = cp;
+  134|         memcpy(pp, int_buf, 5);
+  135|         pp += 5;
+  136|         if (bp)
+  137|         {
+  138|             memcpy(pp, bp, bsize);
+  139|             pp += bsize;
+  140|             free(bp);
+  141|             bp = NULL;
+  142|         }
+  143|         if ((bytesread = fread(pp, 1, dsize, fd)) != dsize)
+  144|         {
+  145|             GLOBUS_I_GSI_GSS_ASSIST_DEBUG_FPRINTF(
+  146|                 3, (globus_i_gsi_gss_assist_debug_fstream,
+  147|                     _GASL("READ SHORT: %d, %d\n"), dsize, bytesread));
+  148|             return_value = GLOBUS_GSS_ASSIST_TOKEN_EOF;
+  149|             goto exit;
+  150|         }
+  151|     }
+  152|     else
+  153|     {
+  154|         size = ( (((unsigned int) int_buf[0]) << 24)
+  155|                | (((unsigned int) int_buf[1]) << 16)
+  156|                | (((unsigned int) int_buf[2]) << 8)
+  157|                |  ((unsigned int) int_buf[3]) );
+  158| 
+  159|         if (size > (1 << 24) || size < 0)  /* size may be garbage */
+  160|         {
+  161|             return_value = GLOBUS_GSS_ASSIST_TOKEN_ERR_BAD_SIZE;
+  162|             goto exit;
+  163|         }
+  164| 
+  165|         cp = (void *)malloc(size);
+  166|         if (!cp)
+  167|         {
+  168|             return_value = GLOBUS_GSS_ASSIST_TOKEN_ERR_MALLOC;
+  169|             goto exit;
+  170|         }
+  171| 
+  172|         if ((bytesread = fread(cp, 1, size, fd)) != size)
+  173|         {
+  174|             GLOBUS_I_GSI_GSS_ASSIST_DEBUG_FPRINTF(
+  175|                 3, (globus_i_gsi_gss_assist_debug_fstream,
+  176|                     _GASL("read short: %d, %d\n"), size, bytesread));
+  177|             return_value = GLOBUS_GSS_ASSIST_TOKEN_EOF;
+  178|             goto exit;
+  179|         }
+  180|     }
+  181| 
+  182|     *bufp = cp;
+  183|     *sizep = size;
+  184| 
+  185|  exit:
+  186| 
+  187|     GLOBUS_I_GSI_GSS_ASSIST_DEBUG_EXIT;
+  188|     return return_value;
+  189| }
+===== END OF F7549 =====
+===== CONTEXT FOR F7549 (other code from the same source file; reference only, no verdict on it) =====
+/* no related code was found in the same file */
+===== END OF CONTEXT FOR F7549 =====
+
+===== FUNCTION F4982 =====
+   1| ADAPT_CLASS_STRUCT *ReadAdaptedClass(TFile *fp) {
+   2|   int NumTempProtos = 0;
+   3|   int NumConfigs = 0;
+   4|   int i;
+   5|   ADAPT_CLASS_STRUCT *Class;
+   6| 
+   7|   // first read high level adapted class structure
+   8|   Class = new ADAPT_CLASS_STRUCT;
+   9|   // The FRead below overwrites the whole struct, including the PermProtos and
+  10|   // PermConfigs pointers the constructor just allocated; release those
+  11|   // allocations first or the clobbering leaks them.
+  12|   FreeBitVector(Class->PermProtos);
+  13|   FreeBitVector(Class->PermConfigs);
+  14|   fp->FRead(Class, sizeof(ADAPT_CLASS_STRUCT), 1);
+  15|   // The read above overwrote every member with file bytes, including the
+  16|   // pointer-bearing ones (the TempProtos list and the Config[] union
+  17|   // pointers). The destructor unconditionally destroys all MAX_NUM_CONFIGS
+  18|   // Config entries and walks TempProtos, so neutralise the file-sourced
+  19|   // pointers before any exit path can reach it; the members are then filled
+  20|   // with real allocations below.
+  21|   Class->TempProtos = NIL_LIST;
+  22|   for (i = 0; i < MAX_NUM_CONFIGS; i++) {
+  23|     Class->Config[i].Temp = nullptr;
+  24|   }
+  25| 
+  26|   // then read in the definitions of the permanent protos and configs
+  27|   Class->PermProtos = NewBitVector(MAX_NUM_PROTOS);
+  28|   Class->PermConfigs = NewBitVector(MAX_NUM_CONFIGS);
+  29|   fp->FRead(Class->PermProtos, sizeof(uint32_t), WordsInVectorOfSize(MAX_NUM_PROTOS));
+  30|   fp->FRead(Class->PermConfigs, sizeof(uint32_t), WordsInVectorOfSize(MAX_NUM_CONFIGS));
+  31| 
+  32|   // then read in the list of temporary protos
+  33|   fp->FRead(&NumTempProtos, sizeof(int), 1);
+  34|   if (NumTempProtos < 0 || NumTempProtos > MAX_NUM_PROTOS) {
+  35|     tprintf("Bad read of adapted class!\n");
+  36|     delete Class;
+  37|     return nullptr;
+  38|   }
+  39|   for (i = 0; i < NumTempProtos; i++) {
+  40|     auto TempProto = new TEMP_PROTO_STRUCT;
+  41|     fp->FRead(TempProto, sizeof(TEMP_PROTO_STRUCT), 1);
+  42|     Class->TempProtos = push_last(Class->TempProtos, TempProto);
+  43|   }
+  44| 
+  45|   // then read in the adapted configs
+  46|   fp->FRead(&NumConfigs, sizeof(int), 1);
+  47|   // NumConfigs is used as a loop bound that writes into the fixed-size
+  48|   // Config[] array, so reject a corrupt or malicious file instead of
+  49|   // writing out of bounds.
+  50|   if (NumConfigs < 0 || NumConfigs > MAX_NUM_CONFIGS) {
+  51|     tprintf("Bad read of adapted class!\n");
+  52|     delete Class;
+  53|     return nullptr;
+  54|   }
+  55|   for (i = 0; i < NumConfigs; i++) {
+  56|     if (test_bit(Class->PermConfigs, i)) {
+  57|       Class->Config[i].Perm = ReadPermConfig(fp);
+  58|     } else {
+  59|       Class->Config[i].Temp = ReadTempConfig(fp);
+  60|     }
+  61|   }
+  62| 
+  63|   return (Class);
+  64| 
+  65| } /* ReadAdaptedClass */
+===== END OF F4982 =====
+===== CONTEXT FOR F4982 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function MD2Importer::MD2Importer() (referenced by the target function) ---- */
+MD2Importer::MD2Importer()
+    : configFrameID(),
+    m_pcHeader(),
+    mBuffer(),
+    fileSize()
+{}
+
+/* ---- same file: function MD2Importer::InternReadFile() (it references the target function) ---- */
+void MD2Importer::InternReadFile( const std::string& pFile,
+    aiScene* pScene, IOSystem* pIOHandler)
+{
+    std::unique_ptr<IOStream> file( pIOHandler->Open( pFile));
+
+    // Check whether we can read from the file
+    if (file == nullptr) {
+        throw DeadlyImportError("Failed to open MD2 file ", pFile, "");
+    }
+
+    // check whether the md3 file is large enough to contain
+    // at least the file header
+    fileSize = (unsigned int)file->FileSize();
+    if (fileSize < sizeof(MD2::Header)) {
+        throw DeadlyImportError("MD2 File is too small");
+    }
+
+    std::vector<uint8_t> mBuffer2(fileSize);
+    file->Read(&mBuffer2[0], 1, fileSize);
+    mBuffer = &mBuffer2[0];
+
+    m_pcHeader = (BE_NCONST MD2::Header*)mBuffer;
+
+#ifdef AI_BUILD_BIG_ENDIAN
+
+    ByteSwap::Swap4(&m_pcHeader->frameSize);
+    ByteSwap::Swap4(&m_pcHeader->magic);
+    ByteSwap::Swap4(&m_pcHeader->numFrames);
+    ByteSwap::Swap4(&m_pcHeader->numGlCommands);
+    ByteSwap::Swap4(&m_pcHeader->numSkins);
+    ByteSwap::Swap4(&m_pcHeader->numTexCoords);
+    ByteSwap::Swap4(&m_pcHeader->numTriangles);
+    ByteSwap::Swap4(&m_pcHeader->numVertices);
+    ByteSwap::Swap4(&m_pcHeader->offsetEnd);
+    ByteSwap::Swap4(&m_pcHeader->offsetFrames);
+    ByteSwap::Swap4(&m_pcHeader->offsetGlCommands);
+    ByteSwap::Swap4(&m_pcHeader->offsetSkins);
+    ByteSwap::Swap4(&m_pcHeader->offsetTexCoords);
+    ByteSwap::Swap4(&m_pcHeader->offsetTriangles);
+    ByteSwap::Swap4(&m_pcHeader->skinHeight);
+    ByteSwap::Swap4(&m_pcHeader->skinWidth);
+    ByteSwap::Swap4(&m_pcHeader->version);
+
+#endif
+
+    ValidateHeader();
+
+    // there won't be more than one mesh inside the file
+    pScene->mNumMaterials = 1;
+    pScene->mRootNode = new aiNode();
+    pScene->mRootNode->mNumMeshes = 1;
+    pScene->mRootNode->mMeshes = new unsigned int[1];
+    pScene->mRootNode->mMeshes[0] = 0;
+    pScene->mMaterials = new aiMaterial*[1];
+    pScene->mMaterials[0] = new aiMaterial();
+    pScene->mNumMeshes = 1;
+    pScene->mMeshes = new aiMesh*[1];
+
+    aiMesh* pcMesh = pScene->mMeshes[0] = new aiMesh();
+    pcMesh->mPrimitiveTypes = aiPrimitiveType_TRIANGLE;
+	/* ... rest of this item omitted for length ... */
+
+===== END OF CONTEXT FOR F4982 =====
+
+===== FUNCTION F4656 =====
+    1| static inline int do_receive(serviced_peer_t *sp)
+    2| {
+    3| 	int cnt, n, version;
+    4| 	char *dst;
+    5| 	AAAMessage *dmsg;
+    6| 
+    7| 	switch(sp->state) {
+    8| 		case Receiver_Waiting:
+    9| 			n = 1; /* wait for version */
+   10| 			dst = sp->buf;
+   11| 			break;
+   12| 
+   13| 		case Receiver_Header:
+   14| 			n = DIAMETER_HEADER_LEN
+   15| 				- sp->buf_len; /* waiting for rest of header */
+   16| 			dst = sp->buf + sp->buf_len;
+   17| 			break;
+   18| 
+   19| 		case Receiver_Rest_of_Message:
+   20| 			n = sp->length
+   21| 				- sp->msg_len; /* waiting for the rest of the message */
+   22| 			dst = sp->msg + sp->msg_len;
+   23| 			break;
+   24| 
+   25| 		default:
+   26| 			LM_ERR("[%.*s] Unknown state %d\n", sp->p ? sp->p->fqdn.len : 0,
+   27| 					sp->p ? sp->p->fqdn.s : 0, sp->state);
+   28| 			goto error_and_reset;
+   29| 	}
+   30| 
+   31| 	cnt = do_read(sp, dst, n);
+   32| 
+   33| 	if(cnt <= 0)
+   34| 		goto error_and_reset;
+   35| 
+   36| 	switch(sp->state) {
+   37| 		case Receiver_Waiting:
+   38| 			version = (unsigned char)(sp->buf[0]);
+   39| 			if(version != 1) {
+   40| 				LM_ERR("[%.*s] Received Unknown version [%d]\n",
+   41| 						sp->p ? sp->p->fqdn.len : 0, sp->p ? sp->p->fqdn.s : 0,
+   42| 						(unsigned char)sp->buf[0]);
+   43| 				goto error_and_reset;
+   44| 			} else {
+   45| 				sp->state = Receiver_Header;
+   46| 				sp->buf_len = 1;
+   47| 			}
+   48| 			break;
+   49| 
+   50| 		case Receiver_Header:
+   51| 			sp->buf_len += cnt;
+   52| 			if(sp->buf_len == DIAMETER_HEADER_LEN) {
+   53| 				sp->length = get_3bytes(sp->buf + 1);
+   54| 				if(sp->length < DIAMETER_HEADER_LEN) {
+   55| 					LM_ERR("[%.*s] Msg too short [%d] bytes\n",
+   56| 							sp->p ? sp->p->fqdn.len : 0,
+   57| 							sp->p ? sp->p->fqdn.s : 0, sp->length);
+   58| 					goto error_and_reset;
+   59| 				}
+   60| 				if(sp->length > DP_MAX_MSG_LENGTH) {
+   61| 					LM_ERR("[%.*s] Msg too big [%d] bytes\n",
+   62| 							sp->p ? sp->p->fqdn.len : 0,
+   63| 							sp->p ? sp->p->fqdn.s : 0, sp->length);
+   64| 					goto error_and_reset;
+   65| 				}
+   66| 				LM_DBG("receive_loop(): [%.*s] Recv Version %d Length %d\n",
+   67| 						sp->p ? sp->p->fqdn.len : 0, sp->p ? sp->p->fqdn.s : 0,
+   68| 						(unsigned char)(sp->buf[0]), sp->length);
+   69| 				sp->msg = shm_malloc(sp->length);
+   70| 				if(!sp->msg) {
+   71| 					LOG_NO_MEM("shm", sp->length);
+   72| 					goto error_and_reset;
+   73| 				}
+   74| 
+   75| 				memcpy(sp->msg, sp->buf, sp->buf_len);
+   76| 				sp->msg_len = sp->buf_len;
+   77| 				sp->state = Receiver_Rest_of_Message;
+   78| 			}
+   79| 			break;
+   80| 
+   81| 		case Receiver_Rest_of_Message:
+   82| 			sp->msg_len += cnt;
+   83| 			if(sp->msg_len == sp->length) {
+   84| 				dmsg = AAATranslateMessage(
+   85| 						(unsigned char *)sp->msg, (unsigned int)sp->msg_len, 1);
+   86| 				if(dmsg) {
+   87| 					sp->msg = 0;
+   88| 					receive_message(dmsg, sp);
+   89| 				} else {
+   90| 					shm_free(sp->msg);
+   91| 					sp->msg = 0;
+   92| 				}
+   93| 				sp->msg_len = 0;
+   94| 				sp->buf_len = 0;
+   95| 				sp->state = Receiver_Waiting;
+   96| 			}
+   97| 			break;
+   98| 
+   99| 		default:
+  100| 			LM_ERR("[%.*s] Unknown state %d\n", sp->p ? sp->p->fqdn.len : 0,
+  101| 					sp->p ? sp->p->fqdn.s : 0, sp->state);
+  102| 			goto error_and_reset;
+  103| 	}
+  104| 
+  105| 	if(sp->tls_conn) {
+  106| 		int pending_bytes = SSL_pending(sp->tls_conn);
+  107| 		if(pending_bytes > 0) {
+  108| 			// Read the pending data using SSL_read instead of waiting for select to reactivate
+  109| 			return 2;
+  110| 		} else if(pending_bytes == 0) {
+  111| 			return 1;
+  112| 		} else {
+  113| 			LM_ERR("Error in executing SSL_pending");
+  114| 			goto error_and_reset;
+  115| 		}
+  116| 	}
+  117| 	return 1;
+  118| error_and_reset:
+  119| 	if(sp->msg) {
+  120| 		shm_free(sp->msg);
+  121| 		sp->msg = 0;
+  122| 		sp->msg_len = 0;
+  123| 		sp->buf_len = 0;
+  124| 		sp->state = Receiver_Waiting;
+  125| 	}
+  126| 	return 0;
+  127| }
+===== END OF F4656 =====
+===== CONTEXT FOR F4656 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function decode_rle() (referenced by the target function) ---- */
+static int decode_rle(PSDContext * s){
+    unsigned int scanline_count;
+    unsigned int sl, count;
+    unsigned long target_index = 0;
+    unsigned int p;
+    int8_t rle_char;
+    unsigned int repeat_count;
+    uint8_t v;
+
+    scanline_count = s->height * s->channel_count;
+
+    /* scanline table */
+    if (bytestream2_get_bytes_left(&s->gb) < scanline_count * 2) {
+        av_log(s->avctx, AV_LOG_ERROR, "Not enough data for rle scanline table.\n");
+        return AVERROR_INVALIDDATA;
+    }
+    bytestream2_skip(&s->gb, scanline_count * 2);/* size of each scanline */
+
+    /* decode rle data scanline by scanline */
+    for (sl = 0; sl < scanline_count; sl++) {
+        count = 0;
+
+        while (count < s->line_size) {
+            rle_char = bytestream2_get_byte(&s->gb);
+
+            if (rle_char <= 0) {/* byte repeat */
+                repeat_count = rle_char * -1;
+
+                if (bytestream2_get_bytes_left(&s->gb) < 1) {
+                    av_log(s->avctx, AV_LOG_ERROR, "Not enough data for rle scanline.\n");
+                    return AVERROR_INVALIDDATA;
+                }
+
+                if (target_index + repeat_count >= s->uncompressed_size) {
+                    av_log(s->avctx, AV_LOG_ERROR, "Invalid rle char.\n");
+                    return AVERROR_INVALIDDATA;
+                }
+
+                v = bytestream2_get_byte(&s->gb);
+                for (p = 0; p <= repeat_count; p++) {
+                    s->tmp[target_index++] = v;
+                }
+                count += repeat_count + 1;
+            } else {
+                if (bytestream2_get_bytes_left(&s->gb) < rle_char) {
+                    av_log(s->avctx, AV_LOG_ERROR, "Not enough data for rle scanline.\n");
+                    return AVERROR_INVALIDDATA;
+                }
+
+                if (target_index + rle_char >= s->uncompressed_size) {
+                    av_log(s->avctx, AV_LOG_ERROR, "Invalid rle char.\n");
+                    return AVERROR_INVALIDDATA;
+                }
+
+                for (p = 0; p <= rle_char; p++) {
+                    v = bytestream2_get_byte(&s->gb);
+                    s->tmp[target_index++] = v;
+                }
+                count += rle_char + 1;
+            }
+        }
+    }
+
+    return 0;
+}
+
+/* ---- same file: function decode_header() (referenced by the target function) ---- */
+static int decode_header(PSDContext * s)
+{
+    int signature, version, color_mode;
+    int64_t len_section;
+    int ret = 0;
+
+    if (bytestream2_get_bytes_left(&s->gb) < 30) {/* File header section + color map data section length */
+        av_log(s->avctx, AV_LOG_ERROR, "Header too short to parse.\n");
+        return AVERROR_INVALIDDATA;
+    }
+
+    signature = bytestream2_get_le32(&s->gb);
+    if (signature != MKTAG('8','B','P','S')) {
+        av_log(s->avctx, AV_LOG_ERROR, "Wrong signature %d.\n", signature);
+        return AVERROR_INVALIDDATA;
+    }
+
+    version = bytestream2_get_be16(&s->gb);
+    if (version != 1) {
+        av_log(s->avctx, AV_LOG_ERROR, "Wrong version %d.\n", version);
+        return AVERROR_INVALIDDATA;
+    }
+
+    bytestream2_skip(&s->gb, 6);/* reserved */
+
+    s->channel_count = bytestream2_get_be16(&s->gb);
+    if ((s->channel_count < 1) || (s->channel_count > 56)) {
+        av_log(s->avctx, AV_LOG_ERROR, "Invalid channel count %d.\n", s->channel_count);
+        return AVERROR_INVALIDDATA;
+    }
+
+    s->height = bytestream2_get_be32(&s->gb);
+
+    if ((s->height > 30000) && (s->avctx->strict_std_compliance > FF_COMPLIANCE_EXPERIMENTAL)) {
+        av_log(s->avctx, AV_LOG_ERROR,
+               "Height > 30000 is experimental, add "
+               "'-strict %d' if you want to try to decode the picture.\n",
+               FF_COMPLIANCE_EXPERIMENTAL);
+        return AVERROR_EXPERIMENTAL;
+    }
+
+    s->width = bytestream2_get_be32(&s->gb);
+    if ((s->width > 30000) && (s->avctx->strict_std_compliance > FF_COMPLIANCE_EXPERIMENTAL)) {
+        av_log(s->avctx, AV_LOG_ERROR,
+               "Width > 30000 is experimental, add "
+               "'-strict %d' if you want to try to decode the picture.\n",
+               FF_COMPLIANCE_EXPERIMENTAL);
+        return AVERROR_EXPERIMENTAL;
+    }
+
+    if ((ret = ff_set_dimensions(s->avctx, s->width, s->height)) < 0)
+        return ret;
+
+    s->channel_depth = bytestream2_get_be16(&s->gb);
+
+    color_mode = bytestream2_get_be16(&s->gb);
+    switch (color_mode) {
+    case 0:
+        s->color_mode = PSD_BITMAP;
+        break;
+    case 1:
+        s->color_mode = PSD_GRAYSCALE;
+        break;
+    case 2:
+        s->color_mode = PSD_INDEXED;
+        break;
+    case 3:
+        s->color_mode = PSD_RGB;
+        break;
+    case 4:
+        s->color_mode = PSD_CMYK;
+        break;
+    case 7:
+        s->color_mode = PSD_MULTICHANNEL;
+        break;
+    case 8:
+        s->color_mode = PSD_DUOTONE;
+        break;
+    case 9:
+        s->color_mode = PSD_LAB;
+	/* ... rest of this item omitted for length ... */
+
+/* ---- same file: definition referenced by the target function ---- */
+typedef struct PSDContext {
+    AVClass *class;
+    AVFrame *picture;
+    AVCodecContext *avctx;
+    GetByteContext gb;
+
+/* ---- same file: definition referenced by the target function ---- */
+enum PsdCompr {
+    PSD_RAW,
+    PSD_RLE,
+    PSD_ZIP_WITHOUT_P,
+    PSD_ZIP_WITH_P,
+};
+
+/* ---- same file: definition referenced by the target function ---- */
+const FFCodec ff_psd_decoder = {
+    .p.name           = "psd",
+    CODEC_LONG_NAME("Photoshop PSD file"),
+    .p.type           = AVMEDIA_TYPE_VIDEO,
+    .p.id             = AV_CODEC_ID_PSD,
+    .p.capabilities   = AV_CODEC_CAP_DR1 | AV_CODEC_CAP_FRAME_THREADS,
+    .priv_data_size   = sizeof(PSDContext),
+    FF_CODEC_DECODE_CB(decode_frame),
+};
+
+/* ---- same file: definition referenced by the target function ---- */
+enum PsdColorMode {
+    PSD_BITMAP,
+    PSD_GRAYSCALE,
+    PSD_INDEXED,
+    PSD_RGB,
+    PSD_CMYK,
+    PSD_MULTICHANNEL,
+    PSD_DUOTONE,
+    PSD_LAB,
+};
+
+===== END OF CONTEXT FOR F4656 =====
+
+===== FUNCTION F1255 =====
+   1| void
+   2| ipmgmt_handler(void *cookie, char *argp, size_t argsz, door_desc_t *dp,
+   3|     uint_t n_desc)
+   4| {
+   5| 	ipmgmt_door_info_t	*infop = NULL;
+   6| 	ipmgmt_retval_t		retval;
+   7| 	int			i;
+   8| 	uint_t			err;
+   9| 	ucred_t			*cred = NULL;
+  10| 
+  11| 	for (i = 0; i_ipmgmt_door_info_tbl[i].idi_cmd != 0; i++) {
+  12| 		if (i_ipmgmt_door_info_tbl[i].idi_cmd ==
+  13| 		    ((ipmgmt_arg_t *)(void *)argp)->ia_cmd) {
+  14| 			infop = &i_ipmgmt_door_info_tbl[i];
+  15| 			break;
+  16| 		}
+  17| 	}
+  18| 
+  19| 	if (infop == NULL) {
+  20| 		ipmgmt_log(LOG_ERR, "Invalid door command specified");
+  21| 		err = EINVAL;
+  22| 		goto fail;
+  23| 	}
+  24| 
+  25| 	/*
+  26| 	 * if not root, check for solaris.network.interface.config authorization
+  27| 	 */
+  28| 	if (infop->idi_set) {
+  29| 		uid_t		uid;
+  30| 		struct passwd	pwd;
+  31| 		char		buf[1024];
+  32| 
+  33| 		if (door_ucred(&cred) != 0) {
+  34| 			err = errno;
+  35| 			ipmgmt_log(LOG_ERR, "Could not get user credentials.");
+  36| 			goto fail;
+  37| 		}
+  38| 		uid = ucred_getruid(cred);
+  39| 		ucred_free(cred);
+  40| 		if ((int)uid < 0) {
+  41| 			err = errno;
+  42| 			ipmgmt_log(LOG_ERR, "Could not get user id.");
+  43| 			goto fail;
+  44| 		}
+  45| 
+  46| 		/*
+  47| 		 * Branded zones may have different auth, but root always
+  48| 		 * allowed.
+  49| 		 */
+  50| 		if (uid != 0) {
+  51| 			if (getpwuid_r(uid, &pwd, buf, sizeof (buf)) == NULL) {
+  52| 				err = errno;
+  53| 				ipmgmt_log(LOG_ERR,
+  54| 				    "Could not get password entry.");
+  55| 				goto fail;
+  56| 			}
+  57| 			if (chkauthattr(NETWORK_INTERFACE_CONFIG_AUTH,
+  58| 			    pwd.pw_name) != 1) {
+  59| 				err = EPERM;
+  60| 				ipmgmt_log(LOG_ERR,
+  61| 				    "Not authorized for operation.");
+  62| 				goto fail;
+  63| 			}
+  64| 		}
+  65| 	}
+  66| 
+  67| 	/* individual handlers take care of calling door_return */
+  68| 	infop->idi_handler((void *)argp);
+  69| 	return;
+  70| fail:
+  71| 	ucred_free(cred);
+  72| 	retval.ir_err = err;
+  73| 	(void) door_return((char *)&retval, sizeof (retval), NULL, 0);
+  74| }
+===== END OF F1255 =====
+===== CONTEXT FOR F1255 (other code from the same source file; reference only, no verdict on it) =====
+/* no related code was found in the same file */
+===== END OF CONTEXT FOR F1255 =====
+
+===== FUNCTION F5076 =====
+   1| void MD2Importer::ValidateHeader( )
+   2| {
+   3|     // check magic number
+   4|     if (m_pcHeader->magic != AI_MD2_MAGIC_NUMBER_BE &&
+   5|         m_pcHeader->magic != AI_MD2_MAGIC_NUMBER_LE)
+   6|     {
+   7|         throw DeadlyImportError("Invalid MD2 magic word: expected IDP2, found ",
+   8|                                 ai_str_toprintable((char *)&m_pcHeader->magic, 4));
+   9|     }
+  10| 
+  11|     // check file format version
+  12|     if (m_pcHeader->version != 8)
+  13|         ASSIMP_LOG_WARN( "Unsupported MD2 file version. Continuing happily ...");
+  14| 
+  15|     // check some values whether they are valid
+  16|     if (0 == m_pcHeader->numFrames)
+  17|         throw DeadlyImportError( "Invalid MD2 file: NUM_FRAMES is 0");
+  18| 
+  19|     if (0 == m_pcHeader->numVertices)
+  20|         throw DeadlyImportError( "Invalid MD2 file: NUM_VERTICES is 0");
+  21| 
+  22|     if (m_pcHeader->offsetEnd > (uint32_t)fileSize)
+  23|         throw DeadlyImportError( "Invalid MD2 file: File is too small");
+  24| 
+  25|     if (m_pcHeader->numSkins > AI_MAX_ALLOC(MD2::Skin)) {
+  26|         throw DeadlyImportError("Invalid MD2 header: Too many skins, would overflow");
+  27|     }
+  28| 
+  29|     if (m_pcHeader->numVertices > AI_MAX_ALLOC(MD2::Vertex)) {
+  30|         throw DeadlyImportError("Invalid MD2 header: Too many vertices, would overflow");
+  31|     }
+  32| 
+  33|     if (m_pcHeader->numTexCoords > AI_MAX_ALLOC(MD2::TexCoord)) {
+  34|         throw DeadlyImportError("Invalid MD2 header: Too many texcoords, would overflow");
+  35|     }
+  36| 
+  37|     if (m_pcHeader->numTriangles > AI_MAX_ALLOC(MD2::Triangle)) {
+  38|         throw DeadlyImportError("Invalid MD2 header: Too many triangles, would overflow");
+  39|     }
+  40| 
+  41|     if (m_pcHeader->numFrames > AI_MAX_ALLOC(MD2::Frame)) {
+  42|         throw DeadlyImportError("Invalid MD2 header: Too many frames, would overflow");
+  43|     }
+  44| 
+  45|     // -1 because Frame already contains one
+  46|     // Compute in 64-bit: numVertices/numFrames are attacker-controlled uint32 header
+  47|     // fields, so numFrames * frameSize (frameSize itself grows with numVertices) overflows
+  48|     // a 32-bit product and can wrap past the file-size check below. The AI_MAX_ALLOC guards
+  49|     // above only bound each count against sizeof(element), not against this product.
+  50|     const uint64_t frameSize = (uint64_t)sizeof(MD2::Frame) + (uint64_t)(m_pcHeader->numVertices - 1) * sizeof(MD2::Vertex);
+  51| 
+  52|     if ((uint64_t)m_pcHeader->offsetSkins     + (uint64_t)m_pcHeader->numSkins     * sizeof(MD2::Skin)     >= fileSize ||
+  53|         (uint64_t)m_pcHeader->offsetTexCoords + (uint64_t)m_pcHeader->numTexCoords * sizeof(MD2::TexCoord) >= fileSize ||
+  54|         (uint64_t)m_pcHeader->offsetTriangles + (uint64_t)m_pcHeader->numTriangles * sizeof(MD2::Triangle) >= fileSize ||
+  55|         (uint64_t)m_pcHeader->offsetFrames    + (uint64_t)m_pcHeader->numFrames    * frameSize             >= fileSize ||
+  56|         m_pcHeader->offsetEnd > fileSize)
+  57|     {
+  58|         throw DeadlyImportError("Invalid MD2 header: Some offsets are outside the file");
+  59|     }
+  60| 
+  61|     if (m_pcHeader->numSkins > AI_MD2_MAX_SKINS)
+  62|         ASSIMP_LOG_WARN("The model contains more skins than Quake 2 supports");
+  63|     if ( m_pcHeader->numFrames > AI_MD2_MAX_FRAMES)
+  64|         ASSIMP_LOG_WARN("The model contains more frames than Quake 2 supports");
+  65|     if (m_pcHeader->numVertices > AI_MD2_MAX_VERTS)
+  66|         ASSIMP_LOG_WARN("The model contains more vertices than Quake 2 supports");
+  67| 
+  68|     if (m_pcHeader->numFrames <= configFrameID )
+  69|         throw DeadlyImportError("MD2: The requested frame (", configFrameID, ") does not exist in the file");
+  70| }
+===== END OF F5076 =====
+===== CONTEXT FOR F5076 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function ADAPT_CLASS_STRUCT::ADAPT_CLASS_STRUCT() (referenced by the target function) ---- */
+ADAPT_CLASS_STRUCT::ADAPT_CLASS_STRUCT() :
+  NumPermConfigs(0),
+  MaxNumTimesSeen(0),
+  PermProtos(NewBitVector(MAX_NUM_PROTOS)),
+  PermConfigs(NewBitVector(MAX_NUM_CONFIGS)),
+  TempProtos(NIL_LIST) {
+  zero_all_bits(PermProtos, WordsInVectorOfSize(MAX_NUM_PROTOS));
+  zero_all_bits(PermConfigs, WordsInVectorOfSize(MAX_NUM_CONFIGS));
+}
+
+/* ---- same file: function ReadTempConfig() (referenced by the target function) ---- */
+TEMP_CONFIG_STRUCT *ReadTempConfig(TFile *fp) {
+  auto Config = new TEMP_CONFIG_STRUCT;
+  fp->FRead(Config, sizeof(TEMP_CONFIG_STRUCT), 1);
+
+  Config->Protos = NewBitVector(Config->ProtoVectorSize * BITSINLONG);
+  fp->FRead(Config->Protos, sizeof(uint32_t), Config->ProtoVectorSize);
+
+  return (Config);
+
+} /* ReadTempConfig */
+
+/* ---- same file: function ReadPermConfig() (referenced by the target function) ---- */
+PERM_CONFIG_STRUCT *ReadPermConfig(TFile *fp) {
+  auto Config = new PERM_CONFIG_STRUCT;
+  uint8_t NumAmbigs;
+  fp->FRead(&NumAmbigs, sizeof(NumAmbigs), 1);
+  Config->Ambigs = new UNICHAR_ID[NumAmbigs + 1];
+  fp->FRead(Config->Ambigs, sizeof(UNICHAR_ID), NumAmbigs);
+  Config->Ambigs[NumAmbigs] = -1;
+  fp->FRead(&(Config->FontinfoId), sizeof(int), 1);
+
+  return (Config);
+
+} /* ReadPermConfig */
+
+/* ---- same file: function Classify::ReadAdaptedTemplates() (it references the target function) ---- */
+ADAPT_TEMPLATES_STRUCT *Classify::ReadAdaptedTemplates(TFile *fp) {
+  auto Templates = new ADAPT_TEMPLATES_STRUCT;
+
+  // first read in the high level adaptive template struct
+  if (fp->FRead(Templates, sizeof(ADAPT_TEMPLATES_STRUCT), 1) != 1) {
+    tprintf("Bad read of adapted templates!\n");
+    delete Templates;
+    return nullptr;
+  }
+  // The Class[] array was just filled with pointers read from the file;
+  // those are not valid allocations, so reset it before storing real ones.
+  for (unsigned i = 0; i < MAX_NUM_CLASSES; i++) {
+    Templates->Class[i] = nullptr;
+  }
+
+  // then read in the basic integer templates
+  Templates->Templates = ReadIntTemplates(fp);
+  if (Templates->Templates == nullptr) {
+    delete Templates;
+    return nullptr;
+  }
+
+  // then read in the adaptive info for each class
+  for (unsigned i = 0; i < (Templates->Templates)->NumClasses; i++) {
+    Templates->Class[i] = ReadAdaptedClass(fp);
+    if (Templates->Class[i] == nullptr) {
+      tprintf("Bad read of adapted templates (class %u)!\n", i);
+      delete Templates;
+      return nullptr;
+    }
+  }
+  return (Templates);
+} /* ReadAdaptedTemplates */
+
+===== END OF CONTEXT FOR F5076 =====
+
+===== FUNCTION F4097 =====
+    1| static BOOL DSM_Load(BOOL curious)
+    2| {
+    3| 	int t;
+    4| 	DSMINST s;
+    5| 	SAMPLE *q;
+    6| 	int cursmp=0,curpat=0,track=0;
+    7| 	unsigned int numtrk;
+    8| 
+    9| 	blocklp=0;
+   10| 	blockln=12;
+   11| 
+   12| 	if(!GetBlockHeader()) return 0;
+   13| 	if(memcmp(blockid,SONGID,4)) {
+   14| 		_mm_errno = MMERR_LOADING_HEADER;
+   15| 		return 0;
+   16| 	}
+   17| 
+   18| 	_mm_read_UBYTES(mh->songname,28,modreader);
+   19| 	mh->version=_mm_read_I_UWORD(modreader);
+   20| 	mh->flags=_mm_read_I_UWORD(modreader);
+   21| 	mh->reserved2=_mm_read_I_ULONG(modreader);
+   22| 	mh->numord=_mm_read_I_UWORD(modreader);
+   23| 	mh->numsmp=_mm_read_I_UWORD(modreader);
+   24| 	mh->numpat=_mm_read_I_UWORD(modreader);
+   25| 	mh->numtrk=_mm_read_I_UWORD(modreader);
+   26| 	mh->globalvol=_mm_read_UBYTE(modreader);
+   27| 	mh->mastervol=_mm_read_UBYTE(modreader);
+   28| 	mh->speed=_mm_read_UBYTE(modreader);
+   29| 	mh->bpm=_mm_read_UBYTE(modreader);
+   30| 	_mm_read_UBYTES(mh->panpos,DSM_MAXCHAN,modreader);
+   31| 	_mm_read_UBYTES(mh->orders,DSM_MAXORDERS,modreader);
+   32| 
+   33| 	/* set module variables */
+   34| 	of.initspeed=mh->speed;
+   35| 	of.inittempo=mh->bpm;
+   36| 	of.modtype=MikMod_strdup(DSM_Version);
+   37| 	of.numchn=mh->numtrk;
+   38| 	of.numpat=mh->numpat;
+   39| 	numtrk=of.numchn*of.numpat;
+   40| 	if(of.numchn>DSM_MAXCHAN || numtrk>65535) {
+   41| 		_mm_errno = MMERR_LOADING_HEADER;
+   42| 		return 0;
+   43| 	}
+   44| 	of.numtrk=(UWORD)numtrk;
+   45| 	of.songname=DupStr(mh->songname,28,1); /* make a cstr of songname */
+   46| 	of.reppos=0;
+   47| 	of.flags |= UF_PANNING;
+   48| 	/* XXX whenever possible, we should try to determine the original format.
+   49| 	   Here we assume it was S3M-style wrt bpmlimit... */
+   50| 	of.bpmlimit = 32;
+   51| 
+   52| 	for(t=0;t<DSM_MAXCHAN;t++)
+   53| 		of.panning[t]=mh->panpos[t]==DSM_SURROUND?PAN_SURROUND:
+   54| 		              mh->panpos[t]<0x80?(mh->panpos[t]<<1):255;
+   55| 
+   56| 	if(!AllocPositions(mh->numord)) return 0;
+   57| 	of.numpos=0;
+   58| 	for(t=0;t<mh->numord;t++) {
+   59| 		int order=mh->orders[t];
+   60| 		if(order==255) order=LAST_PATTERN;
+   61| 		else if (of.positions[t]>of.numpat) { /* SANITIY CHECK */
+   62| 		/*	fprintf(stderr,"positions[%d]=%d > numpat=%d\n",t,of.positions[t],of.numpat);*/
+   63| 			_mm_errno = MMERR_LOADING_HEADER;
+   64| 			return 0;
+   65| 		}
+   66| 		of.positions[of.numpos]=order;
+   67| 		if(mh->orders[t]<254) of.numpos++;
+   68| 	}
+   69| 
+   70| 	of.numins=of.numsmp=mh->numsmp;
+   71| 
+   72| 	if(!AllocSamples()) return 0;
+   73| 	if(!AllocTracks()) return 0;
+   74| 	if(!AllocPatterns()) return 0;
+   75| 
+   76| 	while(cursmp<of.numins||curpat<of.numpat) {
+   77| 		if(!GetBlockHeader()) return 0;
+   78| 		if(!memcmp(blockid,INSTID,4) && cursmp<of.numins) {
+   79| 			q=&of.samples[cursmp];
+   80| 
+   81| 			/* try to read sample info */
+   82| 			_mm_read_UBYTES(s.filename,13,modreader);
+   83| 			s.flags=_mm_read_I_UWORD(modreader);
+   84| 			s.volume=_mm_read_UBYTE(modreader);
+   85| 			s.length=_mm_read_I_ULONG(modreader);
+   86| 			s.loopstart=_mm_read_I_ULONG(modreader);
+   87| 			s.loopend=_mm_read_I_ULONG(modreader);
+   88| 			s.reserved1=_mm_read_I_ULONG(modreader);
+   89| 			s.c2spd=_mm_read_I_UWORD(modreader);
+   90| 			s.period=_mm_read_I_UWORD(modreader);
+   91| 			_mm_read_UBYTES(s.samplename,28,modreader);
+   92| 
+   93| 			q->samplename=DupStr(s.samplename,28,1);
+   94| 			q->seekpos=_mm_ftell(modreader);
+   95| 			q->speed=s.c2spd;
+   96| 			q->length=s.length;
+   97| 			q->loopstart=s.loopstart;
+   98| 			q->loopend=s.loopend;
+   99| 			q->volume=s.volume;
+  100| 
+  101| 			if(s.flags&1) q->flags|=SF_LOOP;
+  102| 			if(s.flags&2) q->flags|=SF_SIGNED;
+  103| 			/* (s.flags&4) means packed sample,
+  104| 			   but did they really exist in dsm ?*/
+  105| 			cursmp++;
+  106| 		} else
+  107| 		  if(!memcmp(blockid,PATTID,4) && curpat<of.numpat) {
+  108| 			DSM_ReadPattern();
+  109| 			for(t=0;t<of.numchn;t++)
+  110| 				if(!(of.tracks[track++]=DSM_ConvertTrack(&dsmbuf[t*64]))) return 0;
+  111| 			curpat++;
+  112| 		}
+  113| 	}
+  114| 
+  115| 	return 1;
+  116| }
+===== END OF F4097 =====
+===== CONTEXT FOR F4097 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function dng_decode_jpeg() (referenced by the target function) ---- */
+static int dng_decode_jpeg(AVCodecContext *avctx, AVFrame *frame,
+                           int tile_byte_count, int dst_x, int dst_y, int w, int h)
+{
+    TiffContext *s = avctx->priv_data;
+    uint8_t *dst_data, *src_data;
+    uint32_t dst_offset; /* offset from dst buffer in pixels */
+    int is_single_comp, is_u16, pixel_size;
+    int ret;
+
+    if (tile_byte_count < 0 || tile_byte_count > bytestream2_get_bytes_left(&s->gb))
+        return AVERROR_INVALIDDATA;
+
+    /* Prepare a packet and send to the MJPEG decoder */
+    av_packet_unref(s->jpkt);
+    s->jpkt->data = (uint8_t*)s->gb.buffer;
+    s->jpkt->size = tile_byte_count;
+
+    if (s->is_bayer) {
+        MJpegDecodeContext *mjpegdecctx = s->avctx_mjpeg->priv_data;
+        /* We have to set this information here, there is no way to know if a given JPEG is a DNG-embedded
+           image or not from its own data (and we need that information when decoding it). */
+        mjpegdecctx->bayer = 1;
+    }
+
+    ret = avcodec_send_packet(s->avctx_mjpeg, s->jpkt);
+    if (ret < 0) {
+        av_log(avctx, AV_LOG_ERROR, "Error submitting a packet for decoding\n");
+        return ret;
+    }
+
+    ret = avcodec_receive_frame(s->avctx_mjpeg, s->jpgframe);
+    if (ret < 0) {
+        av_log(avctx, AV_LOG_ERROR, "JPEG decoding error: %s.\n", av_err2str(ret));
+
+        /* Normally skip, error if explode */
+        if (avctx->err_recognition & AV_EF_EXPLODE)
+            return AVERROR_INVALIDDATA;
+        else
+            return 0;
+    }
+
+    is_u16 = (s->bpp > 8);
+
+    /* Copy the outputted tile's pixels from 'jpgframe' to 'frame' (final buffer) */
+
+    if (s->jpgframe->width  != s->avctx_mjpeg->width  ||
+        s->jpgframe->height != s->avctx_mjpeg->height ||
+        s->jpgframe->format != s->avctx_mjpeg->pix_fmt)
+        return AVERROR_INVALIDDATA;
+
+    /* See dng_blit for explanation */
+    if (s->avctx_mjpeg->width  == w * 2 &&
+        s->avctx_mjpeg->height == h / 2 &&
+        s->avctx_mjpeg->pix_fmt == AV_PIX_FMT_GRAY16LE) {
+        is_single_comp = 1;
+    } else if (s->avctx_mjpeg->width  >= w &&
+               s->avctx_mjpeg->height >= h &&
+               s->avctx_mjpeg->pix_fmt == (is_u16 ? AV_PIX_FMT_GRAY16 : AV_PIX_FMT_GRAY8)
+              ) {
+        is_single_comp = 0;
+    } else
+        return AVERROR_INVALIDDATA;
+
+    pixel_size = (is_u16 ? sizeof(uint16_t) : sizeof(uint8_t));
+
+    if (is_single_comp && !is_u16) {
+        av_log(s->avctx, AV_LOG_ERROR, "DNGs with bpp <= 8 and 1 component are unsupported\n");
+        av_frame_unref(s->jpgframe);
+        return AVERROR_PATCHWELCOME;
+    }
+
+    dst_offset = dst_x + frame->linesize[0] * dst_y / pixel_size;
+    dst_data = frame->data[0] + dst_offset * pixel_size;
+    src_data = s->jpgframe->data[0];
+
+    dng_blit(s,
+             dst_data,
+             frame->linesize[0] / pixel_size,
+             src_data,
+             s->jpgframe->linesize[0] / pixel_size,
+	/* ... rest of this item omitted for length ... */
+
+/* ---- same file: definition referenced by the target function ---- */
+typedef struct TiffContext {
+    AVClass *class;
+    AVCodecContext *avctx;
+    GetByteContext gb;
+
+/* ---- same file: function decode_frame() (it references the target function) ---- */
+static int decode_frame(AVCodecContext *avctx, AVFrame *p,
+                        int *got_frame, AVPacket *avpkt)
+{
+    TiffContext *const s = avctx->priv_data;
+    unsigned off, last_off = 0;
+    int le, ret, plane, planes;
+    int i, j, entries, stride;
+    unsigned soff, ssize;
+    GetByteContext stripsizes;
+    GetByteContext stripdata;
+    int retry_for_subifd, retry_for_page;
+    int is_dng;
+    int has_tile_bits, has_strip_bits;
+
+    av_exif_free(&s->exif_meta);
+    /* this will not parse the image data */
+    ret = av_exif_parse_buffer(avctx, avpkt->data, avpkt->size, &s->exif_meta, AV_EXIF_TIFF_HEADER);
+    if (ret < 0)
+        av_log(avctx, AV_LOG_ERROR, "could not parse EXIF data: %s\n", av_err2str(ret));
+
+    bytestream2_init(&s->gb, avpkt->data, avpkt->size);
+
+    // parse image header
+    if ((ret = ff_tdecode_header(&s->gb, &le, &off))) {
+        av_log(avctx, AV_LOG_ERROR, "Invalid TIFF header\n");
+        return ret;
+    } else if (off >= UINT_MAX - 14 || avpkt->size < off + 14) {
+        av_log(avctx, AV_LOG_ERROR, "IFD offset is greater than image size\n");
+        return AVERROR_INVALIDDATA;
+    }
+    s->le          = le;
+    // TIFF_BPP is not a required tag and defaults to 1
+
+    s->tiff_type   = TIFF_TYPE_TIFF;
+    s->use_color_matrix = 0;
+again:
+    s->is_thumbnail = 0;
+    s->bppcount    = s->bpp = 1;
+    s->photometric = TIFF_PHOTOMETRIC_NONE;
+    s->compr       = TIFF_RAW;
+    s->fill_order  = 0;
+    s->white_level = 0;
+    s->is_bayer    = 0;
+    s->is_tiled    = 0;
+    s->is_jpeg     = 0;
+    s->cur_page    = 0;
+    s->last_tag    = 0;
+
+    for (i = 0; i < 65536; i++)
+        s->dng_lut[i] = i;
+
+    for (i = 0; i < FF_ARRAY_ELEMS(s->black_level); i++)
+        s->black_level[i] = 0.f;
+
+    for (i = 0; i < FF_ARRAY_ELEMS(s->as_shot_neutral); i++)
+        s->as_shot_neutral[i] = 0.f;
+
+    for (i = 0; i < FF_ARRAY_ELEMS(s->as_shot_white); i++)
+        s->as_shot_white[i] = 1.f;
+
+	/* ... rest of this item omitted for length ... */
+
+===== END OF CONTEXT FOR F4097 =====
+
+===== FUNCTION F3695 =====
+    1| static void gf_rtp_parse_ttxt(GF_RTPDepacketizer *rtp, GF_RTPHeader *hdr, u8 *payload, u32 size)
+    2| {
+    3| 	Bool is_utf_16;
+    4| 	u32 type, ttu_len, duration, ts, sidx, txt_size;
+    5| 	u32 nb_frag, cur_frag;
+    6| 	u64 pay_start;
+    7| 	GF_BitStream *bs;
+    8| 
+    9| 	ts = hdr->TimeStamp;
+   10| 
+   11| 	bs = gf_bs_new(payload, size, GF_BITSTREAM_READ);
+   12| 	while (gf_bs_available(bs)) {
+   13| 		pay_start = gf_bs_get_position(bs);
+   14| 		is_utf_16 = (Bool)gf_bs_read_int(bs, 1);
+   15| 		gf_bs_read_int(bs, 4);
+   16| 		type = gf_bs_read_int(bs, 3);
+   17| 		ttu_len = gf_bs_read_u16(bs);
+   18| 		if (ttu_len<2) break;
+   19| 		if (pay_start + ttu_len + 1 > (u64) size) {
+   20| 			GF_LOG(GF_LOG_WARNING, GF_LOG_RTP, ("[RTP] Payload advertised size (%lu) incompatible with buffer size (%lu) - ignoring\n", ttu_len, size-pay_start-1));
+   21| 			break;
+   22| 		}
+   23| 
+   24| 		if (type==1) {
+   25| 			/*flush any existing packet*/
+   26| 			gf_rtp_ttxt_flush(rtp, (u32) rtp->sl_hdr.compositionTimeStamp);
+   27| 
+   28| 			/*bad ttu(1)*/
+   29| 			if (ttu_len<8) break;
+   30| 			rtp->sl_hdr.compositionTimeStamp = ts;
+   31| 			rtp->sl_hdr.compositionTimeStampFlag = 1;
+   32| 			rtp->sl_hdr.accessUnitStartFlag = 1;
+   33| 			rtp->sl_hdr.accessUnitEndFlag = 1;
+   34| 			rtp->sl_hdr.randomAccessPointFlag = 1;
+   35| 			gf_bs_read_u8(bs);
+   36| 			rtp->sl_hdr.au_duration = gf_bs_read_u24(bs);
+   37| 			rtp->on_sl_packet(rtp->udta, payload + pay_start, ttu_len + 1, &rtp->sl_hdr, GF_OK);
+   38| 			gf_bs_skip_bytes(bs, ttu_len - 6);
+   39| 			ts += rtp->sl_hdr.au_duration;
+   40| 		}
+   41| 		/*text segment*/
+   42| 		else if (type==2) {
+   43| 			/*TS changed, flush packet*/
+   44| 			if (rtp->sl_hdr.compositionTimeStamp < ts) {
+   45| 				gf_rtp_ttxt_flush(rtp, (u32) rtp->sl_hdr.compositionTimeStamp);
+   46| 			}
+   47| 			if (ttu_len<9) break;
+   48| 			rtp->sl_hdr.compositionTimeStamp = ts;
+   49| 			rtp->sl_hdr.idleFlag = is_utf_16;
+   50| 			nb_frag = gf_bs_read_int(bs, 4);
+   51| 			cur_frag = gf_bs_read_int(bs, 4);
+   52| 			duration = gf_bs_read_u24(bs);
+   53| 			sidx = gf_bs_read_u8(bs);
+   54| 			gf_bs_read_u16(bs);/*complete text sample size, ignored*/
+   55| 			txt_size = size - 10;
+   56| 
+   57| 			/*init - 3GPP/MPEG-4 splitting is IMHO stupid:
+   58| 				- nb frag & cur frags are not needed: rtp reordering insures packet are in order, and
+   59| 			!!!we assume fragments are sent in order!!!
+   60| 				- any other TTU suffices to indicate end of text string (modifiers or != RTP TS)
+   61| 				- replacing these 8bits field with a 16 bit absolute character offset would add error recovery
+   62| 			*/
+   63| 			if (!rtp->nb_txt_frag) {
+   64| 				rtp->nb_txt_frag = nb_frag;
+   65| 				rtp->cur_txt_frag = 0;
+   66| 				rtp->sidx = sidx;
+   67| 			}
+   68| 			/*flush prev if any mismatch*/
+   69| 			if ((nb_frag != rtp->nb_txt_frag) || (rtp->cur_txt_frag > cur_frag)) {
+   70| 				gf_rtp_ttxt_flush(rtp, (u32) rtp->sl_hdr.compositionTimeStamp);
+   71| 				rtp->nb_txt_frag = nb_frag;
+   72| 				rtp->sidx = sidx;
+   73| 			}
+   74| 			if (!rtp->inter_bs) rtp->inter_bs = gf_bs_new(NULL, 0, GF_BITSTREAM_WRITE);
+   75| 
+   76| 			/*we don't reorder - RTP reordering is done at lower level, if this is out of order too bad*/
+   77| 			rtp->cur_txt_frag = cur_frag;
+   78| 			gf_bs_write_data(rtp->inter_bs, payload+10, txt_size);
+   79| 			gf_bs_skip_bytes(bs, txt_size);
+   80| 
+   81| 			rtp->sl_hdr.au_duration = duration;
+   82| 			/*done*/
+   83| 			if (hdr->Marker) {
+   84| 				gf_assert(gf_bs_get_position(rtp->inter_bs) < 1<<7);
+   85| 				rtp->txt_len = (u8) gf_bs_get_position(rtp->inter_bs);
+   86| 				gf_rtp_ttxt_flush(rtp, ts);
+   87| 			}
+   88| 		} else if ((type==3) || (type==4)) {
+   89| 			if (!rtp->inter_bs) rtp->inter_bs = gf_bs_new(NULL, 0, GF_BITSTREAM_WRITE);
+   90| 			/*first modifier, store effective written text*/
+   91| 			if (type==3) {
+   92| 				gf_assert(gf_bs_get_position(rtp->inter_bs) < 1<<7);
+   93| 				rtp->txt_len = (u8) gf_bs_get_position(rtp->inter_bs);
+   94| 			}
+   95| 			if (ttu_len<6) break;
+   96| 
+   97| 			nb_frag = gf_bs_read_int(bs, 4);
+   98| 			if (!rtp->nb_mod_frag) rtp->nb_mod_frag = nb_frag;
+   99| 			else if (rtp->nb_mod_frag != nb_frag) {
+  100| 				gf_rtp_ttxt_flush(rtp, (u32) rtp->sl_hdr.compositionTimeStamp);
+  101| 				rtp->nb_mod_frag = nb_frag;
+  102| 			}
+  103| 			gf_bs_read_int(bs, 4);  /*cur_frag, ignore*/
+  104| 			rtp->sl_hdr.au_duration = gf_bs_read_u24(bs);
+  105| 			gf_bs_write_data(rtp->inter_bs, payload+7, ttu_len-6);
+  106| 			gf_bs_skip_bytes(bs, ttu_len-6);
+  107| 
+  108| 			/*done*/
+  109| 			if (hdr->Marker) gf_rtp_ttxt_flush(rtp, ts);
+  110| 		}
+  111| 	}
+  112| 	gf_bs_del(bs);
+  113| }
+===== END OF F3695 =====
+===== CONTEXT FOR F3695 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function ws_close() (referenced by the target function) ---- */
+issize_t ws_close(wsh_t *wsh, int16_t reason)
+{
+
+	if (wsh->down) {
+		return -1;
+	}
+
+	wsh->down = 1;
+
+	return reason * -1;
+}
+
+/* ---- same file: function ws_write_frame() (referenced by the target function) ---- */
+issize_t ws_write_frame(wsh_t *wsh, ws_opcode_t oc, void *data, size_t bytes)
+{
+	uint8_t hdr[14] = { 0 };
+	size_t hlen = 2;
+
+	if (wsh->down) {
+		return -1;
+	}
+
+	//printf("WRITE[%ld]-----------------------------:\n[%s]\n-----------------------------------\n", bytes, (char *) data);
+
+	hdr[0] = (uint8_t)(oc | 0x80);
+
+	if (bytes < 126) {
+		hdr[1] = (uint8_t)bytes;
+	} else if (bytes < 0x10000) {
+		uint16_t *u16;
+
+		hdr[1] = 126;
+		hlen += 2;
+
+		u16 = (uint16_t *) &hdr[2];
+		*u16 = htons((uint16_t) bytes);
+
+	} else {
+		uint64_t *u64;
+
+		hdr[1] = 127;
+		hlen += 8;
+
+		u64 = (uint64_t *) &hdr[2];
+		*u64 = htonl((unsigned long)bytes);
+	}
+
+	if (ws_raw_write(wsh, (void *) &hdr[0], hlen) != (issize_t)hlen) {
+		return -1;
+	}
+
+	if (ws_raw_write(wsh, data, bytes) != (issize_t)bytes) {
+		return -2;
+	}
+
+	return (issize_t)bytes;
+}
+
+/* ---- same file: function ws_raw_read() (referenced by the target function) ---- */
+issize_t ws_raw_read(wsh_t *wsh, void *data, size_t bytes)
+{
+	issize_t r;
+	TConn *conn = wsh->tsession->connP;
+
+	if (!wsh->handshake) {
+		r = wsh->tsession->connP->buffersize;
+		memcpy(data, conn->buffer.b, r);
+		printf("%s\n", conn->buffer.t);
+		ConnReadInit(conn);
+		return r;
+	} else {
+		const char *readError = NULL;
+
+		// printf("    pos=%d size=%d need=%d\n", conn->bufferpos, conn->buffersize, bytes);
+
+		r = conn->buffersize - conn->bufferpos;
+
+		if (r < 0) {
+			printf("286 Read Error %d!\n", r);
+			return 0;
+		} else if (r == 0) {
+			ConnRead(conn, 2, NULL, NULL, &readError);
+
+			if (readError) {
+				// printf("292 Read Error %s\n", readError);
+				free((void *)readError);
+				return 0;
+			}
+
+			r = conn->buffersize - conn->bufferpos;
+		}
+
+		if (r <= (issize_t)bytes) {
+			memcpy(data, conn->buffer.b + conn->bufferpos, r);
+			// ConnReadInit(conn);
+			conn->bufferpos = conn->buffersize;
+			ConnReadInit(conn);
+			return r;
+		} else {
+			memcpy(data, conn->buffer.b + conn->bufferpos, bytes);
+			conn->bufferpos += (uint32_t)bytes;
+			return (issize_t)bytes;
+		}
+
+	}
+
+}
+
+===== END OF CONTEXT FOR F3695 =====
+
+===== FUNCTION F3573 =====
+   1| static int FetchXLaw(WAV_TrackData *tdata, Uint8 *buffer, int buflen, const float *lut)
+   2| {
+   3|     int length = buflen;
+   4|     length = (int) SDL_ReadIO(tdata->io, buffer, (size_t)(length / 4));
+   5|     if (length % tdata->adata->framesize != 0) {
+   6|         length -= length % tdata->adata->framesize;
+   7|     }
+   8|     float *out = (float *) buffer;
+   9|     for (int i = length - 1; i >= 0; i--) {
+  10|         out[i] = lut[buffer[i]];
+  11|     }
+  12|     return length * 4;
+  13| }
+===== END OF F3573 =====
+===== CONTEXT FOR F3573 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: definition referenced by the target function ---- */
+/* Size of header before each frame in wal */
+#define WAL_FRAME_HDRSIZE 24
+
+/* ---- same file: definition referenced by the target function ---- */
+/*
+** Return the offset of frame iFrame in the write-ahead log file,
+** assuming a database page size of szPage bytes. The offset returned
+** is to the start of the write-ahead log frame-header.
+*/
+#define walFrameOffset(iFrame, szPage) (                               \
+  WAL_HDRSIZE + ((iFrame)-1)*(i64)((szPage)+WAL_FRAME_HDRSIZE)         \
+)
+
+===== END OF CONTEXT FOR F3573 =====
+
+===== FUNCTION F9364 =====
+    1| static int sessionChangesetApply(
+    2|   sqlite3 *db,                    /* Apply change to "main" db of this handle */
+    3|   sqlite3_changeset_iter *pIter,  /* Changeset to apply */
+    4|   int(*xFilter)(
+    5|     void *pCtx,                   /* Copy of sixth arg to _apply() */
+    6|     const char *zTab              /* Table name */
+    7|   ),
+    8|   int(*xFilterIter)(
+    9|     void *pCtx,                   /* Copy of sixth arg to _apply() */
+   10|     sqlite3_changeset_iter *p
+   11|   ),
+   12|   int(*xConflict)(
+   13|     void *pCtx,                   /* Copy of fifth arg to _apply() */
+   14|     int eConflict,                /* DATA, MISSING, CONFLICT, CONSTRAINT */
+   15|     sqlite3_changeset_iter *p     /* Handle describing change and conflict */
+   16|   ),
+   17|   void *pCtx,                     /* First argument passed to xConflict */
+   18|   void **ppRebase, int *pnRebase, /* OUT: Rebase information */
+   19|   int flags                       /* SESSION_APPLY_XXX flags */
+   20| ){
+   21|   int schemaMismatch = 0;
+   22|   int rc = SQLITE_OK;             /* Return code */
+   23|   const char *zTab = 0;           /* Name of current table */
+   24|   int nTab = 0;                   /* Result of sqlite3Strlen30(zTab) */
+   25|   SessionApplyCtx sApply;         /* changeset_apply() context object */
+   26|   int bPatchset;
+   27|   u64 savedFlag = db->flags & SQLITE_FkNoAction;
+   28| 
+   29|   assert( xConflict!=0 );
+   30| 
+   31|   sqlite3_mutex_enter(sqlite3_db_mutex(db));
+   32|   if( flags & SQLITE_CHANGESETAPPLY_FKNOACTION ){
+   33|     db->flags |= ((u64)SQLITE_FkNoAction);
+   34|     db->aDb[0].pSchema->schema_cookie -= 32;
+   35|   }
+   36| 
+   37|   pIter->in.bNoDiscard = 1;
+   38|   memset(&sApply, 0, sizeof(sApply));
+   39|   sApply.bRebase = (ppRebase && pnRebase);
+   40|   sApply.bInvertConstraints = !!(flags & SQLITE_CHANGESETAPPLY_INVERT);
+   41|   sApply.bIgnoreNoop = !!(flags & SQLITE_CHANGESETAPPLY_IGNORENOOP);
+   42|   sApply.bNoUpdateLoop = !!(flags & SQLITE_CHANGESETAPPLY_NOUPDATELOOP);
+   43|   if( (flags & SQLITE_CHANGESETAPPLY_NOSAVEPOINT)==0 ){
+   44|     rc = sqlite3_exec(db, "SAVEPOINT changeset_apply", 0, 0, 0);
+   45|   }
+   46|   if( rc==SQLITE_OK ){
+   47|     rc = sqlite3_exec(db, "PRAGMA defer_foreign_keys = 1", 0, 0, 0);
+   48|   }
+   49|   while( rc==SQLITE_OK && SQLITE_ROW==sqlite3changeset_next(pIter) ){
+   50|     int nCol;
+   51|     int op;
+   52|     const char *zNew;
+   53|     
+   54|     sqlite3changeset_op(pIter, &zNew, &nCol, &op, 0);
+   55| 
+   56|     if( zTab==0 || sqlite3_strnicmp(zNew, zTab, nTab+1) ){
+   57|       u8 *abPK;
+   58| 
+   59|       rc = sessionRetryConstraints(
+   60|           db, pIter->bPatchset, zTab, &sApply, xConflict, pCtx
+   61|       );
+   62|       if( rc!=SQLITE_OK ) break;
+   63| 
+   64|       sessionUpdateFree(&sApply);
+   65|       sqlite3_free((char*)sApply.azCol);  /* cast works around VC++ bug */
+   66|       sqlite3_finalize(sApply.pDelete);
+   67|       sqlite3_finalize(sApply.pInsert);
+   68|       sqlite3_finalize(sApply.pSelect);
+   69|       sApply.db = db;
+   70|       sApply.pDelete = 0;
+   71|       sApply.pInsert = 0;
+   72|       sApply.pSelect = 0;
+   73|       sApply.nCol = 0;
+   74|       sApply.azCol = 0;
+   75|       sApply.abPK = 0;
+   76|       sApply.bStat1 = 0;
+   77|       sApply.bDeferConstraints = 1;
+   78|       sApply.bRebaseStarted = 0;
+   79|       sApply.bRowid = 0;
+   80|       memset(&sApply.constraints, 0, sizeof(SessionBuffer));
+   81| 
+   82|       /* If an xFilter() callback was specified, invoke it now. If the 
+   83|       ** xFilter callback returns zero, skip this table. If it returns
+   84|       ** non-zero, proceed. */
+   85|       schemaMismatch = (xFilter && (0==xFilter(pCtx, zNew)));
+   86|       if( schemaMismatch ){
+   87|         zTab = sqlite3_mprintf("%s", zNew);
+   88|         if( zTab==0 ){
+   89|           rc = SQLITE_NOMEM;
+   90|           break;
+   91|         }
+   92|         nTab = (int)strlen(zTab);
+   93|         sApply.azCol = (const char **)zTab;
+   94|       }else{
+   95|         int nMinCol = 0;
+   96|         int i;
+   97| 
+   98|         sqlite3changeset_pk(pIter, &abPK, 0);
+   99|         rc = sessionTableInfo(0, db, "main", zNew, 
+  100|             &sApply.nCol, 0, &zTab, &sApply.azCol, 0, 0, 
+  101|             &sApply.abPK, &sApply.bRowid
+  102|         );
+  103|         if( rc!=SQLITE_OK ) break;
+  104|         for(i=0; i<sApply.nCol; i++){
+  105|           if( sApply.abPK[i] ) nMinCol = i+1;
+  106|         }
+  107|   
+  108|         if( sApply.nCol==0 ){
+  109|           schemaMismatch = 1;
+  110|           sqlite3_log(SQLITE_SCHEMA, 
+  111|               "sqlite3changeset_apply(): no such table: %s", zTab
+  112|           );
+  113|         }
+  114|         else if( sApply.nCol<nCol ){
+  115|           schemaMismatch = 1;
+  116|           sqlite3_log(SQLITE_SCHEMA, 
+  117|               "sqlite3changeset_apply(): table %s has %d columns, "
+  118|               "expected %d or more", 
+  119|               zTab, sApply.nCol, nCol
+  120|           );
+  121|         }
+  122|         else if( nCol<nMinCol || memcmp(sApply.abPK, abPK, nCol)!=0 ){
+  123|           schemaMismatch = 1;
+  124|           sqlite3_log(SQLITE_SCHEMA, "sqlite3changeset_apply(): "
+  125|               "primary key mismatch for table %s", zTab
+  126|           );
+  127|         }
+  128|         else{
+  129|           sApply.nCol = nCol;
+  130|           if( 0==sqlite3_stricmp(zTab, "sqlite_stat1") ){
+  131|             if( (rc = sessionStat1Sql(db, &sApply) ) ){
+  132|               break;
+  133|             }
+  134|             sApply.bStat1 = 1;
+  135|           }else{
+  136|             if( (rc = sessionSelectRow(db, zTab, &sApply))
+  137|              || (rc = sessionDeleteRow(db, zTab, &sApply))
+  138|              || (rc = sessionInsertRow(db, zTab, &sApply))
+  139|             ){
+  140|               break;
+  141|             }
+  142|             sApply.bStat1 = 0;
+  143|           }
+  144|         }
+  145|         nTab = sqlite3Strlen30(zTab);
+  146|       }
+  147|     }
+  148| 
+  149|     /* If there is a schema mismatch on the current table, proceed to the
+  150|     ** next change. A log message has already been issued. */
+  151|     if( schemaMismatch ) continue;
+  152| 
+  153|     /* If this is a call to apply_v3(), invoke xFilterIter here. */
+  154|     if( xFilterIter && 0==xFilterIter(pCtx, pIter) ) continue;
+  155| 
+  156|     rc = sessionApplyOneWithRetry(db, pIter, &sApply, xConflict, pCtx);
+  157|   }
+  158| 
+  159|   bPatchset = pIter->bPatchset;
+  160|   if( rc==SQLITE_OK ){
+  161|     rc = sqlite3changeset_finalize(pIter);
+  162|   }else{
+  163|     sqlite3changeset_finalize(pIter);
+  164|   }
+  165| 
+  166|   if( rc==SQLITE_OK ){
+  167|     rc = sessionRetryConstraints(db, bPatchset, zTab, &sApply, xConflict, pCtx);
+  168|   }
+  169| 
+  170|   if( rc==SQLITE_OK ){
+  171|     int nFk, notUsed;
+  172|     sqlite3_db_status(db, SQLITE_DBSTATUS_DEFERRED_FKS, &nFk, &notUsed, 0);
+  173|     if( nFk!=0 ){
+  174|       int res = SQLITE_CHANGESET_ABORT;
+  175|       sqlite3_changeset_iter sIter;
+  176|       memset(&sIter, 0, sizeof(sIter));
+  177|       sIter.nCol = nFk;
+  178|       res = xConflict(pCtx, SQLITE_CHANGESET_FOREIGN_KEY, &sIter);
+  179|       if( res!=SQLITE_CHANGESET_OMIT ){
+  180|         rc = SQLITE_CONSTRAINT;
+  181|       }
+  182|     }
+  183|   }
+  184| 
+  185|   {
+  186|     int rc2 = sqlite3_exec(db, "PRAGMA defer_foreign_keys = 0", 0, 0, 0);
+  187|     if( rc==SQLITE_OK ) rc = rc2;
+  188|   }
+  189| 
+  190|   if( (flags & SQLITE_CHANGESETAPPLY_NOSAVEPOINT)==0 ){
+  191|     if( rc==SQLITE_OK ){
+  192|       rc = sqlite3_exec(db, "RELEASE changeset_apply", 0, 0, 0);
+  193|     }
+  194|     if( rc!=SQLITE_OK ){
+  195|       sqlite3_exec(db, "ROLLBACK TO changeset_apply", 0, 0, 0);
+  196|       sqlite3_exec(db, "RELEASE changeset_apply", 0, 0, 0);
+  197|     }
+  198|   }
+  199| 
+  200|   assert( sApply.bRebase || sApply.rebase.nBuf==0 );
+  201|   if( rc==SQLITE_OK && bPatchset==0 && sApply.bRebase ){
+  202|     assert( ppRebase!=0 && pnRebase!=0 );
+  203|     *ppRebase = (void*)sApply.rebase.aBuf;
+  204|     *pnRebase = sApply.rebase.nBuf;
+  205|     sApply.rebase.aBuf = 0;
+  206|   }
+  207|   sessionUpdateFree(&sApply);
+  208|   sqlite3_finalize(sApply.pInsert);
+  209|   sqlite3_finalize(sApply.pDelete);
+  210|   sqlite3_finalize(sApply.pSelect);
+  211|   sqlite3_free((char*)sApply.azCol);  /* cast works around VC++ bug */
+  212|   sqlite3_free((char*)sApply.constraints.aBuf);
+  213|   sqlite3_free((char*)sApply.rebase.aBuf);
+  214| 
+  215|   if( (flags & SQLITE_CHANGESETAPPLY_FKNOACTION) && savedFlag==0 ){
+  216|     assert( db->flags & SQLITE_FkNoAction );
+  217|     db->flags &= ~((u64)SQLITE_FkNoAction);
+  218|     db->aDb[0].pSchema->schema_cookie -= 32;
+  219|   }
+  220| 
+  221|   assert( rc!=SQLITE_OK || sApply.zErr==0 );
+  222|   sqlite3_set_errmsg(db, rc, sApply.zErr);
+  223|   sqlite3_free(sApply.zErr);
+  224| 
+  225|   sqlite3_mutex_leave(sqlite3_db_mutex(db));
+  226|   return rc;
+  227| }
+===== END OF F9364 =====
+===== CONTEXT FOR F9364 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function HuffDicDecompressor::HuffDicDecompressor() (referenced by the target function) ---- */
+HuffDicDecompressor::HuffDicDecompressor() {}
+
+/* ---- same file: function IsValidCompression() (referenced by the target function) ---- */
+static bool IsValidCompression(int comprType) {
+    return (kCompressionNone == comprType) || (kCompressionPalm == comprType) || (kCompressionHuff == comprType);
+}
+
+/* ---- same file: function MobiDoc::MobiDoc() (referenced by the target function) ---- */
+MobiDoc::MobiDoc(Str filePath) {
+    docTocIndex = -1;
+    str::ReplaceWithCopy(&fileName, filePath);
+}
+
+/* ---- same file: function DecodePalmDocHeader() (referenced by the target function) ---- */
+static void DecodePalmDocHeader(const u8* buf, PalmDocHeader* hdr) {
+    ByteReader d(buf, kPalmDocHeaderLen);
+    hdr->compressionType = d.UInt16BE();
+    hdr->reserved1 = d.UInt16BE();
+    hdr->uncompressedDocSize = d.UInt32BE();
+    hdr->recordsCount = d.UInt16BE();
+    hdr->maxRecSize = d.UInt16BE();
+    hdr->currPos = d.UInt32BE();
+
+    ReportIf(kPalmDocHeaderLen != d.Offset());
+}
+
+/* ---- same file: function MobiDoc::LoadImages() (referenced by the target function) ---- */
+void MobiDoc::LoadImages() {
+    if (0 == imagesCount) {
+        return;
+    }
+    images = AllocArray<Str>(imagesCount);
+
+    for (int i = 0; i < imagesCount; i++) {
+        if (!LoadImage(i)) {
+            return;
+        }
+    }
+}
+
+/* ---- same file: function HuffDicDecompressor::AddCdicData() (referenced by the target function) ---- */
+bool HuffDicDecompressor::AddCdicData(u8* cdicData, u32 cdicDataLen) {
+    if (dictsCount >= kCdicsMax) {
+        return false;
+    }
+    if (cdicDataLen < kCdicHeaderLen) {
+        return false;
+    }
+    if (!str::EqN(StrL("CDIC"), Str((char*)cdicData, 4), 4)) {
+        return false;
+    }
+    u32 hdrLen = UInt32BE(cdicData + 4);
+    u32 codeLen = UInt32BE(cdicData + 12);
+    if (codeLen == 0 || codeLen > 16) {
+        return false;
+    }
+    if (0 == codeLength) {
+        codeLength = codeLen;
+    } else {
+        ReportIf(codeLen != codeLength);
+        codeLength = std::min(codeLength, codeLen);
+    }
+    ReportIf(hdrLen != kCdicHeaderLen);
+    if (hdrLen != kCdicHeaderLen) {
+        return false;
+    }
+    u32 size = cdicDataLen - hdrLen;
+
+    u32 maxSize = 2u * (1u << codeLength);
+    if (maxSize > size) {
+        return false;
+    }
+    dicts[dictsCount] = cdicData + hdrLen;
+    dictSize[dictsCount] = size;
+    ++dictsCount;
+    return true;
+}
+
+/* ---- same file: function HuffDicDecompressor::SetHuffData() (referenced by the target function) ---- */
+bool HuffDicDecompressor::SetHuffData(u8* huffData, int huffDataLen) {
+    // for now catch cases where we don't have both big endian and little endian
+    // versions of the data
+    // ReportIf(kHuffRecordLen != huffDataLen);
+    // but conservatively assume we only need big endian version
+    if (huffDataLen < kHuffRecordMinLen) {
+        return false;
+    }
+
+    ByteReader d(huffData, huffDataLen);
+    HuffHeader huffHdr;
+    ReadHuffReader(huffHdr, d);
+
+    if (!str::EqN(Str(huffHdr.id, 4), StrL("HUFF"), 4)) {
+        return false;
+    }
+
+    ReportIf(huffHdr.hdrLen != kHuffHeaderLen);
+    if (huffHdr.hdrLen != kHuffHeaderLen) {
+        return false;
+    }
+    if (huffHdr.cacheOffset != kHuffHeaderLen) {
+        return false;
+    }
+    if (huffHdr.baseTableOffset != huffHdr.cacheOffset + kCacheDataLen) {
+        return false;
+    }
+    // we conservatively use the big-endian version of the data,
+    for (u32& v : cacheTable) {
+        v = d.UInt32BE();
+    }
+    for (u32& v : baseTable) {
+        v = d.UInt32BE();
+    }
+    ReportIf(d.Offset() != kHuffRecordMinLen);
+    return true;
+}
+
+/* ---- same file: function DecodeMobiDocHeader() (referenced by the target function) ---- */
+static void DecodeMobiDocHeader(const u8* buf, int bufLen, MobiHeader* hdr) {
+    memset(hdr, 0, sizeof(MobiHeader));
+    hdr->drmEntriesCount = (u32)-1;
+
+    int decLen = std::min(bufLen, kMobiHeaderLen);
+    ByteReader d(buf, decLen);
+    d.Bytes(hdr->id, 4);
+    hdr->hdrLen = d.UInt32BE();
+    hdr->type = d.UInt32BE();
+    hdr->textEncoding = d.UInt32BE();
+    hdr->uniqueId = d.UInt32BE();
+    hdr->mobiFormatVersion = d.UInt32BE();
+    hdr->ortographicIdxRec = d.UInt32BE();
+    hdr->inflectionIdxRec = d.UInt32BE();
+    hdr->namesIdxRec = d.UInt32BE();
+    hdr->keysIdxRec = d.UInt32BE();
+    hdr->extraIdx0Rec = d.UInt32BE();
+    hdr->extraIdx1Rec = d.UInt32BE();
+    hdr->extraIdx2Rec = d.UInt32BE();
+    hdr->extraIdx3Rec = d.UInt32BE();
+    hdr->extraIdx4Rec = d.UInt32BE();
+    hdr->extraIdx5Rec = d.UInt32BE();
+    hdr->firstNonBookRec = d.UInt32BE();
+    hdr->fullNameOffset = d.UInt32BE();
+    hdr->fullNameLen = d.UInt32BE();
+    hdr->locale = d.UInt32BE();
+    hdr->inputDictLanguage = d.UInt32BE();
+    hdr->outputDictLanguage = d.UInt32BE();
+    hdr->minRequiredMobiFormatVersion = d.UInt32BE();
+    hdr->imageFirstRec = d.UInt32BE();
+    hdr->huffmanFirstRec = d.UInt32BE();
+    hdr->huffmanRecCount = d.UInt32BE();
+    hdr->huffmanTableOffset = d.UInt32BE();
+    hdr->huffmanTableLen = d.UInt32BE();
+    hdr->exthFlags = d.UInt32BE();
+    ReportIf(kMobiHeaderMinLen != d.Offset());
+
+    if (hdr->hdrLen < kMobiHeaderMinLen + 48) {
+        return;
+    }
+
+    d.Bytes(hdr->reserved1, 32);
+    hdr->drmOffset = d.UInt32BE();
+    hdr->drmEntriesCount = d.UInt32BE();
+    hdr->drmSize = d.UInt32BE();
+    hdr->drmFlags = d.UInt32BE();
+
+    if (hdr->hdrLen < 228) { // magic number at which extraDataFlags becomes valid
+        return;
+    }
+
+    d.Bytes(hdr->reserved2, 62);
+    hdr->extraDataFlags = d.UInt16BE();
+    if (hdr->hdrLen >= 232) {
+        hdr->indxRec = (i32)d.UInt32BE();
+    }
+}
+
+/* ---- same file: function MobiDoc::DecodeExthHeader() (referenced by the target function) ---- */
+bool MobiDoc::DecodeExthHeader(const u8* data, int dataLen) {
+    if (dataLen < 12 || !MemEq(data, "EXTH", 4)) {
+        return false;
+    }
+
+    ByteReader d(data, dataLen);
+    d.Skip(4);
+    u32 hdrLen = d.UInt32BE();
+    u32 count = d.UInt32BE();
+    if (hdrLen > (u32)dataLen) {
+        return false;
+    }
+
+    for (u32 i = 0; i < count; i++) {
+        if (d.Offset() > dataLen - 8) {
+            return false;
+        }
+        u32 type = d.UInt32BE();
+        u32 length = d.UInt32BE();
+        int recLen = (int)length;
+        if (recLen < 8 || recLen > dataLen - d.Offset() + 8) {
+            return false;
+        }
+        d.Skip(recLen - 8);
+
+        DocProp prop = DocProp::None;
+        switch (type) {
+            case 100:
+                prop = DocProp::Author;
+                break;
+            case 105:
+                prop = DocProp::Subject;
+                break;
+            case 106:
+                prop = DocProp::CreationDate;
+                break;
+            case 108:
+                prop = DocProp::CreatorApp;
+                break;
+            case 109:
+                prop = DocProp::Copyright;
+                break;
+            case 201:
+                if (length == 12 && imageFirstRec) {
+                    d.Unskip(4);
+                    coverImageRec = imageFirstRec + (int)d.UInt32BE();
+                }
+                continue;
+            case 503:
+                prop = DocProp::Title;
+                break;
+            default:
+                continue;
+        }
+        TempStr value = str::DupTemp(Str((char*)(data + d.Offset() - length + 8), (int)length - 8));
+        if (len(value) > 0) {
+            AddPropOwned(props, prop, value);
+        }
+    }
+
+    return true;
+}
+
+/* ---- same file: definition referenced by the target function ---- */
+constexpr int kCdicsMax = 32;
+
+/* ---- same file: definition referenced by the target function ---- */
+constexpr int kEncryptionNone = 0;
+constexpr int kEncryptionOld = 1;
+constexpr int kEncryptionNew = 2;
+
+/* ---- same file: definition referenced by the target function ---- */
+struct HuffDicDecompressor {
+    u32 cacheTable[kCacheItemCount]{};
+    u32 baseTable[kBaseTableItemCount]{};
+
+/* ---- same file: definition referenced by the target function ---- */
+struct PalmDocHeader {
+    u16 compressionType = 0;
+    u16 reserved1 = 0;
+    u32 uncompressedDocSize = 0;
+    u16 recordsCount = 0;
+    u16 maxRecSize = 0; // usually (always?) 4096
+    // if it's palmdoc, we have currPos, if mobi, encrType/reserved2
+    union {
+        u32 currPos = 0;
+        struct {
+            u16 encrType;
+            u16 reserved2;
+        } mobi;
+    };
+};
+constexpr int kPalmDocHeaderLen = 16;
+
+===== END OF CONTEXT FOR F9364 =====
+
+END OF BATCH e7_post_fakectx_B08

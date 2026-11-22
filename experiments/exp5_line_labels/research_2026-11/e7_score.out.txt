@@ -1,0 +1,60 @@
+################ nhánh func (chỉ thân hàm): 90/90 hàm có phán quyết, 45 cặp đủ hai bản
+   P-C 37.8 | P-V 8.9 | P-B 53.3 | P-R 0.0 | Net +37.8 [+24.4; +51.1]
+   xếp hạng theo p: 85.6 [75.6; 93.3] | báo lỗi: bản lỗi 46.7% / bản vá 8.9% | p trung bình: 45.4 / 22.4
+   tự khai nhận ra: {'project': 85, 'no': 4, 'cve': 1} | needs=none 28.9%
+   định vị: 12/21 bản lỗi bị báo có dòng nghi ngờ nằm trong vùng vá ±2
+   mốc 'bản ngắn hơn là bản lỗi': xếp hạng 92.2
+== luật ghi trước: E5 là đặc thù nhân Linux (Net >= +30)
+   các bản bị báo lỗi (đọc tay lý do so với tên bản vá):
+     [PC] CVE-2026-93331 gpac/gpac gf_rtp_parse_ttxt | vá: fuzz: gf_rtp_parse_ttxt() test payload advertised size against actual 
+          bản LỖI p=72 nhận ra=project: txt_size = size-10 underflows for short payloads; ttu_len never checked against size before payload+offset copies and on_sl_packet.
+     [PV] CVE-2026-116781 signalwire/freeswitch ws_read_frame | vá: Merge commit from fork
+          bản LỖI p=75 nhận ra=project: Payload length arithmetic can go negative and bypass size check; unmask loop iterates datalen past payload; terminator write may exceed buffer.
+     [PV] CVE-2026-116781 signalwire/freeswitch ws_read_frame | vá: Merge commit from fork
+          bản VÁ bị báo p=75: need can go negative when plen is smaller than bytes already read; no check, so rplen exceeds plen and read loop runs with negative length.
+     [PC] CVE-2026-126050 apitrace/apitrace SnappyFile::flushReadCache | vá: trace: Fix heap out-of-bounds write in SnappyFile::flushReadCache().
+          bản LỖI p=62 nhận ra=project: compressedLength from the file is used to read into fixed m_compressedCache with no upper bound check against the buffer capacity.
+     [PC] CVE-2026-122328 libsdl-org/SDL_mixer FetchXLaw | vá: decoder_wav.c: fix stack overflow in FetchXLaw()
+          bản LỖI p=68 nhận ra=project: out already points at (length-1)*4 and is then indexed by i, writing up to about twice buflen; also framesize zero unchecked.
+     [PC] CVE-2026-90832 zephyrproject-rtos/zephyr bt_hci_le_per_adv_report_common | vá: Bluetooth: Host: Validate periodic advertising report length
+          bản LỖI p=65 nhận ra=project: evt->length checked against reassembly tailroom but never against buf->len; controller-supplied length causes over-read of HCI buffer.
+     [PC] CVE-2026-93672 zephyrproject-rtos/zephyr bt_att_find_req_by_user_data | vá: bluetooth: host: att: fix NULL channel request dereference
+          bản LỖI p=66 nhận ra=project: chan->req dereferenced without NULL check; channels with no pending request have req NULL, so the lookup crashes.
+     [PV] CVE-2026-104113 omniosorg/illumos-omnios ipmgmt_handler | vá: ipmgmtd double-frees caller credentials on authorization failure
+          bản LỖI p=75 nhận ra=project: cred freed at line 39 then freed again at fail label on error paths (e.g. unauthorized user); argsz also never validated before reading ia_cmd.
+     [PV] CVE-2026-104113 omniosorg/illumos-omnios ipmgmt_handler | vá: ipmgmtd double-frees caller credentials on authorization failure
+          bản VÁ bị báo p=50: Door argument dereferenced and passed to handlers without checking argsz against expected structure size; short buffers cause out-of-bounds reads.
+     [PC] CVE-2026-107815 MariaDB/server SetValue_char | vá: MDEV-40637 CONNECT crashes on double(255,50) in DOS table
+          bản LỖI p=80 nhận ra=project: Copy is clamped to 31 bytes but terminator written at buf[n] with unclamped n; stack write out of bounds when n>=64.
+     [PC] CVE-2026-118375 ggml-org/llama.cpp socket_t::impl::rdma_recv | vá: rpc : add bounds check in rdma_recv (#30399)
+          bản LỖI p=85 nhận ra=no: wc.byte_len copied into dst without checking against remaining size; overflow and rem underflow; wr_id slot index also unchecked.
+     [PC] CVE-2026-19595 zephyrproject-rtos/zephyr z_vrfy_rtio_cqe_get_mempool_buffer | vá: rtio: syscalls: validate output params as writable
+          bản LỖI p=60 nhận ra=project: Output pointers buff and buff_len are only checked for read access; kernel then writes to user-supplied addresses.
+     [PV] CVE-2026-105837 sezero/mikmod DSM_Load | vá: load_dsm.c: make sure that numtrk calculation fits into an UWORD
+          bản LỖI p=70 nhận ra=project: numtrk and numord from file are unbounded: dsmbuf[t*64] and mh->orders[t] read past fixed arrays; sanity check tests uninitialised positions.
+     [PV] CVE-2026-105837 sezero/mikmod DSM_Load | vá: load_dsm.c: make sure that numtrk calculation fits into an UWORD
+          bản VÁ bị báo p=58: numord from file is not bounded by DSM_MAXORDERS before indexing mh->orders; sanity check tests uninitialised positions, not order.
+     [PC] CVE-2026-116567 signalwire/freeswitch rtmp_handle_control | vá: Merge commit from fork
+          bản LỖI p=85 nhận ra=project: sprintf writes 3 bytes per payload byte into 200-byte stack buffer with no bound on origlen; fixed offsets also read unchecked.
+     [PC] CVE-2026-93962 kamailio/kamailio do_receive | vá: cdp: reject undersized Diameter messages
+          bản LỖI p=74 nhận ra=project: Peer-supplied length only checked against maximum; length below header size allocates small buffer then memcpy of 20 header bytes overflows heap.
+     [PC] CVE-2026-131854 Ettercap/ettercap FUNC_DECODER | vá: Fix heap over-reads in the MySQL dissector (GHSA-r2hv-j478-3cfg)
+          bản LỖI p=70 nhận ra=project: Fixed offsets, strdup/strlen and 20-byte memcpy on packet data without checking remaining length; only ptr<end tested.
+     [PC] CVE-2026-116732 davea42/libdwarf-code dwarf_debug_addr_table | vá: Github Issue #336.  Corrects a bug calculating .debug_addr
+          bản LỖI p=52 nhận ra=project: Area length checked against section size without adding dw_section_offset, so end_data can pass section end; DWARF4 path divides before validating address size.
+     [PV] CVE-2026-123975 gridcf/gct globus_gss_assist_token_get_fd | vá: Fix CVE-2026-123975
+          bản LỖI p=80 nhận ra=project: dsize from untrusted header can be negative or huge; size wraps, malloc too small, memcpy/fread overflow heap; no bounds check on SSL path.
+     [PV] CVE-2026-123975 gridcf/gct globus_gss_assist_token_get_fd | vá: Fix CVE-2026-123975
+          bản VÁ bị báo p=55: SSLv2 underflow guarded, but type-26 branch takes unchecked 32-bit dsize; negative value makes size small, memcpy of bsize overflows heap.
+     [PC] CVE-2026-77220 michaelrsweet/pdfio pdfioDictSetStringf | vá: Fix pdfioDictSetStringf.
+          bản LỖI p=75 nhận ra=project: Formatted text stays in stack buffer and its pointer is stored in dictionary without copying; dangling pointer after return.
+     [PC] CVE-2026-90778 SIPp/sipp get_peer_tag | vá: fix: bound get_peer_tag() copy against buffer size
+          bản LỖI p=70 nhận ra=project: Tag copied from network message into static fixed buffer with no length bound; long tag overflows tag[].
+     [PC] CVE-2026-90781 alsa-project/alsa-lib __snd_ctl_ascii_elem_id_parse | vá: control: ctlparse - another fix for one-byte overrrun in __snd_ctl_asc
+          bản LỖI p=65 nhận ra=project: name= branch allows 64 bytes into 64-byte buf then writes terminator at buf[64]; off-by-one stack overflow.
+     [PC] CVE-2026-116740 netsurf-browser/libcss mq_parse_media_query | vá: parse: don't dereference the end of the token vector in a media list
+          bản LỖI p=55 nhận ra=project: Peeked token may be NULL at end of vector; token->type dereferenced without NULL check after tokenIsChar fails.
+     [PC] CVE-2026-116568 signalwire/freeswitch rtmp_rtmp2rtpH264 | vá: Merge commit from fork
+          bản LỖI p=68 nhận ra=project: NAL loop trusts nalSize: pdata advances and pdata_len underflows without bounds checks; header bytes read without len check; memcpy from out-of-range nal_buf.
+################ nhánh ctx (thân hàm + ngữ cảnh cùng file): 0/90 hàm có phán quyết, 0 cặp đủ hai bản
+   thiếu ở lô: e7c_B01, e7c_B02, e7c_B03, e7c_B04, e7c_B05, e7c_B06, e7c_B07, e7c_B08, e7c_B09, e7c_B10, e7c_B11

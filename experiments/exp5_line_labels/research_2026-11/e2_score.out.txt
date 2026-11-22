@@ -1,0 +1,91 @@
+
+################ arm=code model=fable: 240/240 hàm có phán quyết; thiếu 0
+   cặp đủ hai bản: 120/120; tỉ lệ gắn cờ 53.3%; trung vị p = 55.0
+   phán quyết     : n=120 | P-C  68.3 P-V  18.3 P-B  11.7 P-R   1.7 | Net  +66.7 [+57.5;+75.8]
+   ngưỡng trung vị: n=120 | P-C  69.2 P-V  13.3 P-B  15.8 P-R   1.7 | Net  +67.5 [+58.3;+76.7]
+   rank theo p    : 88.3 [82.5;93.8]  (hoà 3.3%)
+   -- theo tầng (phán quyết) --
+      tax=local_ab: n=  9 | P-C  66.7 P-V  22.2 P-B  11.1 P-R   0.0 | Net  +66.7 [+33.3;+100.0] | rank 88.9
+      tax=not_a_to_b: n= 46 | P-C  65.2 P-V  15.2 P-B  19.6 P-R   0.0 | Net  +65.2 [+52.2;+78.3] | rank 84.8
+      tax=out_ab: n= 65 | P-C  70.8 P-V  20.0 P-B   6.2 P-R   3.1 | Net  +67.7 [+53.8;+80.0] | rank 90.8
+      manual=local: n= 13 | P-C  92.3 P-V   7.7 P-B   0.0 P-R   0.0 | Net  +92.3 [+76.9;+100.0] | rank 100.0
+      manual=not_a_to_b: n= 10 | P-C  60.0 P-V  20.0 P-B  10.0 P-R  10.0 | Net  +50.0 [+10.0;+90.0] | rank 80.0
+      manual=outside: n= 11 | P-C  72.7 P-V  18.2 P-B   9.1 P-R   0.0 | Net  +72.7 [+45.5;+100.0] | rank 95.5
+      kind=add_only: n= 42 | P-C  57.1 P-V  26.2 P-B  16.7 P-R   0.0 | Net  +57.1 [+42.9;+71.4] | rank 92.9
+      kind=del_only: n=  4 | P-C  75.0 P-V   0.0 P-B  25.0 P-R   0.0 | Net  +75.0 [+25.0;+100.0] | rank 100.0
+      kind=modify: n= 71 | P-C  76.1 P-V  15.5 P-B   5.6 P-R   2.8 | Net  +73.2 [+60.6;+84.5] | rank 85.9
+      kind=trivial: n=  3 | P-C  33.3 P-V   0.0 P-B  66.7 P-R   0.0 | Net  +33.3 [+0.0;+100.0] | rank 66.7
+      fix_dài_hơn=False: n= 15 | P-C  73.3 P-V   0.0 P-B  13.3 P-R  13.3 | Net  +60.0 [+20.0;+93.3] | rank 80.0
+      fix_dài_hơn=True: n=105 | P-C  67.6 P-V  21.0 P-B  11.4 P-R   0.0 | Net  +67.6 [+59.0;+76.2] | rank 89.5
+   -- tự khai 'recognized': cve 99, project 21, no 0 --
+      recognized=cve: n= 99 | P-C  74.7 P-V  16.2 P-B   9.1 P-R   0.0 | Net  +74.7 [+65.7;+82.8] | rank 90.9
+      recognized=project: n= 21 | P-C  38.1 P-V  28.6 P-B  23.8 P-R   9.5 | Net  +28.6 [+0.0;+57.1] | rank 76.2
+   -- tự khai 'needs': 26.2% số hàm 'none' (quyết định được tại chỗ) --
+      needs=none cả hai bản: n= 18 | P-C  72.2 P-V  22.2 P-B   5.6 P-R   0.0 | Net  +72.2 [+50.0;+94.4] | rank 80.6
+      needs=none ở bản lỗi: n= 31 | P-C  77.4 P-V  16.1 P-B   6.5 P-R   0.0 | Net  +77.4 [+61.3;+90.3] | rank 85.5
+      needs≠none ở bản lỗi: n= 89 | P-C  65.2 P-V  19.1 P-B  13.5 P-R   2.2 | Net  +62.9 [+51.7;+73.0] | rank 89.3
+   -- định vị: trong 104 bản lỗi bị gắn cờ, dòng nghi nhất nằm trong vùng bản vá ±2: 73.1% --
+      trong 82 cặp P-C: dòng nghi nhất trúng vùng bản vá ±2 ở 78.0% => P-C 'đúng lý do' ≈ 53.3% số cặp
+
+################ arm=hint model=fable: 35/120 hàm có phán quyết; thiếu 85
+   thiếu ở lô: hint_B03, hint_B04, hint_B05, hint_B06, hint_B07
+   cặp đủ hai bản: 5/60; tỉ lệ gắn cờ 80.0%; trung vị p = 71.0
+   phán quyết     : n=  5 | P-C  40.0 P-V  60.0 P-B   0.0 P-R   0.0 | Net  +40.0 [+0.0;+80.0]
+   ngưỡng trung vị: n=  5 | P-C  40.0 P-V  20.0 P-B  20.0 P-R  20.0 | Net  +20.0 [-40.0;+80.0]
+   rank theo p    : 80.0 [40.0;100.0]  (hoà 0.0%)
+   -- theo tầng (phán quyết) --
+      tax=local_ab: n=  1 | P-C 100.0 P-V   0.0 P-B   0.0 P-R   0.0 | Net +100.0 [+100.0;+100.0] | rank 100.0
+      tax=not_a_to_b: n=  2 | P-C  50.0 P-V  50.0 P-B   0.0 P-R   0.0 | Net  +50.0 [+0.0;+100.0] | rank 100.0
+      tax=out_ab: n=  2 | P-C   0.0 P-V 100.0 P-B   0.0 P-R   0.0 | Net   +0.0 [+0.0;+0.0] | rank 50.0
+      manual=not_a_to_b: n=  1 | P-C 100.0 P-V   0.0 P-B   0.0 P-R   0.0 | Net +100.0 [+100.0;+100.0] | rank 100.0
+      manual=outside: n=  1 | P-C 100.0 P-V   0.0 P-B   0.0 P-R   0.0 | Net +100.0 [+100.0;+100.0] | rank 100.0
+      kind=add_only: n=  2 | P-C  50.0 P-V  50.0 P-B   0.0 P-R   0.0 | Net  +50.0 [+0.0;+100.0] | rank 100.0
+      kind=modify: n=  3 | P-C  33.3 P-V  66.7 P-B   0.0 P-R   0.0 | Net  +33.3 [+0.0;+100.0] | rank 66.7
+      fix_dài_hơn=True: n=  5 | P-C  40.0 P-V  60.0 P-B   0.0 P-R   0.0 | Net  +40.0 [+0.0;+80.0] | rank 80.0
+   -- tự khai 'recognized': cve 4, project 1, no 0 --
+      recognized=cve: n=  4 | P-C  25.0 P-V  75.0 P-B   0.0 P-R   0.0 | Net  +25.0 [+0.0;+75.0] | rank 75.0
+      recognized=project: n=  1 | P-C 100.0 P-V   0.0 P-B   0.0 P-R   0.0 | Net +100.0 [+100.0;+100.0] | rank 100.0
+   -- tự khai 'needs': 10.0% số hàm 'none' (quyết định được tại chỗ) --
+      needs=none ở bản lỗi: n=  1 | P-C 100.0 P-V   0.0 P-B   0.0 P-R   0.0 | Net +100.0 [+100.0;+100.0] | rank 100.0
+      needs≠none ở bản lỗi: n=  4 | P-C  25.0 P-V  75.0 P-B   0.0 P-R   0.0 | Net  +25.0 [+0.0;+75.0] | rank 75.0
+   -- định vị: trong 5 bản lỗi bị gắn cờ, dòng nghi nhất nằm trong vùng bản vá ±2: 80.0% --
+      trong 2 cặp P-C: dòng nghi nhất trúng vùng bản vá ±2 ở 100.0% => P-C 'đúng lý do' ≈ 40.0% số cặp
+
+################ Các nhánh đã lưu của dự án trên CÙNG các cặp
+   --- mẫu code: 120 cặp ---
+   q25_probe_std      t0 : n=120 | P-C  10.0 P-V  52.5 P-B  36.7 P-R   0.8 | Net   +9.2 [+4.2;+15.0] | rank 77.5
+                      med: n=120 | P-C   9.2 P-V  47.5 P-B  42.5 P-R   0.8 | Net   +8.3 [+3.3;+14.2]
+   q25_probe_lenorth  t0 : n=120 | P-C   8.3 P-V  52.5 P-B  39.2 P-R   0.0 | Net   +8.3 [+4.2;+13.3] | rank 79.2
+                      med: n=120 | P-C   5.8 P-V  59.2 P-B  35.0 P-R   0.0 | Net   +5.8 [+2.5;+10.8]
+   q25_zero_shot      t0 : n=120 | P-C   2.5 P-V   9.2 P-B  85.8 P-R   2.5 | Net   +0.0 [-4.2;+4.2] | rank 45.4
+                      med: n=120 | P-C   3.3 P-V  49.2 P-B  41.7 P-R   5.8 | Net   -2.5 [-8.3;+3.3]
+   q35_plain          t0 : n=120 | P-C  10.8 P-V  71.7 P-B  13.3 P-R   4.2 | Net   +6.7 [+0.0;+13.3] | rank 57.1
+                      med: n=120 | P-C  12.5 P-V  22.5 P-B  54.2 P-R  10.8 | Net   +1.7 [-6.7;+10.0]
+   q35_audit          t0 : n=120 | P-C  12.5 P-V  71.7 P-B   5.0 P-R  10.8 | Net   +1.7 [-6.7;+10.8] | rank 56.2
+                      med: n=120 | P-C  25.0 P-V  30.0 P-B  30.0 P-R  15.0 | Net  +10.0 [-1.7;+21.7]
+   q35_ctx_real       t0 : n=120 | P-C  14.2 P-V  75.0 P-B   3.3 P-R   7.5 | Net   +6.7 [-1.7;+15.0] | rank 60.4
+                      med: n=120 | P-C  32.5 P-V  19.2 P-B  34.2 P-R  14.2 | Net  +18.3 [+6.7;+30.0]
+   openvul_plain      t0 : n=120 | P-C  19.2 P-V  53.3 P-B  16.7 P-R  10.8 | Net   +8.3 [-1.7;+18.3] | rank 55.0
+                      med: n=120 | P-C  19.2 P-V  10.0 P-B  57.5 P-R  13.3 | Net   +5.8 [-4.2;+15.8]
+   length_only        t0 : n=120 | P-C   1.7 P-V  49.2 P-B  49.2 P-R   0.0 | Net   +1.7 [+0.0;+4.2] | rank 81.2
+                      med: n=120 | P-C   3.3 P-V  53.3 P-B  42.5 P-R   0.8 | Net   +2.5 [-0.8;+6.7]
+   --- mẫu hint/ctx: 60 cặp ---
+   q25_probe_std      t0 : n= 60 | P-C  10.0 P-V  46.7 P-B  41.7 P-R   1.7 | Net   +8.3 [+0.0;+16.7] | rank 83.3
+                      med: n= 60 | P-C   5.0 P-V  46.7 P-B  46.7 P-R   1.7 | Net   +3.3 [-3.3;+10.0]
+   q25_probe_lenorth  t0 : n= 60 | P-C   6.7 P-V  51.7 P-B  41.7 P-R   0.0 | Net   +6.7 [+1.7;+13.3] | rank 78.3
+                      med: n= 60 | P-C   8.3 P-V  56.7 P-B  35.0 P-R   0.0 | Net   +8.3 [+1.7;+16.7]
+   q25_zero_shot      t0 : n= 60 | P-C   3.3 P-V   8.3 P-B  86.7 P-R   1.7 | Net   +1.7 [-3.3;+8.3] | rank 38.3
+                      med: n= 60 | P-C   5.0 P-V  46.7 P-B  43.3 P-R   5.0 | Net   +0.0 [-8.3;+8.3]
+   q35_plain          t0 : n= 60 | P-C  13.3 P-V  73.3 P-B  11.7 P-R   1.7 | Net  +11.7 [+3.3;+21.7] | rank 59.2
+                      med: n= 60 | P-C  15.0 P-V  25.0 P-B  51.7 P-R   8.3 | Net   +6.7 [-5.0;+18.3]
+   q35_audit          t0 : n= 60 | P-C  10.0 P-V  73.3 P-B   6.7 P-R  10.0 | Net   +0.0 [-11.7;+11.7] | rank 59.2
+                      med: n= 60 | P-C  30.0 P-V  26.7 P-B  31.7 P-R  11.7 | Net  +18.3 [+1.7;+35.0]
+   q35_ctx_real       t0 : n= 60 | P-C  15.0 P-V  78.3 P-B   1.7 P-R   5.0 | Net  +10.0 [-1.7;+21.7] | rank 61.7
+                      med: n= 60 | P-C  35.0 P-V  18.3 P-B  33.3 P-R  13.3 | Net  +21.7 [+5.0;+38.3]
+   openvul_plain      t0 : n= 60 | P-C  21.7 P-V  51.7 P-B  18.3 P-R   8.3 | Net  +13.3 [+0.0;+26.7] | rank 57.5
+                      med: n= 60 | P-C  20.0 P-V  10.0 P-B  58.3 P-R  11.7 | Net   +8.3 [-6.7;+23.3]
+   length_only        t0 : n= 60 | P-C   1.7 P-V  53.3 P-B  45.0 P-R   0.0 | Net   +1.7 [+0.0;+5.0] | rank 85.0
+                      med: n= 60 | P-C   1.7 P-V  55.0 P-B  41.7 P-R   1.7 | Net   +0.0 [-5.0;+5.0]
+
+################ So giữa các lần chấm (trên cặp chung)
+   ('code', 'fable') vs ('hint', 'fable'): n=5; hiệu Net = +0.0 [+0.0;+0.0]; cùng kết cục 100.0%; cùng P-C 2

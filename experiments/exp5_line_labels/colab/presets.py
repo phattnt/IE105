@@ -370,19 +370,124 @@ preset("gd3_1_probe_qwen25_7b", [
     f"python -u pair_protocol.py --primevul {PV} --runs {GD3_1_OUT}/scores/zero_shot_yesno {GD3_1_OUT}/scores/probe_std {GD3_1_OUT}/scores/probe_len_balanced {GD3_1_OUT}/scores/probe_len_orth {GD3_1_OUT}/scores/probe_mixed_benign {GD3_1_OUT}/scores/mlp_len_orth --out {GD3_1_OUT}/pair_protocol_t1.json",
 ], note="Plan v3 Tier 1: Frozen Qwen2.5-Coder-7B-Instruct probing & 5-gate anti-shortcut audit (L4)", pull=["gd3_1_probe_qwen25_7b"])
 
-GD3_2_PIP = 'python -c "import peft, bitsandbytes, accelerate" 2>/dev/null || python -m pip install -q --progress-bar off peft bitsandbytes accelerate'
+GD3_2_PIP = (
+    '(python -c "import peft, bitsandbytes, accelerate" 2>/dev/null '
+    '|| python -m pip install -q --progress-bar off peft bitsandbytes accelerate) '
+    '&& (python -m pip uninstall -y -q torchao >/dev/null 2>&1 || true)'
+)
+# The head-only control arms take exactly the same data / schedule flags as the LoRA arms and add --head_only, so
+# the two runs differ only in whether LoRA is ever updated. Keep the flag strings shared.
+GD3_2_SANITY_ARGS = "--train_limit 200 --extra_benign 200 --valid_limit 100 --valid_benign 200 --epochs 1 --eval_every 1.0 --ckpt_every 100 --head_warmup_pairs 64 --lr 2e-5 --head_lr 5e-4 --lora_alpha 16 --matched_frac 0.85 --skip_test --no_resume --max_len 2048"
+GD3_2_FULL_ARGS = f"--manifest {ROOT}/upload/fulltest_manifest.json --test_scores {ROOT}/upload/test_scores.jsonl --manual40 {ROOT}/upload/manual_labels_test40.json --taxonomy {ROOT}/upload/taxonomy_test_pairs.jsonl --epochs 2 --eval_every 0.5 --ckpt_every 400 --head_warmup_pairs 400 --lr 2e-5 --head_lr 5e-4 --lora_alpha 16 --max_len 2048 --extra_benign 4347 --matched_frac 0.85 --valid_benign 1000"
+
 GD3_2_SANITY_OUT = f"{ROOT}/gd3_2_lora_sanity"
 preset("gd3_2_lora_sanity", [
     GD3_2_PIP,
-    f"python -u train_lora_t2.py --primevul {PV} --out {GD3_2_SANITY_OUT} --ckpt_dir {ROOT}/tmp_ckpt/gd3_2_sanity --train_limit 200 --extra_benign 200 --valid_limit 100 --valid_benign 200 --epochs 1 --eval_every 1.0 --ckpt_every 100 --head_warmup_pairs 64 --lr 2e-5 --head_lr 5e-4 --lora_alpha 16 --matched_frac 0.85 --skip_test --no_resume --max_len 2048",
+    f"python -u train_lora_t2.py --primevul {PV} --out {GD3_2_SANITY_OUT} --ckpt_dir {ROOT}/tmp_ckpt/gd3_2_sanity {GD3_2_SANITY_ARGS}",
 ], note="Plan v3 Tier 2 sanity: 200-pair batched LP-FT Qwen2.5-7B NF4 QLoRA check (~5 min L4)", pull=["gd3_2_lora_sanity"])
+
+GD3_2_HEAD_SANITY_OUT = f"{ROOT}/gd3_2_head_only_sanity"
+preset("gd3_2_head_only_sanity", [
+    GD3_2_PIP,
+    f"python -u train_lora_t2.py --primevul {PV} --out {GD3_2_HEAD_SANITY_OUT} --ckpt_dir {ROOT}/tmp_ckpt/gd3_2_head_only_sanity {GD3_2_SANITY_ARGS} --head_only",
+], note="Plan v3 Tier 2 sanity control: same 200 pairs, head only (LoRA never updated)", pull=["gd3_2_head_only_sanity"])
 
 GD3_2_OUT = f"{ROOT}/gd3_2_lora_nohint"
 preset("gd3_2_lora_nohint", [
     GD3_2_PIP,
-    f"python -u train_lora_t2.py --primevul {PV} --out {GD3_2_OUT} --ckpt_dir {ROOT}/tmp_ckpt/gd3_2_nohint --manifest {ROOT}/upload/fulltest_manifest.json --test_scores {ROOT}/upload/test_scores.jsonl --manual40 {ROOT}/upload/manual_labels_test40.json --taxonomy {ROOT}/upload/taxonomy_test_pairs.jsonl --epochs 2 --eval_every 0.5 --ckpt_every 400 --head_warmup_pairs 400 --lr 2e-5 --head_lr 5e-4 --lora_alpha 16 --max_len 2048 --extra_benign 4347 --matched_frac 0.85 --valid_benign 1000",
+    f"python -u train_lora_t2.py --primevul {PV} --out {GD3_2_OUT} --ckpt_dir {ROOT}/tmp_ckpt/gd3_2_nohint {GD3_2_FULL_ARGS}",
     f"python -u pair_protocol.py --primevul {PV} --runs {GD3_2_OUT}/scores/lora_nohint --out {GD3_2_OUT}/pair_protocol_t2.json",
 ], note="Plan v3 Tier 2: Paired Anti-Shortcut QLoRA (no hint, L13+L27 attn head, L4)", pull=["gd3_2_lora_nohint"])
+
+GD3_2_HEAD_OUT = f"{ROOT}/gd3_2_head_only"
+preset("gd3_2_head_only", [
+    GD3_2_PIP,
+    f"python -u train_lora_t2.py --primevul {PV} --out {GD3_2_HEAD_OUT} --ckpt_dir {ROOT}/tmp_ckpt/gd3_2_head_only {GD3_2_FULL_ARGS} --head_only",
+    f"python -u pair_protocol.py --primevul {PV} --runs {GD3_2_HEAD_OUT}/scores/head_only --out {GD3_2_HEAD_OUT}/pair_protocol_t2.json",
+], note="Plan v3 Tier 2 control: frozen backbone + the same attn head / loss / data (what LoRA adds = lora_nohint - this)", pull=["gd3_2_head_only"])
+
+# bf16 + top-16 LoRA (layers 12..27) presets: ~3x faster than NF4 on L4 when VRAM < 21 GB.
+# Arms that are compared share GD3_2_BF16_FLAGS and differ only by --head_only and paths.
+GD3_2_BF16_FLAGS = "--backbone_dtype bf16 --lora_from_layer 12"
+GD3_2_BF16_SPEED_ARGS = "--train_limit 50 --extra_benign 50 --valid_limit 20 --valid_benign 20 --epochs 1 --eval_every 1.0 --ckpt_every 0 --head_warmup_pairs 16 --lr 2e-5 --head_lr 5e-4 --lora_alpha 16 --matched_frac 0.85 --skip_test --no_resume --max_len 2048"
+
+GD3_2_BF16_SPEED_OUT = f"{ROOT}/gd3_2_bf16_speed"
+preset("gd3_2_bf16_speed", [
+    GD3_2_PIP,
+    f"python -u train_lora_t2.py --primevul {PV} --out {GD3_2_BF16_SPEED_OUT} --ckpt_dir {ROOT}/tmp_ckpt/gd3_2_bf16_speed {GD3_2_BF16_SPEED_ARGS} {GD3_2_BF16_FLAGS}",
+], note="Chặng 0 speed/VRAM gate: 50-pair bf16 + layers 12..27 LoRA (target >=1300 tok/s, peak VRAM <21 GB on L4)", pull=["gd3_2_bf16_speed"])
+
+GD3_2_HEAD_BF16_SANITY_OUT = f"{ROOT}/gd3_2_head_only_bf16_sanity"
+preset("gd3_2_head_only_bf16_sanity", [
+    GD3_2_PIP,
+    f"python -u train_lora_t2.py --primevul {PV} --out {GD3_2_HEAD_BF16_SANITY_OUT} --ckpt_dir {ROOT}/tmp_ckpt/gd3_2_head_only_bf16_sanity {GD3_2_SANITY_ARGS} {GD3_2_BF16_FLAGS} --head_only",
+], note="Chặng 0 sanity control: 200 pairs, bf16 frozen backbone, verifies sum|lora_B|=0 on GPU", pull=["gd3_2_head_only_bf16_sanity"])
+
+GD3_2_BF16_OUT = f"{ROOT}/gd3_2_lora_nohint_bf16"
+preset("gd3_2_lora_nohint_bf16", [
+    GD3_2_PIP,
+    f"python -u train_lora_t2.py --primevul {PV} --out {GD3_2_BF16_OUT} --ckpt_dir {ROOT}/tmp_ckpt/gd3_2_nohint_bf16 {GD3_2_FULL_ARGS} {GD3_2_BF16_FLAGS}",
+    f"python -u pair_protocol.py --primevul {PV} --runs {GD3_2_BF16_OUT}/scores/lora_nohint --out {GD3_2_BF16_OUT}/pair_protocol_t2.json",
+], note="Plan v3 Tier 2 (bf16, layers 12..27 LoRA): Paired Anti-Shortcut LoRA (~8 CU on L4)", pull=["gd3_2_lora_nohint_bf16"])
+
+GD3_2_HEAD_BF16_OUT = f"{ROOT}/gd3_2_head_only_bf16"
+preset("gd3_2_head_only_bf16", [
+    GD3_2_PIP,
+    f"python -u train_lora_t2.py --primevul {PV} --out {GD3_2_HEAD_BF16_OUT} --ckpt_dir {ROOT}/tmp_ckpt/gd3_2_head_only_bf16 {GD3_2_FULL_ARGS} {GD3_2_BF16_FLAGS} --head_only",
+    f"python -u pair_protocol.py --primevul {PV} --runs {GD3_2_HEAD_BF16_OUT}/scores/head_only --out {GD3_2_HEAD_BF16_OUT}/pair_protocol_t2.json",
+], note="Plan v3 Tier 2 control (bf16): frozen backbone + same attn head / loss / data (~3.5 CU on L4)", pull=["gd3_2_head_only_bf16"])
+
+# Chặng B: Multi-Head Attn (K=4) + 2-layer GELU MLP head + 148 post-cutoff eval
+GD3_2_MHA_FLAGS = f"--backbone_dtype bf16 --lora_from_layer 12 --head_arch mha_mlp --extra_pair_eval {ROOT}/upload/post_cutoff_148_pairs.jsonl"
+
+GD3_2_MHA_SPEED_OUT = f"{ROOT}/gd3_2_mha_bf16_speed"
+preset("gd3_2_mha_bf16_speed", [
+    GD3_2_PIP,
+    f"python -u train_lora_t2.py --primevul {PV} --out {GD3_2_MHA_SPEED_OUT} --ckpt_dir {ROOT}/tmp_ckpt/gd3_2_mha_bf16_speed {GD3_2_BF16_SPEED_ARGS} --backbone_dtype bf16 --lora_from_layer 12 --head_arch mha_mlp",
+], note="Chặng B speed/VRAM gate: 50-pair bf16 + layers 12..27 LoRA + mha_mlp head", pull=["gd3_2_mha_bf16_speed"])
+
+GD3_2_HEAD_MHA_OUT = f"{ROOT}/gd3_2_head_only_mha_bf16"
+preset("gd3_2_head_only_mha_bf16", [
+    GD3_2_PIP,
+    f"python -u train_lora_t2.py --primevul {PV} --out {GD3_2_HEAD_MHA_OUT} --ckpt_dir {ROOT}/tmp_ckpt/gd3_2_head_only_mha_bf16 {GD3_2_FULL_ARGS} {GD3_2_MHA_FLAGS} --head_only",
+    f"python -u pair_protocol.py --primevul {PV} --runs {GD3_2_HEAD_MHA_OUT}/scores/head_only --out {GD3_2_HEAD_MHA_OUT}/pair_protocol_t2.json",
+], note="Chặng B frozen 7B + mha_mlp head + 148 post-cutoff eval (~3.5-4 CU on L4)", pull=["gd3_2_head_only_mha_bf16"])
+
+GD3_2_LORA_MHA_OUT = f"{ROOT}/gd3_2_lora_nohint_mha_bf16"
+preset("gd3_2_lora_nohint_mha_bf16", [
+    GD3_2_PIP,
+    f"python -u train_lora_t2.py --primevul {PV} --out {GD3_2_LORA_MHA_OUT} --ckpt_dir {ROOT}/tmp_ckpt/gd3_2_lora_nohint_mha_bf16 {GD3_2_FULL_ARGS} {GD3_2_MHA_FLAGS}",
+    f"python -u pair_protocol.py --primevul {PV} --runs {GD3_2_LORA_MHA_OUT}/scores/lora_nohint --out {GD3_2_LORA_MHA_OUT}/pair_protocol_t2.json",
+], note="Chặng B LoRA (layers 12..27, bf16) + mha_mlp head + 148 post-cutoff eval (~8 CU on L4)", pull=["gd3_2_lora_nohint_mha_bf16"])
+
+# Phase 2: SiameseResidualMHAHead + zero-dropout twin invariance + layers 12..27 bf16 LoRA + Task 2 line occlusion
+GD3_2_SIAMESE_FULL_ARGS = GD3_2_FULL_ARGS.replace("--matched_frac 0.85", "--matched_frac 0.98")
+GD3_2_SIAMESE_FLAGS = (
+    f"--backbone_dtype bf16 --lora_from_layer 12 --head_arch siamese_res_mha --lora_dropout 0.0 "
+    f"--extra_pair_eval {ROOT}/upload/post_cutoff_148_pairs.jsonl"
+)
+
+GD3_2_SIAMESE_SPEED_OUT = f"{ROOT}/gd3_2_siamese_bf16_speed"
+preset("gd3_2_siamese_bf16_speed", [
+    GD3_2_PIP,
+    f"python -u train_lora_t2.py --primevul {PV} --out {GD3_2_SIAMESE_SPEED_OUT} --ckpt_dir {ROOT}/tmp_ckpt/gd3_2_siamese_bf16_speed {GD3_2_BF16_SPEED_ARGS} --backbone_dtype bf16 --lora_from_layer 12 --head_arch siamese_res_mha --lora_dropout 0.0",
+    f"python -u eval_qwen_line_occlusion.py --ckpt {ROOT}/tmp_ckpt/gd3_2_siamese_bf16_speed/ckpt_best --primevul {PV} --test_scores {ROOT}/upload/test_scores.jsonl --out {GD3_2_SIAMESE_SPEED_OUT} --max_len 2048 --limit 10",
+], note="Phase 2 speed/VRAM + Task 2 gate: 50-pair siamese_res_mha LoRA + 10-func line occlusion", pull=["gd3_2_siamese_bf16_speed"])
+
+GD3_2_HEAD_SIAMESE_OUT = f"{ROOT}/gd3_2_head_only_siamese_bf16"
+preset("gd3_2_head_only_siamese_bf16", [
+    GD3_2_PIP,
+    f"python -u train_lora_t2.py --primevul {PV} --out {GD3_2_HEAD_SIAMESE_OUT} --ckpt_dir {ROOT}/tmp_ckpt/gd3_2_head_only_siamese_bf16 {GD3_2_SIAMESE_FULL_ARGS} {GD3_2_SIAMESE_FLAGS} --head_only",
+    f"python -u pair_protocol.py --primevul {PV} --runs {GD3_2_HEAD_SIAMESE_OUT}/scores/head_only --out {GD3_2_HEAD_SIAMESE_OUT}/pair_protocol_t2.json",
+], note="Phase 2 symmetric head-only control for siamese_res_mha (bf16)", pull=["gd3_2_head_only_siamese_bf16"])
+
+GD3_2_LORA_SIAMESE_OUT = f"{ROOT}/gd3_2_lora_siamese_bf16"
+preset("gd3_2_lora_siamese_bf16", [
+    GD3_2_PIP,
+    f"python -u train_lora_t2.py --primevul {PV} --out {GD3_2_LORA_SIAMESE_OUT} --ckpt_dir {ROOT}/tmp_ckpt/gd3_2_lora_siamese_bf16 {GD3_2_SIAMESE_FULL_ARGS} {GD3_2_SIAMESE_FLAGS}",
+    f"python -u pair_protocol.py --primevul {PV} --runs {GD3_2_LORA_SIAMESE_OUT}/scores/lora_nohint --out {GD3_2_LORA_SIAMESE_OUT}/pair_protocol_t2.json",
+    f"python -u eval_qwen_line_occlusion.py --ckpt {ROOT}/tmp_ckpt/gd3_2_lora_siamese_bf16/ckpt_best --primevul {PV} --test_scores {ROOT}/upload/test_scores.jsonl --out {GD3_2_LORA_SIAMESE_OUT} --max_len 2048",
+], note="Phase 2 full LoRA (siamese_res_mha, layers 12..27, bf16) + 148 CVE + Task 2 line occlusion", pull=["gd3_2_lora_siamese_bf16"])
 
 
 # phase 2: cross-function context (build_context.py) on PrimeVul pairs. Arms: audit (no context), audit_ctx (real),

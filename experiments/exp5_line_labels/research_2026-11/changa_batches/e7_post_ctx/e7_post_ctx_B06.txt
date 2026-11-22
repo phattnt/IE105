@@ -1,0 +1,1927 @@
+BATCH e7_post_ctx_B06: 9 functions. IDs in order: E3958, E3968, E1128, E6092, E8368, E4042, E7295, E3666, E2840
+
+===== FUNCTION E3958 =====
+    1| int
+    2| dwarf_debug_addr_table(Dwarf_Debug dbg,
+    3|     Dwarf_Unsigned    dw_section_offset,
+    4|     Dwarf_Debug_Addr_Table *dw_table_header,
+    5|     Dwarf_Unsigned   *dw_length,
+    6|     Dwarf_Half       *dw_version,
+    7|     Dwarf_Small      *dw_address_size,
+    8|     Dwarf_Unsigned   *dw_at_addr_base,
+    9|     Dwarf_Unsigned   *dw_entry_count,
+   10|     Dwarf_Unsigned   *dw_next_table_offset,
+   11|     Dwarf_Error      *error)
+   12| {
+   13|     int res = 0;
+   14|     struct Dwarf_Debug_Addr_Table_s tab;
+   15|     Dwarf_Unsigned section_size = 0;
+   16|     Dwarf_Small   *end_data = 0;
+   17|     Dwarf_Small   *data = 0;
+   18|     Dwarf_Small   *section_start = 0;
+   19|     Dwarf_Unsigned arealen = 0;
+   20|     Dwarf_Unsigned tablelen = 0;
+   21|     Dwarf_Unsigned net_end_offset = 0;
+   22|     Dwarf_Half     offset_size = 0;
+   23|     Dwarf_Half     exten_size = 0;
+   24|     Dwarf_Small    address_size = 0;
+   25|     Dwarf_Small    segment_selector_size = 0;
+   26|     Dwarf_Half     version = 0;
+   27|     Dwarf_Unsigned curlocaloffset = 0;
+   28|     Dwarf_Unsigned offset_one_past_end = 0;
+   29|     /* we will instantiate this below */
+   30|     Dwarf_Debug_Addr_Table newad = 0;
+   31| 
+   32|     CHECK_DBG(dbg,error,"dwarf_debug_addr_table()");
+   33|     res = _dwarf_load_section(dbg, &dbg->de_debug_addr,error);
+   34|     if (res == DW_DLV_NO_ENTRY) {
+   35|         return res;
+   36|     }
+   37|     if (res == DW_DLV_ERROR) {
+   38|         if (error) {
+   39|             Dwarf_Error e = *error;
+   40| 
+   41|             /* Lets append info to the error string! */
+   42|             if (e->er_static_alloc != DE_STATIC) {
+   43|                 dwarfstring *em = (dwarfstring*)(e->er_msg);
+   44|                 dwarfstring_append(em, "Unable to open "
+   45|                     ".debug_addr section, serious error");
+   46|             }
+   47|         }
+   48|         return DW_DLV_ERROR;
+   49|     }
+   50|     memset(&tab,0,sizeof(tab));
+   51|     tab.da_magic = DW_ADDR_TABLE_MAGIC;
+   52|     section_size = dbg->de_debug_addr.dss_size;
+   53|     section_start = dbg->de_debug_addr.dss_data;
+   54|     end_data   = section_start + section_size;
+   55|     tab.da_section_size = section_size;
+   56|     if (dw_section_offset >= section_size) {
+   57|         return DW_DLV_NO_ENTRY;
+   58|     }
+   59|     if (dbg->de_debug_addr_version == DW_CU_VERSION4) {
+   60|         /*  Create a table from what we know. */
+   61|         address_size = (Dwarf_Small)dbg->de_debug_addr_address_size;
+   62|         offset_size = dbg->de_debug_addr_offset_size;
+   63|         tab.da_address_size = address_size;
+   64|         tab.da_length_size = (Dwarf_Small)offset_size;
+   65|         tab.da_length = section_size;
+   66|         tab.da_version = dbg->de_debug_addr_version;
+   67|         end_data = section_start + section_size;
+   68|         tab.da_end_table = end_data;
+   69|         /*  Must be zero. */
+   70|         if (dw_section_offset) {
+   71|             _dwarf_error_string(dbg,error,DW_DLE_DEBUG_ADDR_ERROR,
+   72|                 "DW_DLE_DEBUG_ADDR_ERROR: DWARF4 extension "
+   73|                 ".debug_addr has non-zero offset. Impossible");
+   74|             return DW_DLV_ERROR;
+   75|         }
+   76|         tab.da_table_section_offset = dw_section_offset;
+   77|         tab.da_data_entries = section_start;
+   78|         tab.da_entry_count= section_size/tab.da_address_size;
+   79|         /*  One past end of this Debug Addr Table */
+   80|         tab.da_end_table = end_data;
+   81|         if (tab.da_address_size != 4 && tab.da_address_size != 8 &&
+   82|             tab.da_address_size != 2) {
+   83|             dwarfstring m;
+   84|             dwarfstring_constructor(&m);
+   85|             dwarfstring_append_printf_u(&m,
+   86|                 " DW_DLE_ADDRESS_SIZE_ERROR: The "
+   87|                 " .debug_addr DWARF4 address size "
+   88|                 "of %u is not supported.",address_size);
+   89|             _dwarf_error_string(dbg,error,DW_DLE_ADDRESS_SIZE_ERROR,
+   90|                 dwarfstring_string(&m));
+   91|             dwarfstring_destructor(&m);
+   92|             return DW_DLV_ERROR;
+   93|         }
+   94|         offset_one_past_end = section_size;
+   95|         tab.da_dbg = dbg;
+   96|     } else {
+   97|         /* all other cases, assume DWARF5 table. */
+   98|         curlocaloffset = 0;
+   99|         data = section_start + dw_section_offset;
+  100|         READ_AREA_LENGTH_CK(dbg,arealen,Dwarf_Unsigned,
+  101|             data,offset_size,exten_size,
+  102|             error,
+  103|             section_size,end_data);
+  104|         net_end_offset = dw_section_offset +
+  105|             arealen + offset_size + exten_size; 
+  106|         /*  Ensure no overflow */
+  107|         if (net_end_offset < dw_section_offset ||
+  108|             net_end_offset < arealen ||
+  109|             net_end_offset < offset_size || 
+  110|             net_end_offset < exten_size) {
+  111| 
+  112|             dwarfstring m;
+  113|             dwarfstring_constructor(&m);
+  114|             dwarfstring_append_printf_u(&m,
+  115|                 "DW_DLE_SECTION_SIZE_ERROR: A .debug_addr "
+  116|                 "area size of 0x%x ",arealen);
+  117|             dwarfstring_append_printf_u(&m,
+  118|                 "at offset 0x%x ",dw_section_offset);
+  119|             dwarfstring_append_printf_u(&m,
+  120|                 "overflowed in its computation of end offset "
+  121|                 "0x%x. Corrupt DWARF.",net_end_offset);
+  122|             _dwarf_error_string(dbg,error,
+  123|                 DW_DLE_SECTION_SIZE_ERROR,
+  124|                 dwarfstring_string(&m));
+  125|             dwarfstring_destructor(&m);
+  126|             return DW_DLV_ERROR;
+  127|         }
+  128|         if (net_end_offset > section_size) {
+  129| 
+  130|             dwarfstring m;
+  131|             dwarfstring_constructor(&m);
+  132|             dwarfstring_append_printf_u(&m,
+  133|                 "DW_DLE_SECTION_SIZE_ERROR: A .debug_addr "
+  134|                 "area size of 0x%x ",arealen);
+  135|             dwarfstring_append_printf_u(&m,
+  136|                 "at offset 0x%x ",dw_section_offset);
+  137|             dwarfstring_append_printf_u(&m,
+  138|                 "is larger than the entire section size of "
+  139|                 "0x%x. Corrupt DWARF.",section_size);
+  140|             _dwarf_error_string(dbg,error,
+  141|                 DW_DLE_SECTION_SIZE_ERROR,
+  142|                 dwarfstring_string(&m));
+  143|             dwarfstring_destructor(&m);
+  144|             return DW_DLV_ERROR;
+  145|         }
+  146|         tab.da_dbg = dbg;
+  147|         tablelen = 0;
+  148|         if (arealen <= 4) {
+  149|             _dwarf_error_string(dbg,error,
+  150|                 DW_DLE_SECTION_SIZE_ERROR,
+  151|                 "DW_DLE_SECTION_SIZE_ERROR: "
+  152|                 "The end of a .debug_addr header record is missing, "
+  153|                 "corrupt DWARF");
+  154|             return DW_DLV_ERROR;
+  155|         }
+  156|         tablelen = arealen - 4; /* 4: the rest of the header */
+  157|         tab.da_length = tablelen;
+  158|         curlocaloffset = offset_size + exten_size;
+  159|         offset_one_past_end = dw_section_offset
+  160|             + curlocaloffset + 4 /*rest of header */
+  161|             + tablelen;
+  162|         if (net_end_offset != offset_one_past_end) {
+  163|             dwarfstring m;
+  164| 
+  165|             dwarfstring_constructor(&m);
+  166|             dwarfstring_append_printf_u(&m,
+  167|                 "DW_DLE_SECTION_SIZE_ERROR: offset calculation "
+  168|                 "yields 0x%x ",net_end_offset);
+  169|             dwarfstring_append_printf_u(&m,
+  170|                 " versus yields 0x%x ",offset_one_past_end);
+  171|             _dwarf_error_string(dbg,error,
+  172|                 DW_DLE_SECTION_SIZE_ERROR,
+  173|                 dwarfstring_string(&m));
+  174|             dwarfstring_destructor(&m);
+  175|             return DW_DLV_ERROR;
+  176|         }
+  177|         end_data = section_start + offset_one_past_end;
+  178|         tab.da_end_table = end_data;
+  179|         READ_UNALIGNED_CK(dbg,version,Dwarf_Half,data,
+  180|             SIZEOFT16,error,end_data);
+  181|         if (version != DW_CU_VERSION5) {
+  182|             dwarfstring m;
+  183|             dwarfstring_constructor(&m);
+  184|             dwarfstring_append_printf_u(&m,
+  185|                 "DW_DLE_VERSION_STAMP_ERROR: "
+  186|                 "The .debug_addr version should be 5 "
+  187|                 "but we find %u instead.",version);
+  188|             _dwarf_error_string(dbg,error,
+  189|                 DW_DLE_VERSION_STAMP_ERROR,
+  190|                 dwarfstring_string(&m));
+  191|             dwarfstring_destructor(&m);
+  192|             return DW_DLV_ERROR;
+  193|         }
+  194|         tab.da_version = version;
+  195|         data += SIZEOFT16;
+  196|         curlocaloffset += SIZEOFT16;
+  197|         READ_UNALIGNED_CK(dbg,address_size,Dwarf_Small,data,
+  198|             1,error,end_data);
+  199|         if (address_size != 4 && address_size != 8 &&
+  200|             address_size != 2) {
+  201|             dwarfstring m;
+  202|             dwarfstring_constructor(&m);
+  203|             dwarfstring_append_printf_u(&m,
+  204|                 " DW_DLE_ADDRESS_SIZE_ERROR: The "
+  205|                 " .debug_addr address size "
+  206|                 "of %u is not supported.",address_size);
+  207|             _dwarf_error_string(dbg,error,DW_DLE_ADDRESS_SIZE_ERROR,
+  208|                 dwarfstring_string(&m));
+  209|             dwarfstring_destructor(&m);
+  210|             return DW_DLV_ERROR;
+  211|         }
+  212|         tab.da_address_size = address_size;
+  213|         data++;
+  214|         curlocaloffset++;
+  215| 
+  216|         READ_UNALIGNED_CK(dbg,segment_selector_size,Dwarf_Small,data,
+  217|             1,error,end_data);
+  218|         if (segment_selector_size != 0) {
+  219|             dwarfstring m;
+  220|             dwarfstring_constructor(&m);
+  221|             dwarfstring_append(&m,
+  222|                 " DW_DLE_DEBUG_ADDR_ERROR: The "
+  223|                 " .debug_addr segment selector size "
+  224|                 "of non-zero is not supported.");
+  225|             _dwarf_error_string(dbg,error,DW_DLE_DEBUG_ADDR_ERROR,
+  226|                 dwarfstring_string(&m));
+  227|             dwarfstring_destructor(&m);
+  228|             return DW_DLV_ERROR;
+  229|         }
+  230|         /*  We do not record segment selector size,
+  231|             as it is not supported. */
+  232|         curlocaloffset++;
+  233|         data++;
+  234|         tab.da_data_entries = data;
+  235|     }
+  236|     /*  Now we are at the beginning of the actual table */
+  237|     {
+  238|         Dwarf_Unsigned entry_count = 0;
+  239|         /*  Two byte version and two byte flags preceed the
+  240|             actual table */
+  241|         Dwarf_Unsigned table_len_bytes = tab.da_length;
+  242| 
+  243|         if (table_len_bytes%(Dwarf_Unsigned)address_size) {
+  244|             dwarfstring m;
+  245|             dwarfstring_constructor(&m);
+  246|             dwarfstring_append_printf_u(&m,
+  247|                 " DW_DLE_DEBUG_ADDR_ERROR: The "
+  248|                 " .debug_addr address array "
+  249|                 "length of %u not a multiple of "
+  250|                 "address_size.",table_len_bytes);
+  251|             _dwarf_error_string(dbg,error,
+  252|                 DW_DLE_DEBUG_ADDR_ERROR,
+  253|                 dwarfstring_string(&m));
+  254|             dwarfstring_destructor(&m);
+  255|             return DW_DLV_ERROR;
+  256|         }
+  257|         entry_count = table_len_bytes/address_size;
+  258|         tab.da_entry_count = entry_count;
+  259|     }
+  260|     tab.da_table_section_offset = dw_section_offset;
+  261|     tab.da_addr_base =  dw_section_offset + curlocaloffset;
+  262|     /*  Do alloc as late as possible to avoid
+  263|         any concern about missing a dealloc in
+  264|         case of error. */
+  265|     newad = (Dwarf_Debug_Addr_Table)
+  266|         _dwarf_get_alloc(dbg,DW_DLA_DEBUG_ADDR,1);
+  267|     if (!newad) {
+  268|         _dwarf_error_string(dbg, error,
+  269|             DW_DLE_ALLOC_FAIL,
+  270|             "DW_DLE_ALLOC_FAIL: "
+  271|             "allocating a Dwarf_Debug_Addr_Table "
+  272|             "record.");
+  273|         return DW_DLV_ERROR;
+  274|     }
+  275|     /*  Copy structure itself */
+  276|     *newad = tab;
+  277|     *dw_table_header = newad;
+  278|     if (dw_length) {
+  279|         *dw_length =  newad->da_length;
+  280|     }
+  281|     if (dw_version) {
+  282|         *dw_version = newad->da_version;
+  283|     }
+  284|     if (dw_address_size) {
+  285|         *dw_address_size = newad->da_address_size;
+  286|     }
+  287|     if (dw_at_addr_base) {
+  288|         *dw_at_addr_base = newad->da_addr_base;
+  289|     }
+  290|     if (dw_entry_count) {
+  291|         *dw_entry_count = newad->da_entry_count;
+  292|     }
+  293|     if (dw_next_table_offset) {
+  294|         *dw_next_table_offset = offset_one_past_end;
+  295|     }
+  296|     return DW_DLV_OK;
+  297| }
+===== END OF E3958 =====
+===== CONTEXT FOR E3958 (other code from the same source file; reference only, no verdict on it) =====
+/* no related code was found in the same file */
+===== END OF CONTEXT FOR E3958 =====
+
+===== FUNCTION E3968 =====
+   1| bool WeightMatrix::DeSerializeOld([[maybe_unused]] bool training,
+   2|                                   [[maybe_unused]] TFile *fp) {
+   3| #ifdef FAST_FLOAT
+   4|   // Not implemented.
+   5|   // Return false, like the other error paths of DeSerialize, instead of
+   6|   // aborting the process: a corrupt or malicious model file with a weight
+   7|   // matrix in the old (float) format must simply fail to load. Aborting
+   8|   // (via ASSERT_HOST) would take down the whole host application, e.g. a
+   9|   // long-running service embedding Tesseract, on a single bad input.
+  10|   tprintf("Error: old format weight matrix not supported, "
+  11|           "cannot load model\n");
+  12|   return false;
+  13| #else
+  14|   if (int_mode_) {
+  15|     if (!wi_.DeSerialize(fp)) {
+  16|       return false;
+  17|     }
+  18|     std::vector<float> old_scales;
+  19|     if (!fp->DeSerialize(old_scales)) {
+  20|       return false;
+  21|     }
+  22|     scales_.reserve(old_scales.size());
+  23|     for (float old_scale : old_scales) {
+  24|       scales_.push_back(old_scale);
+  25|     }
+  26|   } else {
+  27|     GENERIC_2D_ARRAY<float> float_array;
+  28|     if (!float_array.DeSerialize(fp)) {
+  29|       return false;
+  30|     }
+  31|     FloatToDouble(float_array, wf_);
+  32|   }
+  33|   if (training) {
+  34|     InitBackward();
+  35|     GENERIC_2D_ARRAY<float> float_array;
+  36|     if (!float_array.DeSerialize(fp)) {
+  37|       return false;
+  38|     }
+  39|     FloatToDouble(float_array, updates_);
+  40|     // Errs was only used in int training, which is now dead.
+  41|     if (!float_array.DeSerialize(fp)) {
+  42|       return false;
+  43|     }
+  44|   }
+  45|   return true;
+  46| #endif
+  47| }
+===== END OF E3968 =====
+===== CONTEXT FOR E3968 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function WeightMatrix::InitBackward() (referenced by the target function) ---- */
+void WeightMatrix::InitBackward() {
+  int no = int_mode_ ? wi_.dim1() : wf_.dim1();
+  int ni = int_mode_ ? wi_.dim2() : wf_.dim2();
+  dw_.Resize(no, ni, 0.0);
+  updates_.Resize(no, ni, 0.0);
+  wf_t_.Transpose(wf_);
+  if (use_adam_) {
+    dw_sq_sum_.Resize(no, ni, 0.0);
+  }
+}
+
+/* ---- same file: function FloatToDouble() (referenced by the target function) ---- */
+static void FloatToDouble(const GENERIC_2D_ARRAY<float> &src, GENERIC_2D_ARRAY<double> &dst) {
+  const auto dim1 = src.dim1();
+  const auto dim2 = src.dim2();
+  dst.ResizeNoInit(dim1, dim2);
+  for (int i = 0; i < dim1; ++i) {
+    const auto *src_i = src[i];
+    auto *dst_i = dst[i];
+    for (int j = 0; j < dim2; ++j) {
+      dst_i[j] = static_cast<double>(src_i[j]);
+    }
+  }
+}
+
+/* ---- same file: function DeSerialize() (referenced by the target function) ---- */
+static bool DeSerialize(TFile *fp, GENERIC_2D_ARRAY<TFloat> &tfloat_array) {
+#ifdef FAST_FLOAT
+  GENERIC_2D_ARRAY<double> double_array;
+  if (!double_array.DeSerialize(fp)) {
+    return false;
+  }
+  DoubleToFloat(double_array, tfloat_array);
+  return true;
+#else
+  return tfloat_array.DeSerialize(fp);
+#endif
+}
+
+/* ---- same file: function WeightMatrix::DeSerialize() (referenced by the target function) ---- */
+bool WeightMatrix::DeSerialize(bool training, TFile *fp) {
+  uint8_t mode;
+  if (!fp->DeSerialize(&mode)) {
+    return false;
+  }
+  int_mode_ = (mode & kInt8Flag) != 0;
+  use_adam_ = (mode & kAdamFlag) != 0;
+  if ((mode & kDoubleFlag) == 0) {
+    return DeSerializeOld(training, fp);
+  }
+  if (int_mode_) {
+    if (!wi_.DeSerialize(fp)) {
+      return false;
+    }
+    // The second dimension is the number of inputs plus the bias column, so
+    // it must be at least 1. A zero dimension would make IntSimdMatrix::Init
+    // compute num_in = dim2 - 1 = -1 and read the bias from array_[-1] on an
+    // unallocated (null) array, so reject the corrupt model instead of
+    // crashing.
+    if (wi_.dim2() < 1) {
+      return false;
+    }
+    uint32_t size;
+    if (!fp->DeSerialize(&size)) {
+      return false;
+    }
+    // Reject unreasonably large scale vectors.
+    if (size > 100000000) {
+      return false;
+    }
+#ifdef FAST_FLOAT
+    scales_.reserve(size);
+    for (auto n = size; n > 0; n--) {
+      double val;
+      if (!fp->DeSerialize(&val)) {
+        return false;
+      }
+      scales_.push_back(val / INT8_MAX);
+    }
+#else
+    scales_.resize(size);
+    if (!fp->DeSerialize(&scales_[0], size)) {
+      return false;
+    }
+    for (auto &scale : scales_) {
+      scale /= INT8_MAX;
+    }
+#endif
+    if (IntSimdMatrix::intSimdMatrix) {
+      int32_t rounded_num_out;
+      IntSimdMatrix::intSimdMatrix->Init(wi_, shaped_w_, rounded_num_out);
+      scales_.resize(rounded_num_out);
+    }
+  } else {
+    if (!tesseract::DeSerialize(fp, wf_)) {
+      return false;
+    }
+    if (training) {
+      InitBackward();
+      if (!tesseract::DeSerialize(fp, updates_)) {
+        return false;
+      }
+      if (use_adam_) {
+        if (!tesseract::DeSerialize(fp, dw_sq_sum_)) {
+          return false;
+        }
+      }
+    }
+  }
+  return true;
+}
+
+===== END OF CONTEXT FOR E3968 =====
+
+===== FUNCTION E1128 =====
+   1| void Lz4Decoder::decompress() {
+   2|     // The message is never on buffer boundaries.
+   3|     if (m_decompressed.size() - m_decompressed_pos < m_decompressed_size) {
+   4|         m_decompressed_pos = 0;
+   5|     }
+   6| 
+   7|     if (m_decompressed_size > m_decompressed.size() - m_decompressed_pos) {
+   8|         throw std::runtime_error("LZ4 Decoder: invalid decompressed size");
+   9|     }
+  10| 
+  11|     int res = LZ4_decompress_safe_continue(
+  12|         m_decoder.get(),
+  13|         reinterpret_cast<char *>(m_compressed.data()),
+  14|         reinterpret_cast<char *>(m_decompressed.data()) + m_decompressed_pos,
+  15|         m_compressed_size,
+  16|         m_decompressed_size
+  17|     );
+  18| 
+  19|     if (res < 0) {
+  20|         throw std::runtime_error("LZ4 Decoder: decompression failed");
+  21|     }
+  22| 
+  23|     if (static_cast<size_t>(res) != m_decompressed_size) {
+  24|         // this shouldn't happen, but it is not error
+  25|         m_decompressed_size = res;
+  26|     }
+  27| 
+  28|     // Copy the decompressed data into the decode buffer
+  29|     m_decoded.read_from(
+  30|         m_decompressed.data(),
+  31|         m_decompressed.size(),
+  32|         m_decompressed_size,
+  33|         m_decompressed_pos
+  34|     );
+  35| 
+  36|     m_decompressed_pos += m_decompressed_size;
+  37|     if (m_decompressed_pos >= m_decompressed.size()) {
+  38|         m_decompressed_pos -= m_decompressed.size();
+  39|     }
+  40| 
+  41|     m_compressed.clear();
+  42|     m_compressed_size = 0;
+  43| }
+===== END OF E1128 =====
+===== CONTEXT FOR E1128 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function Lz4Decoder::Lz4Decoder() (referenced by the target function) ---- */
+Lz4Decoder::Lz4Decoder(int fd) :
+    m_fd(fd),
+    m_decoded(),
+    m_decoder(LZ4_createStreamDecode()),
+    m_decompressed(),
+    m_decompressed_pos(0),
+    m_compressed(),
+    m_compressed_size(0),
+    m_decompressed_size(0)
+{
+    if (!m_decoder) {
+        throw std::runtime_error("LZ4 Decoder: Failed to create stream decoder");
+    }
+}
+
+/* ---- same file: function Lz4Decoder::decode() (referenced by the target function) ---- */
+DecodeBuffer &Lz4Decoder::decode() {
+    while (!m_decoded.enough_data()) {
+        // Read the header.
+        if (!read_header()) {
+            // There is not enough data to read the whole header.
+            break;
+        }
+
+        // Read the body of the message.
+        if (!read_body()) {
+            // There is not enough data to read the whole body.
+            break;
+        }
+
+        // Decompress the readed message and add it to the decode buffer.
+        decompress();
+    }
+
+    if (m_decoded.is_eof_reached() && m_compressed.size() != 0) {
+        throw std::runtime_error("Incomplete compressed message received");
+    }
+
+    return m_decoded;
+}
+
+===== END OF CONTEXT FOR E1128 =====
+
+===== FUNCTION E6092 =====
+    1| int
+    2| globus_gss_assist_token_get_fd(
+    3|     void *                              arg,
+    4|     void **                             bufp,
+    5|     size_t *                            sizep)
+    6| {
+    7|     unsigned char                       int_buf[5];
+    8|     unsigned char *                     pp;
+    9|     unsigned char *                     bp = NULL;
+   10|     int                                 bsize;
+   11|     int                                 dsize;
+   12|     int                                 size;
+   13|     void *                              cp;
+   14|     FILE *                              fd;
+   15|     int                                 bytesread;
+   16|     int                                 return_value = 0;
+   17|     static char *                       _function_name_ =
+   18|         "globus_gss_assist_token_get_fd";
+   19|     GLOBUS_I_GSI_GSS_ASSIST_DEBUG_ENTER;
+   20| 
+   21|     fd = (FILE *) arg;
+   22|     if ((bytesread = fread(int_buf, 1, 4, fd)) != 4)
+   23|     {
+   24|         fprintf(stderr,_GASL("Failed reading length %d\n"),bytesread);
+   25|         return_value = GLOBUS_GSS_ASSIST_TOKEN_EOF;
+   26|         goto exit;
+   27|     }
+   28| 
+   29|     GLOBUS_I_GSI_GSS_ASSIST_DEBUG_FPRINTF(
+   30|         4, (globus_i_gsi_gss_assist_debug_fstream,
+   31|             _GASL("token read:%2.2x%2.2x%2.2x%2.2x\n"),
+   32|             int_buf[0], int_buf[1], int_buf[2], int_buf[3]));
+   33| 
+   34|     /*
+   35|      * Check if we are receiving an SSL/TLS token directly.
+   36|      * SSL/TLS tokens will start with a flag byte in the twenties
+   37|      * followed by major version and minor version:
+   38|      * SSLv2 (2,0), SSLv3 (3,0), TLSv1.0 (3,1), TLSv1.1 (3,2), TLSv1.2 (3,3)
+   39|      * TLSv1.3 also uses (3,3) for compatibility reasons.
+   40|      * Also check for an SSLv2 backward-compatible hello token:
+   41|      * (high bit set in byte 0, byte 2 is 1).
+   42|      */
+   43| 
+   44|     if (((int_buf[0] >= 20) && (int_buf[0] <= 26)
+   45|          && ((int_buf[1] == 3)
+   46|              || (int_buf[1] == 2 && int_buf[2] == 0)))
+   47|         || ((int_buf[0] & 0x80) && int_buf[2] == 1))
+   48|     {
+   49|         /* Looks like an SSL token - read rest of length */
+   50| 
+   51|         if (fread(&int_buf[4], 1, 1, fd) != 1)
+   52|         {
+   53|             GLOBUS_I_GSI_GSS_ASSIST_DEBUG_FPRINTF(
+   54|                 3, (globus_i_gsi_gss_assist_debug_fstream,
+   55|                     "%s", _GASL("FAILED READING EXTRA BYTE\n")));
+   56|             return_value = GLOBUS_GSS_ASSIST_TOKEN_EOF;
+   57|             goto exit;
+   58|         }
+   59| 
+   60|         GLOBUS_I_GSI_GSS_ASSIST_DEBUG_FPRINTF(
+   61|             4, (globus_i_gsi_gss_assist_debug_fstream,
+   62|                 _GASL("reading SSL token %.2x%.2x%.2x%.2x%.2x\n"),
+   63|                 int_buf[0], int_buf[1], int_buf[2], int_buf[3], int_buf[4]));
+   64| 
+   65|         if ((int_buf[0] & 0x80) && int_buf[2] == 1)
+   66|         {
+   67|             /* Looks like an SSLv2 backward-compatible hello token.
+   68|              * Length is the following 2 bytes in header.
+   69|              * We read in 5 bytes, 2 length bytes and 3 extra,
+   70|              * so we only need the next (dsize - 3) bytes.
+   71|              */
+   72|             dsize = ( (((unsigned int) (int_buf[0] & 0x7f)) << 8)
+   73|                     |  ((unsigned int) int_buf[1]) ) - 3;
+   74|         }
+   75|         else
+   76|         {
+   77|             dsize = ( (((unsigned int) int_buf[3]) << 8)
+   78|                     |  ((unsigned int) int_buf[4]) );
+   79|         }
+   80| 
+   81|         /* If we are using the Globus GSSAPI, with
+   82|          * international version, we may be using the
+   83|          * "26" type, where the length is really the hash
+   84|          * length, and there is a hash, 8 byte seq and
+   85|          * 4 byte data length following. We need to get
+   86|          * these as well.
+   87|          */
+   88| 
+   89|         if (int_buf[0] == 26)
+   90|         {
+   91|             bsize = dsize + 12;  /* MD, seq, data-length */
+   92|             bp = (void *)malloc(bsize);
+   93|             if (!bp)
+   94|             {
+   95|                 return_value = GLOBUS_GSS_ASSIST_TOKEN_ERR_MALLOC;
+   96|                 goto exit;
+   97|             }
+   98|             if (fread(bp, 1, bsize, fd) != bsize)
+   99|             {
+  100|                 return_value = GLOBUS_GSS_ASSIST_TOKEN_EOF;
+  101|                 goto exit;
+  102|             }
+  103|             dsize = ( (((unsigned int) bp[bsize-4]) << 24)
+  104|                     | (((unsigned int) bp[bsize-3]) << 16)
+  105|                     | (((unsigned int) bp[bsize-2]) << 8)
+  106|                     |  ((unsigned int) bp[bsize-1]) );
+  107| 
+  108|             size = bsize + dsize + 5;
+  109|         }
+  110|         else
+  111|         {
+  112|             size = dsize + 5;
+  113|         }
+  114|         cp = (void *)malloc(size);
+  115|         if (!cp)
+  116|         {
+  117|             return_value = GLOBUS_GSS_ASSIST_TOKEN_ERR_MALLOC;
+  118|             goto exit;
+  119|         }
+  120| 
+  121|         /* reassemble token header from in_buf and bp */
+  122| 
+  123|         pp = cp;
+  124|         memcpy(pp, int_buf, 5);
+  125|         pp += 5;
+  126|         if (bp)
+  127|         {
+  128|             memcpy(pp, bp, bsize);
+  129|             pp += bsize;
+  130|             free(bp);
+  131|             bp = NULL;
+  132|         }
+  133|         if ((bytesread = fread(pp, 1, dsize, fd)) != dsize)
+  134|         {
+  135|             GLOBUS_I_GSI_GSS_ASSIST_DEBUG_FPRINTF(
+  136|                 3, (globus_i_gsi_gss_assist_debug_fstream,
+  137|                     _GASL("READ SHORT: %d, %d\n"), dsize, bytesread));
+  138|             return_value = GLOBUS_GSS_ASSIST_TOKEN_EOF;
+  139|             goto exit;
+  140|         }
+  141|     }
+  142|     else
+  143|     {
+  144|         size = ( (((unsigned int) int_buf[0]) << 24)
+  145|                | (((unsigned int) int_buf[1]) << 16)
+  146|                | (((unsigned int) int_buf[2]) << 8)
+  147|                |  ((unsigned int) int_buf[3]) );
+  148| 
+  149|         if (size > (1 << 24) || size < 0)  /* size may be garbage */
+  150|         {
+  151|             return_value = GLOBUS_GSS_ASSIST_TOKEN_ERR_BAD_SIZE;
+  152|             goto exit;
+  153|         }
+  154| 
+  155|         cp = (void *)malloc(size);
+  156|         if (!cp)
+  157|         {
+  158|             return_value = GLOBUS_GSS_ASSIST_TOKEN_ERR_MALLOC;
+  159|             goto exit;
+  160|         }
+  161| 
+  162|         if ((bytesread = fread(cp, 1, size, fd)) != size)
+  163|         {
+  164|             GLOBUS_I_GSI_GSS_ASSIST_DEBUG_FPRINTF(
+  165|                 3, (globus_i_gsi_gss_assist_debug_fstream,
+  166|                     _GASL("read short: %d, %d\n"), size, bytesread));
+  167|             return_value = GLOBUS_GSS_ASSIST_TOKEN_EOF;
+  168|             goto exit;
+  169|         }
+  170|     }
+  171| 
+  172|     *bufp = cp;
+  173|     *sizep = size;
+  174| 
+  175|  exit:
+  176| 
+  177|     GLOBUS_I_GSI_GSS_ASSIST_DEBUG_EXIT;
+  178|     return return_value;
+  179| }
+===== END OF E6092 =====
+===== CONTEXT FOR E6092 (other code from the same source file; reference only, no verdict on it) =====
+/* no related code was found in the same file */
+===== END OF CONTEXT FOR E6092 =====
+
+===== FUNCTION E8368 =====
+    1| static void ReadPSInfo(const ImageInfo *image_info,Image *image,PSInfo *ps_info,
+    2|   ExceptionInfo *exception)
+    3| {
+    4| #define BeginDocument  "BeginDocument:"
+    5| #define EndDocument  "EndDocument:"
+    6| #define PostscriptLevel  "PS-"
+    7| #define ImageData  "ImageData:"
+    8| #define DocumentProcessColors  "DocumentProcessColors:"
+    9| #define CMYKCustomColor  "CMYKCustomColor:"
+   10| #define CMYKProcessColor  "CMYKProcessColor:"
+   11| #define DocumentCustomColors  "DocumentCustomColors:"
+   12| #define SpotColor  "+ "
+   13| #define BoundingBox  "BoundingBox:"
+   14| #define DocumentMedia  "DocumentMedia:"
+   15| #define HiResBoundingBox  "HiResBoundingBox:"
+   16| #define PageBoundingBox  "PageBoundingBox:"
+   17| #define PageMedia  "PageMedia:"
+   18| #define ICCProfile "BeginICCProfile:"
+   19| #define PhotoshopProfile  "BeginPhotoshop:"
+   20| 
+   21|   char
+   22|     version[MagickPathExtent];
+   23| 
+   24|   int
+   25|     c;
+   26| 
+   27|   MagickBooleanType
+   28|     new_line,
+   29|     skip,
+   30|     spot_color;
+   31| 
+   32|   MagickByteBuffer
+   33|     buffer;
+   34| 
+   35|   char
+   36|     *p;
+   37| 
+   38|   ssize_t
+   39|     i;
+   40| 
+   41|   SegmentInfo
+   42|     bounds;
+   43| 
+   44|   size_t
+   45|     length;
+   46| 
+   47|   ssize_t
+   48|     count,
+   49|     priority;
+   50| 
+   51|   short int
+   52|     hex_digits[256];
+   53| 
+   54|   unsigned long
+   55|     spotcolor;
+   56| 
+   57|   (void) memset(&bounds,0,sizeof(bounds));
+   58|   (void) memset(ps_info,0,sizeof(*ps_info));
+   59|   ps_info->cmyk=image_info->colorspace == CMYKColorspace ? MagickTrue :
+   60|     MagickFalse;
+   61|   /*
+   62|     Initialize hex values.
+   63|   */
+   64|   (void) memset(hex_digits,0,sizeof(hex_digits));
+   65|   hex_digits[(int) '0']=0;
+   66|   hex_digits[(int) '1']=1;
+   67|   hex_digits[(int) '2']=2;
+   68|   hex_digits[(int) '3']=3;
+   69|   hex_digits[(int) '4']=4;
+   70|   hex_digits[(int) '5']=5;
+   71|   hex_digits[(int) '6']=6;
+   72|   hex_digits[(int) '7']=7;
+   73|   hex_digits[(int) '8']=8;
+   74|   hex_digits[(int) '9']=9;
+   75|   hex_digits[(int) 'a']=10;
+   76|   hex_digits[(int) 'b']=11;
+   77|   hex_digits[(int) 'c']=12;
+   78|   hex_digits[(int) 'd']=13;
+   79|   hex_digits[(int) 'e']=14;
+   80|   hex_digits[(int) 'f']=15;
+   81|   hex_digits[(int) 'A']=10;
+   82|   hex_digits[(int) 'B']=11;
+   83|   hex_digits[(int) 'C']=12;
+   84|   hex_digits[(int) 'D']=13;
+   85|   hex_digits[(int) 'E']=14;
+   86|   hex_digits[(int) 'F']=15;
+   87|   priority=0;
+   88|   *version='\0';
+   89|   spotcolor=0;
+   90|   skip=MagickFalse;
+   91|   new_line=MagickTrue;
+   92|   (void) memset(&buffer,0,sizeof(buffer));
+   93|   buffer.image=image;
+   94|   for (c=ReadMagickByteBuffer(&buffer); c != EOF; c=ReadMagickByteBuffer(&buffer))
+   95|   {
+   96|     switch(c)
+   97|     {
+   98|       case '<':
+   99|       {
+  100|         ReadGhostScriptXMPProfile(&buffer,&ps_info->xmp_profile,exception);
+  101|         continue;
+  102|       }
+  103|       case '\n':
+  104|       case '\r':
+  105|         new_line=MagickTrue;
+  106|         continue;
+  107|       case '%':
+  108|       {
+  109|         if (new_line == MagickFalse)
+  110|           continue;
+  111|         new_line=MagickFalse;
+  112|         c=ReadMagickByteBuffer(&buffer);
+  113|         if ((c == '%') || (c == '!'))
+  114|           break;
+  115|         if (c == 'B')
+  116|           {
+  117|             buffer.offset--;
+  118|             break;
+  119|           }
+  120|         continue;
+  121|       }
+  122|       default:
+  123|         continue;
+  124|     }
+  125|     /*
+  126|       Skip %%BeginDocument thru %%EndDocument.
+  127|     */
+  128|     if (CompareMagickByteBuffer(&buffer,BeginDocument,strlen(BeginDocument)) != MagickFalse)
+  129|       skip=MagickTrue;
+  130|     if (CompareMagickByteBuffer(&buffer,EndDocument,strlen(EndDocument)) != MagickFalse)
+  131|       skip=MagickFalse;
+  132|     if (skip != MagickFalse)
+  133|       continue;
+  134|     if ((*version == '\0') &&
+  135|         (CompareMagickByteBuffer(&buffer,PostscriptLevel,strlen(PostscriptLevel)) != MagickFalse))
+  136|       {
+  137|         i=0;
+  138|         for (c=ReadMagickByteBuffer(&buffer); c != EOF; c=ReadMagickByteBuffer(&buffer))
+  139|         {
+  140|           if ((c == '\r') || (c == '\n') ||
+  141|               ((i+1) == (ssize_t) sizeof(version)))
+  142|             {
+  143|               new_line=MagickTrue;
+  144|               break;
+  145|             }
+  146|           version[i++]=(char) c;
+  147|         }
+  148|         version[i]='\0';
+  149|       }
+  150|     if (CompareMagickByteBuffer(&buffer,ImageData,strlen(ImageData)) != MagickFalse)
+  151|       {
+  152|         p=GetMagickByteBufferDatum(&buffer);
+  153|         (void) MagickSscanf(p,ImageData " %lu %lu",&ps_info->columns,&ps_info->rows);
+  154|       }
+  155|     /*
+  156|       Is this a CMYK document?
+  157|     */
+  158|     length=strlen(DocumentProcessColors);
+  159|     if (CompareMagickByteBuffer(&buffer,DocumentProcessColors,length) != MagickFalse)
+  160|       {
+  161|         p=GetMagickByteBufferDatum(&buffer);
+  162|         if ((StringLocateSubstring(p,"Cyan") != (char *) NULL) ||
+  163|             (StringLocateSubstring(p,"Magenta") != (char *) NULL) ||
+  164|             (StringLocateSubstring(p,"Yellow") != (char *) NULL))
+  165|           ps_info->cmyk=MagickTrue;
+  166|       }
+  167|     if (CompareMagickByteBuffer(&buffer,CMYKCustomColor,strlen(CMYKCustomColor)) != MagickFalse)
+  168|       ps_info->cmyk=MagickTrue;
+  169|     if (CompareMagickByteBuffer(&buffer,CMYKProcessColor,strlen(CMYKProcessColor)) != MagickFalse)
+  170|       ps_info->cmyk=MagickTrue;
+  171|     spot_color=MagickFalse;
+  172|     length=strlen(DocumentCustomColors);
+  173|     if (CompareMagickByteBuffer(&buffer,DocumentCustomColors,length) != MagickFalse)
+  174|       {
+  175|         spot_color=MagickTrue;
+  176|         SkipMagickByteBuffer(&buffer,length+1);
+  177|       }
+  178|     if (spot_color == MagickFalse)
+  179|       {
+  180|         length=strlen(CMYKCustomColor);
+  181|         if (CompareMagickByteBuffer(&buffer,CMYKCustomColor,length) != MagickFalse)
+  182|           {
+  183|             spot_color=MagickTrue;
+  184|             SkipMagickByteBuffer(&buffer,length+1);
+  185|           }
+  186|       }
+  187|     if (spot_color == MagickFalse)
+  188|       {
+  189|         length=strlen(SpotColor);
+  190|         if (CompareMagickByteBuffer(&buffer,SpotColor,length) != MagickFalse)
+  191|           {
+  192|             spot_color=MagickTrue;
+  193|             SkipMagickByteBuffer(&buffer,length+1);
+  194|           }
+  195|       }
+  196|     if (spot_color != MagickFalse)
+  197|       {
+  198|         char
+  199|           name[MagickPathExtent],
+  200|           property[MagickPathExtent],
+  201|           *value;
+  202| 
+  203|         /*
+  204|           Note spot names.
+  205|         */
+  206|         (void) FormatLocaleString(property,MagickPathExtent,
+  207|           "pdf:SpotColor-%.17g",(double) spotcolor++);
+  208|         i=0;
+  209|         for (c=PeekMagickByteBuffer(&buffer); c != EOF; c=PeekMagickByteBuffer(&buffer))
+  210|         {
+  211|           if ((c == '\r') || (c == '\n') || ((i+1) == MagickPathExtent))
+  212|             {
+  213|               new_line=MagickTrue;
+  214|               break;
+  215|             }
+  216|           name[i++]=(char) ReadMagickByteBuffer(&buffer);
+  217|         }
+  218|         name[i]='\0';
+  219|         value=ConstantString(name);
+  220|         (void) StripMagickString(value);
+  221|         if (*value != '\0')
+  222|           (void) SetImageProperty(image,property,value,exception);
+  223|         value=DestroyString(value);
+  224|         continue;
+  225|       }
+  226|     if ((ps_info->icc_profile == (StringInfo *) NULL) &&
+  227|         (CompareMagickByteBuffer(&buffer,ICCProfile,strlen(ICCProfile)) != MagickFalse))
+  228|       {
+  229|         unsigned char
+  230|           *datum;
+  231| 
+  232|         /*
+  233|           Read ICC profile.
+  234|         */
+  235|         if (SkipMagickByteBufferUntilNewline(&buffer) != MagickFalse)
+  236|           {
+  237|             ps_info->icc_profile=AcquireProfileStringInfo("icc",
+  238|               MagickPathExtent,exception);
+  239|             if (ps_info->icc_profile != (StringInfo*) NULL)
+  240|               {
+  241|                 datum=GetStringInfoDatum(ps_info->icc_profile);
+  242|                 for (i=0; (c=ProfileInteger(&buffer,hex_digits)) != EOF; i++)
+  243|                 {
+  244|                   if (i >= (ssize_t) GetStringInfoLength(ps_info->icc_profile))
+  245|                     {
+  246|                       SetStringInfoLength(ps_info->icc_profile,(size_t) i << 1);
+  247|                       datum=GetStringInfoDatum(ps_info->icc_profile);
+  248|                     }
+  249|                   datum[i]=(unsigned char) c;
+  250|                 }
+  251|                 SetStringInfoLength(ps_info->icc_profile,(size_t) i);
+  252|               }
+  253|           }
+  254|         continue;
+  255|       }
+  256|     if ((ps_info->photoshop_profile == (StringInfo *) NULL) &&
+  257|         (CompareMagickByteBuffer(&buffer,PhotoshopProfile,strlen(PhotoshopProfile)) != MagickFalse))
+  258|       {
+  259|         unsigned long
+  260|           extent;
+  261| 
+  262|         unsigned char
+  263|           *q;
+  264| 
+  265|         /*
+  266|           Read Photoshop profile.
+  267|         */
+  268|         p=GetMagickByteBufferDatum(&buffer);
+  269|         extent=0;
+  270|         count=(ssize_t) MagickSscanf(p,PhotoshopProfile " %lu",&extent);
+  271|         if ((count != 1) || (extent == 0))
+  272|           continue;
+  273|         if ((MagickSizeType) extent > GetBlobSize(image))
+  274|           continue;
+  275|         length=(size_t) extent;
+  276|         if (SkipMagickByteBufferUntilNewline(&buffer) != MagickFalse)
+  277|           {
+  278|             ps_info->photoshop_profile=AcquireProfileStringInfo("8bim",
+  279|               length+1U,exception);
+  280|             if (ps_info->photoshop_profile != (StringInfo*) NULL)
+  281|               {
+  282|                 q=GetStringInfoDatum(ps_info->photoshop_profile);
+  283|                 while (extent > 0)
+  284|                 {
+  285|                   c=ProfileInteger(&buffer,hex_digits);
+  286|                   if (c == EOF)
+  287|                     break;
+  288|                   *q++=(unsigned char) c;
+  289|                   extent-=MagickMin(extent,1);
+  290|                 }
+  291|                 SetStringInfoLength(ps_info->photoshop_profile,length);
+  292|               }
+  293|           }
+  294|         continue;
+  295|       }
+  296|     if (image_info->page != (char *) NULL)
+  297|       continue;
+  298|     /*
+  299|       Note region defined by bounding box.
+  300|     */
+  301|     count=0;
+  302|     i=0;
+  303|     if (CompareMagickByteBuffer(&buffer,BoundingBox,strlen(BoundingBox)) != MagickFalse)
+  304|       {
+  305|         p=GetMagickByteBufferDatum(&buffer);
+  306|         count=(ssize_t) MagickSscanf(p,BoundingBox " %lf %lf %lf %lf",
+  307|           &bounds.x1,&bounds.y1,&bounds.x2,&bounds.y2);
+  308|         i=2;
+  309|       }
+  310|     if (CompareMagickByteBuffer(&buffer,DocumentMedia,strlen(DocumentMedia)) != MagickFalse)
+  311|       {
+  312|         p=GetMagickByteBufferDatum(&buffer);
+  313|         count=(ssize_t) MagickSscanf(p,DocumentMedia " %lf %lf %lf %lf",
+  314|           &bounds.x1,&bounds.y1,&bounds.x2,&bounds.y2);
+  315|         i=1;
+  316|       }
+  317|     if (CompareMagickByteBuffer(&buffer,HiResBoundingBox,strlen(HiResBoundingBox)) != MagickFalse)
+  318|       {
+  319|         p=GetMagickByteBufferDatum(&buffer);
+  320|         count=(ssize_t) MagickSscanf(p,HiResBoundingBox " %lf %lf %lf %lf",
+  321|           &bounds.x1,&bounds.y1,&bounds.x2,&bounds.y2);
+  322|         i=3;
+  323|       }
+  324|     if (CompareMagickByteBuffer(&buffer,PageBoundingBox,strlen(PageBoundingBox)) != MagickFalse)
+  325|       {
+  326|         p=GetMagickByteBufferDatum(&buffer);
+  327|         count=(ssize_t) MagickSscanf(p,PageBoundingBox " %lf %lf %lf %lf",
+  328|           &bounds.x1,&bounds.y1,&bounds.x2,&bounds.y2);
+  329|         i=1;
+  330|       }
+  331|     if (CompareMagickByteBuffer(&buffer,PageMedia,strlen(PageMedia)) != MagickFalse)
+  332|       {
+  333|         p=GetMagickByteBufferDatum(&buffer);
+  334|         count=(ssize_t) MagickSscanf(p,PageMedia " %lf %lf %lf %lf",
+  335|           &bounds.x1,&bounds.y1,&bounds.x2,&bounds.y2);
+  336|         i=1;
+  337|       }
+  338|     if ((count != 4) || (i < (ssize_t) priority))
+  339|       continue;
+  340|     if ((fabs(bounds.x2-bounds.x1) <= fabs(ps_info->bounds.x2-ps_info->bounds.x1)) ||
+  341|         (fabs(bounds.y2-bounds.y1) <= fabs(ps_info->bounds.y2-ps_info->bounds.y1)))
+  342|       if (i ==  (ssize_t) priority)
+  343|         continue;
+  344|     ps_info->bounds=bounds;
+  345|     priority=i;
+  346|   }
+  347|   if (version[0] != '\0')
+  348|     (void) SetImageProperty(image,"ps:Level",version,exception);
+  349| }
+===== END OF E8368 =====
+===== CONTEXT FOR E8368 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function ProfileInteger() (referenced by the target function) ---- */
+
+/*
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%                                                                             %
+%                                                                             %
+%                                                                             %
+%   R e a d P S I m a g e                                                     %
+%                                                                             %
+%                                                                             %
+%                                                                             %
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%
+%  ReadPSImage() reads a Postscript image file and returns it.  It allocates
+%  the memory necessary for the new Image structure and returns a pointer
+%  to the new image.
+%
+%  The format of the ReadPSImage method is:
+%
+%      Image *ReadPSImage(const ImageInfo *image_info,ExceptionInfo *exception)
+%
+%  A description of each parameter follows:
+%
+%    o image_info: the image info.
+%
+%    o exception: return any errors or warnings in this structure.
+%
+*/
+
+static inline int ProfileInteger(MagickByteBuffer *buffer,short int *hex_digits)
+{
+  int
+    c,
+    l,
+    value;
+
+  ssize_t
+    i;
+
+  l=0;
+  value=0;
+  for (i=0; i < 2; )
+  {
+    c=ReadMagickByteBuffer(buffer);
+    if ((c == EOF) || ((c == '%') && (l == '%')))
+      {
+        value=(-1);
+        break;
+      }
+    l=c;
+    c&=0xff;
+    if (isxdigit(c) == MagickFalse)
+      continue;
+    value=(int) ((size_t) value << 4)+hex_digits[c];
+    i++;
+  }
+  return(value);
+}
+
+/* ---- same file: function ReadPSImage() (it references the target function) ---- */
+static Image *ReadPSImage(const ImageInfo *image_info,ExceptionInfo *exception)
+{
+  char
+    command[MagickPathExtent],
+    *density,
+    filename[MagickPathExtent],
+    input_filename[MagickPathExtent],
+    message[MagickPathExtent],
+    *options,
+    postscript_filename[MagickPathExtent];
+
+  const char
+    *option;
+
+  const DelegateInfo
+    *delegate_info;
+
+  GeometryInfo
+    geometry_info;
+
+  Image
+    *image,
+    *next,
+    *postscript_image;
+
+  ImageInfo
+    *read_info;
+
+  int
+    file;
+
+  MagickBooleanType
+    crop,
+    fitPage,
+    status;
+
+  MagickStatusType
+    flags;
+
+  PointInfo
+    delta,
+    resolution;
+
+  PSInfo
+    info;
+
+  RectangleInfo
+    page;
+
+  ssize_t
+    count,
+    i;
+
+  unsigned long
+    scene;
+
+  /*
+    Open image file.
+  */
+  assert(image_info != (const ImageInfo *) NULL);
+	/* ... rest of this item omitted for length ... */
+
+===== END OF CONTEXT FOR E8368 =====
+
+===== FUNCTION E4042 =====
+    1| static css_error mq_parse_media_query(lwc_string **strings,
+    2| 		const parserutils_vector *vector, int32_t *ctx,
+    3| 		css_mq_query **query)
+    4| {
+    5| 	const css_token *token;
+    6| 	bool match, is_condition = false;
+    7| 	css_mq_query *result;
+    8| 	css_error error;
+    9| 
+   10| 	/* <media-query> = <media-condition>
+   11| 	 *               | [ not | only ]? <media-type> [ and <media-condition-without-or> ]?
+   12| 	 * <media-type> = <ident> (except "not", "and", "or", "only")
+   13| 	 */
+   14| 
+   15| 	// LPAREN -> media-condition
+   16| 	//    not LPAREN -> media-condition
+   17| 
+   18| 	consumeWhitespace(vector, ctx);
+   19| 
+   20| 	token = parserutils_vector_peek(vector, *ctx);
+   21| 	if (tokenIsChar(token, '(')) {
+   22| 		is_condition = true;
+   23| 	} else if (token->type == CSS_TOKEN_IDENT &&
+   24| 			lwc_string_caseless_isequal(token->idata,
+   25| 				strings[NOT], &match) == lwc_error_ok &&
+   26| 				match) {
+   27| 		int32_t old_ctx = *ctx;
+   28| 
+   29| 		parserutils_vector_iterate(vector, ctx);
+   30| 		consumeWhitespace(vector, ctx);
+   31| 
+   32| 		token = parserutils_vector_peek(vector, *ctx);
+   33| 		if (tokenIsChar(token, '(')) {
+   34| 			is_condition = true;
+   35| 		}
+   36| 
+   37| 		*ctx = old_ctx;
+   38| 	}
+   39| 
+   40| 	result = malloc(sizeof(*result));
+   41| 	if (result == NULL) {
+   42| 		return CSS_NOMEM;
+   43| 	}
+   44| 	memset(result, 0, sizeof(*result));
+   45| 
+   46| 	if (is_condition) {
+   47| 		/* media-condition */
+   48| 		error = mq_parse_condition(strings, vector, ctx, true,
+   49| 				&result->cond);
+   50| 		if (error != CSS_OK) {
+   51| 			free(result);
+   52| 			return error;
+   53| 		}
+   54| 
+   55| 		result->type = CSS_MEDIA_ALL;
+   56| 		goto finished;
+   57| 	}
+   58| 
+   59| 	token = parserutils_vector_iterate(vector, ctx);
+   60| 	if (token == NULL || token->type != CSS_TOKEN_IDENT) {
+   61| 		free(result);
+   62| 		return CSS_INVALID;
+   63| 	}
+   64| 
+   65| 	if (lwc_string_caseless_isequal(token->idata,
+   66| 			strings[NOT], &match) == lwc_error_ok && match) {
+   67| 		result->negate_type = 1;
+   68| 		consumeWhitespace(vector, ctx);
+   69| 		token = parserutils_vector_iterate(vector, ctx);
+   70| 	} else if (lwc_string_caseless_isequal(token->idata,
+   71| 			strings[ONLY], &match) == lwc_error_ok && match) {
+   72| 		consumeWhitespace(vector, ctx);
+   73| 		token = parserutils_vector_iterate(vector, ctx);
+   74| 	}
+   75| 
+   76| 	if (token == NULL || token->type != CSS_TOKEN_IDENT) {
+   77| 		free(result);
+   78| 		return CSS_INVALID;
+   79| 	}
+   80| 
+   81| 	error = mq_parse_type(strings, token->idata, &result->type);
+   82| 	if (error != CSS_OK) {
+   83| 		free(result);
+   84| 		return error;
+   85| 	}
+   86| 
+   87| 	consumeWhitespace(vector, ctx);
+   88| 
+   89| 	token = parserutils_vector_iterate(vector, ctx);
+   90| 	if (token != NULL) {
+   91| 		if (token->type != CSS_TOKEN_IDENT ||
+   92| 				lwc_string_caseless_isequal(token->idata,
+   93| 					strings[AND], &match) != lwc_error_ok ||
+   94| 				match == false) {
+   95| 			free(result);
+   96| 			return CSS_INVALID;
+   97| 		}
+   98| 
+   99| 		consumeWhitespace(vector, ctx);
+  100| 
+  101| 		error = mq_parse_condition(strings, vector, ctx, false,
+  102| 				&result->cond);
+  103| 		if (error != CSS_OK) {
+  104| 			free(result);
+  105| 			return error;
+  106| 		}
+  107| 	}
+  108| 
+  109| finished:
+  110| 	*query = result;
+  111| 	return CSS_OK;
+  112| }
+===== END OF E4042 =====
+===== CONTEXT FOR E4042 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function mq_parse_type() (referenced by the target function) ---- */
+static css_error mq_parse_type(lwc_string **strings, lwc_string *type,
+		uint64_t *result)
+{
+	bool match;
+	css_error error = CSS_OK;
+
+	if (type == NULL) {
+		*result = CSS_MEDIA_ALL;
+	} else if (lwc_string_caseless_isequal(
+			type, strings[AURAL],
+			&match) == lwc_error_ok && match) {
+		*result = CSS_MEDIA_AURAL;
+	} else if (lwc_string_caseless_isequal(
+			type, strings[BRAILLE],
+			&match) == lwc_error_ok && match) {
+		*result = CSS_MEDIA_BRAILLE;
+	} else if (lwc_string_caseless_isequal(
+			type, strings[EMBOSSED],
+			&match) == lwc_error_ok && match) {
+		*result = CSS_MEDIA_EMBOSSED;
+	} else if (lwc_string_caseless_isequal(
+			type, strings[HANDHELD],
+			&match) == lwc_error_ok && match) {
+		*result = CSS_MEDIA_HANDHELD;
+	} else if (lwc_string_caseless_isequal(
+			type, strings[PRINT],
+			&match) == lwc_error_ok && match) {
+		*result = CSS_MEDIA_PRINT;
+	} else if (lwc_string_caseless_isequal(
+			type, strings[PROJECTION],
+			&match) == lwc_error_ok && match) {
+		*result = CSS_MEDIA_PROJECTION;
+	} else if (lwc_string_caseless_isequal(
+			type, strings[SCREEN],
+			&match) == lwc_error_ok && match) {
+		*result = CSS_MEDIA_SCREEN;
+	} else if (lwc_string_caseless_isequal(
+			type, strings[SPEECH],
+			&match) == lwc_error_ok && match) {
+		*result =  CSS_MEDIA_SPEECH;
+	} else if (lwc_string_caseless_isequal(
+			type, strings[TTY],
+			&match) == lwc_error_ok && match) {
+		*result = CSS_MEDIA_TTY;
+	} else if (lwc_string_caseless_isequal(
+			type, strings[TV],
+			&match) == lwc_error_ok && match) {
+		*result = CSS_MEDIA_TV;
+	} else if (lwc_string_caseless_isequal(
+			type, strings[ALL],
+			&match) == lwc_error_ok && match) {
+		*result = CSS_MEDIA_ALL;
+	} else if (lwc_string_caseless_isequal(
+			type, strings[NOT],
+			&match) == lwc_error_ok && match) {
+		error = CSS_INVALID;
+	} else if (lwc_string_caseless_isequal(
+			type, strings[AND],
+			&match) == lwc_error_ok && match) {
+		error = CSS_INVALID;
+	} else if (lwc_string_caseless_isequal(
+			type, strings[OR],
+			&match) == lwc_error_ok && match) {
+		error = CSS_INVALID;
+	} else if (lwc_string_caseless_isequal(
+			type, strings[ONLY],
+			&match) == lwc_error_ok && match) {
+		error = CSS_INVALID;
+	} else {
+		/* Unknown type: same as not matching */
+		*result = 0;
+	}
+
+	return error;
+}
+
+/* ---- same file: function mq_parse_condition() (referenced by the target function) ---- */
+static css_error mq_parse_condition(lwc_string **strings,
+		const parserutils_vector *vector, int32_t *ctx,
+		bool permit_or, css_mq_cond **cond)
+{
+	const css_token *token;
+	bool match = false;
+	int op = 0; /* Will be AND | OR once we've had one */
+	css_mq_cond_or_feature *cond_or_feature, **parts;
+	css_mq_cond *result;
+	css_error error;
+
+	/* <media-condition> = <media-not> | <media-in-parens> [ <media-and>* | <media-or>* ]
+	 * <media-condition-without-or> = <media-not> | <media-in-parens> <media-and>*
+	 * <media-not> = not <media-in-parens>
+	 * <media-and> = and <media-in-parens>
+	 * <media-or> = or <media-in-parens>
+	 */
+
+	token = parserutils_vector_peek(vector, *ctx);
+	if (token == NULL ||
+			(tokenIsChar(token, '(') == false &&
+			token->type != CSS_TOKEN_IDENT &&
+			lwc_string_caseless_isequal(token->idata,
+				strings[NOT], &match) != lwc_error_ok &&
+			match == false)) {
+		return CSS_INVALID;
+	}
+
+	result = malloc(sizeof(*result));
+	if (result == NULL) {
+		return CSS_NOMEM;
+	}
+	memset(result, 0, sizeof(*result));
+
+	if (tokenIsChar(token, '(') == false) {
+		/* Must be "not" */
+		parserutils_vector_iterate(vector, ctx);
+		consumeWhitespace(vector, ctx);
+
+		error = mq_parse_media_in_parens(strings,
+				vector, ctx, &cond_or_feature);
+		if (error != CSS_OK) {
+			css__mq_cond_destroy(result);
+			return CSS_INVALID;
+		}
+
+		result->negate = 1;
+		result->parts = malloc(sizeof(*result->parts));
+		if (result->parts == NULL) {
+			css__mq_cond_or_feature_destroy(cond_or_feature);
+			css__mq_cond_destroy(result);
+			return CSS_NOMEM;
+		}
+		result->nparts = 1;
+		result->parts[0] = cond_or_feature;
+
+		*cond = result;
+
+		return CSS_OK;
+	}
+
+	/* FOLLOW(media-condition) := RPAREN | COMMA | EOF */
+	while (token != NULL && tokenIsChar(token, ')') == false &&
+			tokenIsChar(token, ',') == false) {
+		error = mq_parse_media_in_parens(strings, vector, ctx,
+				&cond_or_feature);
+		if (error != CSS_OK) {
+			css__mq_cond_destroy(result);
+			return CSS_INVALID;
+		}
+
+		parts = realloc(result->parts,
+				(result->nparts+1)*sizeof(*result->parts));
+		if (parts == NULL) {
+			css__mq_cond_or_feature_destroy(cond_or_feature);
+			css__mq_cond_destroy(result);
+			return CSS_NOMEM;
+		}
+		parts[result->nparts] = cond_or_feature;
+		result->parts = parts;
+	/* ... rest of this item omitted for length ... */
+
+/* ---- same file: function css__mq_parse_media_list() (it references the target function) ---- */
+css_error css__mq_parse_media_list(lwc_string **strings,
+		const parserutils_vector *vector, int32_t *ctx,
+		css_mq_query **media)
+{
+	css_mq_query *result = NULL, *last = NULL;
+	const css_token *token;
+	css_error error;
+
+	/* <media-query-list> = <media-query> [ COMMA <media-query> ]* */
+
+	/* if {[(, push }]) to stack
+	 * if func, push ) to stack
+	 * on error, scan forward until stack is empty (or EOF), popping matching tokens off stack
+	 * if stack is empty, the next input token must be comma or EOF
+	 * if comma, consume, and start again from the next input token
+	 */
+
+	token = parserutils_vector_peek(vector, *ctx);
+	while (token != NULL) {
+		css_mq_query *query = NULL;
+
+		error = mq_parse_media_query(strings, vector, ctx, &query);
+		if (error == CSS_INVALID) {
+			error = css__mq_parse__create_not_all(&query);
+		}
+
+		if (error != CSS_OK) {
+			css__mq_query_destroy(result);
+			return error;
+		}
+
+		if (result == NULL) {
+			result = last = query;
+		} else {
+			assert(last != NULL);
+			last->next = query;
+			last = query;
+		}
+
+		consumeWhitespace(vector, ctx);
+
+		token = parserutils_vector_iterate(vector, ctx);
+		if (token != NULL && tokenIsChar(token, ',') == false) {
+			/* Give up */
+			break;
+		}
+	}
+
+	*media = result;
+
+	return CSS_OK;
+}
+
+===== END OF CONTEXT FOR E4042 =====
+
+===== FUNCTION E7295 =====
+    1| static void gf_rtp_parse_ttxt(GF_RTPDepacketizer *rtp, GF_RTPHeader *hdr, u8 *payload, u32 size)
+    2| {
+    3| 	Bool is_utf_16;
+    4| 	u32 type, ttu_len, duration, ts, sidx, txt_size;
+    5| 	u32 nb_frag, cur_frag;
+    6| 	u64 pay_start;
+    7| 	GF_BitStream *bs;
+    8| 
+    9| 	ts = hdr->TimeStamp;
+   10| 
+   11| 	bs = gf_bs_new(payload, size, GF_BITSTREAM_READ);
+   12| 	while (gf_bs_available(bs)) {
+   13| 		pay_start = gf_bs_get_position(bs);
+   14| 		is_utf_16 = (Bool)gf_bs_read_int(bs, 1);
+   15| 		gf_bs_read_int(bs, 4);
+   16| 		type = gf_bs_read_int(bs, 3);
+   17| 		ttu_len = gf_bs_read_u16(bs);
+   18| 		if (ttu_len<2) break;
+   19| 
+   20| 		if (type==1) {
+   21| 			/*flush any existing packet*/
+   22| 			gf_rtp_ttxt_flush(rtp, (u32) rtp->sl_hdr.compositionTimeStamp);
+   23| 
+   24| 			/*bad ttu(1)*/
+   25| 			if (ttu_len<8) break;
+   26| 			rtp->sl_hdr.compositionTimeStamp = ts;
+   27| 			rtp->sl_hdr.compositionTimeStampFlag = 1;
+   28| 			rtp->sl_hdr.accessUnitStartFlag = 1;
+   29| 			rtp->sl_hdr.accessUnitEndFlag = 1;
+   30| 			rtp->sl_hdr.randomAccessPointFlag = 1;
+   31| 			gf_bs_read_u8(bs);
+   32| 			rtp->sl_hdr.au_duration = gf_bs_read_u24(bs);
+   33| 			rtp->on_sl_packet(rtp->udta, payload + pay_start, ttu_len + 1, &rtp->sl_hdr, GF_OK);
+   34| 			gf_bs_skip_bytes(bs, ttu_len - 6);
+   35| 			ts += rtp->sl_hdr.au_duration;
+   36| 		}
+   37| 		/*text segment*/
+   38| 		else if (type==2) {
+   39| 			/*TS changed, flush packet*/
+   40| 			if (rtp->sl_hdr.compositionTimeStamp < ts) {
+   41| 				gf_rtp_ttxt_flush(rtp, (u32) rtp->sl_hdr.compositionTimeStamp);
+   42| 			}
+   43| 			if (ttu_len<9) break;
+   44| 			rtp->sl_hdr.compositionTimeStamp = ts;
+   45| 			rtp->sl_hdr.idleFlag = is_utf_16;
+   46| 			nb_frag = gf_bs_read_int(bs, 4);
+   47| 			cur_frag = gf_bs_read_int(bs, 4);
+   48| 			duration = gf_bs_read_u24(bs);
+   49| 			sidx = gf_bs_read_u8(bs);
+   50| 			gf_bs_read_u16(bs);/*complete text sample size, ignored*/
+   51| 			txt_size = size - 10;
+   52| 
+   53| 			/*init - 3GPP/MPEG-4 splitting is IMHO stupid:
+   54| 				- nb frag & cur frags are not needed: rtp reordering insures packet are in order, and
+   55| 			!!!we assume fragments are sent in order!!!
+   56| 				- any other TTU suffices to indicate end of text string (modifiers or != RTP TS)
+   57| 				- replacing these 8bits field with a 16 bit absolute character offset would add error recovery
+   58| 			*/
+   59| 			if (!rtp->nb_txt_frag) {
+   60| 				rtp->nb_txt_frag = nb_frag;
+   61| 				rtp->cur_txt_frag = 0;
+   62| 				rtp->sidx = sidx;
+   63| 			}
+   64| 			/*flush prev if any mismatch*/
+   65| 			if ((nb_frag != rtp->nb_txt_frag) || (rtp->cur_txt_frag > cur_frag)) {
+   66| 				gf_rtp_ttxt_flush(rtp, (u32) rtp->sl_hdr.compositionTimeStamp);
+   67| 				rtp->nb_txt_frag = nb_frag;
+   68| 				rtp->sidx = sidx;
+   69| 			}
+   70| 			if (!rtp->inter_bs) rtp->inter_bs = gf_bs_new(NULL, 0, GF_BITSTREAM_WRITE);
+   71| 
+   72| 			/*we don't reorder - RTP reordering is done at lower level, if this is out of order too bad*/
+   73| 			rtp->cur_txt_frag = cur_frag;
+   74| 			gf_bs_write_data(rtp->inter_bs, payload+10, txt_size);
+   75| 			gf_bs_skip_bytes(bs, txt_size);
+   76| 
+   77| 			rtp->sl_hdr.au_duration = duration;
+   78| 			/*done*/
+   79| 			if (hdr->Marker) {
+   80| 				gf_assert(gf_bs_get_position(rtp->inter_bs) < 1<<7);
+   81| 				rtp->txt_len = (u8) gf_bs_get_position(rtp->inter_bs);
+   82| 				gf_rtp_ttxt_flush(rtp, ts);
+   83| 			}
+   84| 		} else if ((type==3) || (type==4)) {
+   85| 			if (!rtp->inter_bs) rtp->inter_bs = gf_bs_new(NULL, 0, GF_BITSTREAM_WRITE);
+   86| 			/*first modifier, store effective written text*/
+   87| 			if (type==3) {
+   88| 				gf_assert(gf_bs_get_position(rtp->inter_bs) < 1<<7);
+   89| 				rtp->txt_len = (u8) gf_bs_get_position(rtp->inter_bs);
+   90| 			}
+   91| 			if (ttu_len<6) break;
+   92| 
+   93| 			nb_frag = gf_bs_read_int(bs, 4);
+   94| 			if (!rtp->nb_mod_frag) rtp->nb_mod_frag = nb_frag;
+   95| 			else if (rtp->nb_mod_frag != nb_frag) {
+   96| 				gf_rtp_ttxt_flush(rtp, (u32) rtp->sl_hdr.compositionTimeStamp);
+   97| 				rtp->nb_mod_frag = nb_frag;
+   98| 			}
+   99| 			gf_bs_read_int(bs, 4);  /*cur_frag, ignore*/
+  100| 			rtp->sl_hdr.au_duration = gf_bs_read_u24(bs);
+  101| 			gf_bs_write_data(rtp->inter_bs, payload+7, ttu_len-6);
+  102| 			gf_bs_skip_bytes(bs, ttu_len-6);
+  103| 
+  104| 			/*done*/
+  105| 			if (hdr->Marker) gf_rtp_ttxt_flush(rtp, ts);
+  106| 		}
+  107| 	}
+  108| 	gf_bs_del(bs);
+  109| }
+===== END OF E7295 =====
+===== CONTEXT FOR E7295 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function gf_rtp_ttxt_flush() (referenced by the target function) ---- */
+static void gf_rtp_ttxt_flush(GF_RTPDepacketizer *rtp, u32 ts)
+{
+	GF_BitStream *bs;
+	u8 *data;
+	u32 data_size;
+	if (!rtp->inter_bs) return;
+
+	rtp->sl_hdr.compositionTimeStamp = ts;
+	rtp->sl_hdr.compositionTimeStampFlag = 1;
+	rtp->sl_hdr.accessUnitStartFlag = 1;
+	rtp->sl_hdr.accessUnitEndFlag = 0;
+	rtp->sl_hdr.randomAccessPointFlag = 1;
+
+	bs = gf_bs_new(NULL, 0, GF_BITSTREAM_WRITE);
+	gf_bs_write_int(bs, rtp->sl_hdr.idleFlag, 1);
+	rtp->sl_hdr.idleFlag = 0;
+	gf_bs_write_int(bs, 0, 4);
+	gf_bs_write_int(bs, 1, 3);
+	gf_bs_write_u16(bs, 8 + (u16) gf_bs_get_position(rtp->inter_bs));
+	gf_bs_write_u8(bs, rtp->sidx);
+	gf_bs_write_u24(bs, rtp->sl_hdr.au_duration);
+	gf_bs_write_u16(bs, rtp->txt_len);
+	gf_bs_get_content(bs, &data, &data_size);
+	gf_bs_del(bs);
+
+	rtp->on_sl_packet(rtp->udta, data, data_size, &rtp->sl_hdr, GF_OK);
+	gf_free(data);
+	rtp->sl_hdr.accessUnitStartFlag = 0;
+	rtp->sl_hdr.accessUnitEndFlag = 1;
+	gf_bs_get_content(rtp->inter_bs, &data, &data_size);
+	rtp->on_sl_packet(rtp->udta, data, data_size, &rtp->sl_hdr, GF_OK);
+	gf_free(data);
+
+	gf_bs_del(rtp->inter_bs);
+	rtp->inter_bs = NULL;
+	rtp->nb_txt_frag = rtp->cur_txt_frag = rtp->sidx = rtp->txt_len = rtp->nb_mod_frag = 0;
+}
+
+/* ---- same file: function gf_rtp_payt_setup() (it references the target function) ---- */
+static GF_Err gf_rtp_payt_setup(GF_RTPDepacketizer *rtp, GF_RTPMap *map, GF_SDPMedia *media)
+{
+	u32 i, j;
+	GF_SDP_FMTP *fmtp;
+
+	/*reset sl map*/
+	memset(&rtp->sl_map, 0, sizeof(GP_RTPSLMap));
+
+	if (map && !stricmp(map->payload_name, "enc-mpeg4-generic")) rtp->flags |= GF_RTP_HAS_ISMACRYP;
+
+
+	/*then process all FMTPs*/
+	if (media) {
+		i=0;
+		while ((fmtp = (GF_SDP_FMTP*)gf_list_enum(media->FMTP, &i))) {
+			GF_X_Attribute *att;
+			//we work with only one PayloadType for now
+			if (map && (fmtp->PayloadType != map->PayloadType)) continue;
+			j=0;
+			while ((att = (GF_X_Attribute *)gf_list_enum(fmtp->Attributes, &j))) {
+				payt_set_param(rtp, att->Name, att->Value);
+			}
+		}
+	}
+
+	switch (rtp->payt) {
+#ifndef GPAC_DISABLE_AV_PARSERS
+	case GF_RTP_PAYT_LATM:
+	{
+		u32 AudioMuxVersion, AllStreamsSameTime, numSubFrames, numPrograms, numLayers, ch_cfg;
+		GF_M4ADecSpecInfo cfg;
+		char *latm_dsi = rtp->sl_map.config;
+		GF_BitStream *bs = gf_bs_new(latm_dsi, rtp->sl_map.configSize, GF_BITSTREAM_READ);
+		AudioMuxVersion = gf_bs_read_int(bs, 1);
+		AllStreamsSameTime = gf_bs_read_int(bs, 1);
+		numSubFrames = gf_bs_read_int(bs, 6);
+		numPrograms = gf_bs_read_int(bs, 4);
+		numLayers = gf_bs_read_int(bs, 3);
+
+		if (AudioMuxVersion || !AllStreamsSameTime || numSubFrames || numPrograms || numLayers) {
+			gf_bs_del(bs);
+			return GF_NOT_SUPPORTED;
+		}
+		memset(&cfg, 0, sizeof(cfg));
+		cfg.base_object_type = gf_bs_read_int(bs, 5);
+		cfg.base_sr_index = gf_bs_read_int(bs, 4);
+		if (cfg.base_sr_index == 0x0F) {
+			cfg.base_sr = gf_bs_read_int(bs, 24);
+		} else {
+			cfg.base_sr = GF_M4ASampleRates[cfg.base_sr_index];
+		}
+		ch_cfg = gf_bs_read_int(bs, 4);
+		if (cfg.base_object_type==5 || cfg.base_object_type==29) {
+			if (cfg.base_object_type==29) {
+				cfg.has_ps = 1;
+				cfg.nb_chan = 1;
+			}
+			cfg.has_sbr = 1;
+			cfg.sbr_sr_index = gf_bs_read_int(bs, 4);
+			if (cfg.sbr_sr_index == 0x0F) {
+	/* ... rest of this item omitted for length ... */
+
+===== END OF CONTEXT FOR E7295 =====
+
+===== FUNCTION E3666 =====
+   1| bool socket_t::impl::rdma_recv(void * data, size_t size) {
+   2|     rdma_conn * c = rdma.get();
+   3|     uint8_t * dst = (uint8_t *)data;
+   4|     size_t rem = size;
+   5|     while (rem > 0) {
+   6|         struct ibv_wc wc;
+   7|         if (!rdma_poll(c->rcq, &wc)) return false;
+   8| 
+   9|         int slot = (int)wc.wr_id;
+  10|         size_t got = wc.byte_len;
+  11|         if (got > rem) {
+  12|             LOG_ERROR("RDMA recv overrun: got=%zu rem=%zu\n", got, rem);
+  13|             c->post_rx(slot);
+  14|             return false;
+  15|         }
+  16|         memcpy(dst, c->rx_slot(slot), got);
+  17| 
+  18|         if (!c->post_rx(slot)) return false;
+  19| 
+  20|         dst += got;
+  21|         rem -= got;
+  22|     }
+  23|     return true;
+  24| }
+===== END OF E3666 =====
+===== CONTEXT FOR E3666 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function socket_t::socket_t() (referenced by the target function) ---- */
+socket_t::socket_t(std::unique_ptr<impl> p) : pimpl(std::move(p)) {}
+
+/* ---- same file: function socket_t::impl::rdma_poll() (referenced by the target function) ---- */
+bool socket_t::impl::rdma_poll(struct ibv_cq * cq, struct ibv_wc * wc) {
+    rdma_conn * c = rdma.get();
+    bool armed = false;
+    for (uint64_t s = 1; ; s++) {
+        int n = ibv_poll_cq(cq, 1, wc);
+        if (n > 0) {
+            c->last_active = std::chrono::steady_clock::now();
+            if (wc->status != IBV_WC_SUCCESS) {
+                LOG_ERROR("RDMA CQ wc error: status=%d (%s) vendor_err=0x%x\n",
+                    wc->status, ibv_wc_status_str(wc->status), wc->vendor_err);
+            }
+            return wc->status == IBV_WC_SUCCESS;
+        }
+        if (n < 0) return false;
+        if (armed) {
+            // armed and still empty: sleep until the next completion
+            if (!rdma_wait_event()) {
+                return false;
+            }
+            armed = false;
+            continue;
+        }
+        // spin while the connection is busy, arm the CQ once it has been idle for RDMA_SPIN_TIME
+        // a completion that arrives before arming raises no event, so poll once more after arming
+        if (c->ch && (s & 0x3FF) == 0 && std::chrono::steady_clock::now() - c->last_active > RDMA_SPIN_TIME) {
+            if (ibv_req_notify_cq(cq, 0) != 0) {
+                return false;
+            }
+            armed = true;
+            continue;
+        }
+        if ((s & 0xFFFFF) == 0) {
+            if (tcp_peer_closed()) {
+                return false;
+            }
+        }
+    }
+}
+
+/* ---- same file: definition referenced by the target function ---- */
+struct rdma_conn {
+    struct ibv_context * ctx = nullptr;
+    struct ibv_pd * pd  = nullptr;
+    struct ibv_cq * scq = nullptr;   // send completions
+    struct ibv_cq * rcq = nullptr;   // recv completions
+    struct ibv_qp * qp  = nullptr;
+    struct ibv_comp_channel * ch = nullptr; // CQ events, so an idle connection can sleep instead of spinning
+
+/* ---- same file: definition referenced by the target function ---- */
+#  ifdef GGML_RPC_RDMA_APPLE
+    std::unique_ptr<apple_rdma> rdma;
+#  else
+    bool rdma_probe();
+    bool rdma_send(const void * data, size_t size);
+    bool rdma_recv(void * data, size_t size);
+    bool tcp_peer_closed();
+    bool rdma_activate(uint32_t remote_qpn, uint32_t remote_psn, const uint8_t * remote_gid);
+    bool rdma_poll(struct ibv_cq * cq, struct ibv_wc * wc);
+    bool rdma_wait_event();
+
+/* ---- same file: function socket_t::impl::recv_data() (it references the target function) ---- */
+bool socket_t::impl::recv_data(void * data, size_t size) {
+    LOG_DBG3("[%s] transport: %s, size: %s\n", __func__, use_rdma ? "RDMA" : "TCP", rpc_log_format_size(size).c_str());
+#ifdef GGML_RPC_RDMA_APPLE
+    if (use_rdma) {
+        return rdma->recv(data, size);
+    }
+#elif defined(GGML_RPC_RDMA)
+    if (use_rdma) {
+        return rdma_recv(data, size);
+    }
+#endif
+    size_t bytes_recv = 0;
+    while (bytes_recv < size) {
+        size_t size_to_recv = std::min(size - bytes_recv, MAX_CHUNK_SIZE);
+        ssize_t n = recv(fd, (char *)data + bytes_recv, size_to_recv, 0);
+        if (n < 0) {
+            LOG_ERROR("recv failed (bytes_recv=%zu, size_to_recv=%zu)\n",
+                           bytes_recv, size_to_recv);
+            return false;
+        }
+        if (n == 0) {
+            LOG_WARN("recv returned 0 (peer closed?)\n");
+            return false;
+        }
+        bytes_recv += (size_t)n;
+    }
+    return true;
+}
+
+===== END OF CONTEXT FOR E3666 =====
+
+===== FUNCTION E2840 =====
+   1| int sqlite3WalReadFrame(
+   2|   Wal *pWal,                      /* WAL handle */
+   3|   u32 iRead,                      /* Frame to read */
+   4|   int nOut,                       /* Size of buffer pOut in bytes */
+   5|   u8 *pOut                        /* Buffer to write page data to */
+   6| ){
+   7|   int sz;
+   8|   i64 iOffset;
+   9|   sz = pWal->hdr.szPage;
+  10|   sz = (sz&0xfe00) + ((sz&0x0001)<<16);
+  11|   testcase( sz<=32768 );
+  12|   testcase( sz>=65536 );
+  13|   iOffset = walFrameOffset(iRead, sz) + WAL_FRAME_HDRSIZE;
+  14|   /* testcase( IS_BIG_INT(iOffset) ); // requires a 4GiB WAL */
+  15|   return sqlite3OsRead(pWal->pWalFd, pOut, (nOut>sz ? sz : nOut), iOffset);
+  16| }
+===== END OF E2840 =====
+===== CONTEXT FOR E2840 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: definition referenced by the target function ---- */
+/* Size of header before each frame in wal */
+#define WAL_FRAME_HDRSIZE 24
+
+/* ---- same file: definition referenced by the target function ---- */
+/*
+** Return the offset of frame iFrame in the write-ahead log file,
+** assuming a database page size of szPage bytes. The offset returned
+** is to the start of the write-ahead log frame-header.
+*/
+#define walFrameOffset(iFrame, szPage) (                               \
+  WAL_HDRSIZE + ((iFrame)-1)*(i64)((szPage)+WAL_FRAME_HDRSIZE)         \
+)
+
+===== END OF CONTEXT FOR E2840 =====
+
+END OF BATCH e7_post_ctx_B06

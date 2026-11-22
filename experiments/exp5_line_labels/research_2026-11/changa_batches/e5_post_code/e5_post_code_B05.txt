@@ -1,0 +1,845 @@
+BATCH e5_post_code_B05: 9 functions. IDs in order: A5420, A6295, A8387, A8609, A8981, A9906, A1451, A7948, A8652
+
+===== FUNCTION A5420 =====
+   1| static int sun4i_gpadc_probe(struct platform_device *pdev)
+   2| {
+   3| 	struct sun4i_gpadc_iio *info;
+   4| 	struct iio_dev *indio_dev;
+   5| 	int ret;
+   6| 
+   7| 	indio_dev = devm_iio_device_alloc(&pdev->dev, sizeof(*info));
+   8| 	if (!indio_dev)
+   9| 		return -ENOMEM;
+  10| 
+  11| 	info = iio_priv(indio_dev);
+  12| 	platform_set_drvdata(pdev, indio_dev);
+  13| 
+  14| 	mutex_init(&info->mutex);
+  15| 	info->indio_dev = indio_dev;
+  16| 	init_completion(&info->completion);
+  17| 	indio_dev->name = dev_name(&pdev->dev);
+  18| 	indio_dev->info = &sun4i_gpadc_iio_info;
+  19| 	indio_dev->modes = INDIO_DIRECT_MODE;
+  20| 
+  21| 	if (pdev->dev.of_node)
+  22| 		ret = sun4i_gpadc_probe_dt(pdev, indio_dev);
+  23| 	else
+  24| 		ret = sun4i_gpadc_probe_mfd(pdev, indio_dev);
+  25| 
+  26| 	if (ret)
+  27| 		return ret;
+  28| 
+  29| 	pm_runtime_set_autosuspend_delay(&pdev->dev,
+  30| 					 SUN4I_GPADC_AUTOSUSPEND_DELAY);
+  31| 	pm_runtime_use_autosuspend(&pdev->dev);
+  32| 	pm_runtime_set_suspended(&pdev->dev);
+  33| 	pm_runtime_enable(&pdev->dev);
+  34| 
+  35| 	if (IS_ENABLED(CONFIG_THERMAL_OF)) {
+  36| 		info->tzd = devm_thermal_of_zone_register(info->sensor_device,
+  37| 							  0, info,
+  38| 							  &sun4i_ts_tz_ops);
+  39| 		/*
+  40| 		 * Do not fail driver probing when failing to register in
+  41| 		 * thermal because no thermal DT node is found.
+  42| 		 */
+  43| 		if (IS_ERR(info->tzd) && PTR_ERR(info->tzd) != -ENODEV) {
+  44| 			ret = dev_err_probe(&pdev->dev,
+  45| 					    PTR_ERR(info->tzd),
+  46| 					    "could not register thermal sensor\n");
+  47| 			goto err_map;
+  48| 		}
+  49| 	}
+  50| 
+  51| 	ret = devm_iio_device_register(&pdev->dev, indio_dev);
+  52| 	if (ret < 0) {
+  53| 		dev_err(&pdev->dev, "could not register the device\n");
+  54| 		goto err_map;
+  55| 	}
+  56| 
+  57| 	return 0;
+  58| 
+  59| err_map:
+  60| 	if (!info->no_irq && IS_ENABLED(CONFIG_THERMAL_OF))
+  61| 		iio_map_array_unregister(indio_dev);
+  62| 
+  63| 	pm_runtime_disable(&pdev->dev);
+  64| 
+  65| 	return ret;
+  66| }
+===== END OF A5420 =====
+
+===== FUNCTION A6295 =====
+    1| static int smb3_simple_fallocate_range(unsigned int xid,
+    2| 				       struct cifs_tcon *tcon,
+    3| 				       struct cifsFileInfo *cfile,
+    4| 				       loff_t off, loff_t len)
+    5| {
+    6| 	struct file_allocated_range_buffer in_data, *out_data = NULL, *tmp_data;
+    7| 	struct inode *inode = d_inode(cfile->dentry);
+    8| 	u32 out_data_len;
+    9| 	char *buf = NULL;
+   10| 	u64 range_start, range_len, range_end;
+   11| 	loff_t l;
+   12| 	int rc;
+   13| 
+   14| 	buf = kvzalloc(min_t(loff_t, len, SMB2_MAX_BUFFER_SIZE), GFP_KERNEL);
+   15| 	if (!buf) {
+   16| 		rc = -ENOMEM;
+   17| 		goto out;
+   18| 	}
+   19| 
+   20| 	if (off >= i_size_read(inode)) {
+   21| 		rc = smb3_simple_fallocate_write_range(xid, tcon, cfile,
+   22| 						       off, len, buf);
+   23| 		goto out;
+   24| 	}
+   25| 
+   26| 	filemap_invalidate_lock(inode->i_mapping);
+   27| 
+   28| 	/*
+   29| 	 * Flush and commit the data to the server, otherwise
+   30| 	 * FSCTL_QUERY_ALLOCATED_RANGES might report recently written data as
+   31| 	 * unallocated holes on Windows Servers, and the loop below would
+   32| 	 * then zero-fill them and corrupt the file.
+   33| 	 */
+   34| 	rc = filemap_write_and_wait_range(inode->i_mapping, off,
+   35| 					  off + len - 1);
+   36| 	if (rc)
+   37| 		goto out_unlock;
+   38| 	netfs_wait_for_outstanding_io(inode);
+   39| 	rc = SMB2_flush(xid, tcon, cfile->fid.persistent_fid,
+   40| 			cfile->fid.volatile_fid);
+   41| 	if (rc)
+   42| 		goto out_unlock;
+   43| 
+   44| 	in_data.file_offset = cpu_to_le64(off);
+   45| 	in_data.length = cpu_to_le64(len);
+   46| 	rc = SMB2_ioctl(xid, tcon, cfile->fid.persistent_fid,
+   47| 			cfile->fid.volatile_fid,
+   48| 			FSCTL_QUERY_ALLOCATED_RANGES,
+   49| 			(char *)&in_data, sizeof(in_data),
+   50| 			1024 * sizeof(struct file_allocated_range_buffer),
+   51| 			(char **)&out_data, &out_data_len);
+   52| 	if (rc)
+   53| 		goto out_unlock;
+   54| 
+   55| 	tmp_data = out_data;
+   56| 	while (len) {
+   57| 		/*
+   58| 		 * The rest of the region is unmapped so write it all.
+   59| 		 */
+   60| 		if (out_data_len == 0) {
+   61| 			rc = smb3_simple_fallocate_write_range(xid, tcon,
+   62| 					       cfile, off, len, buf);
+   63| 			goto out_unlock;
+   64| 		}
+   65| 
+   66| 		if (out_data_len < sizeof(struct file_allocated_range_buffer)) {
+   67| 			rc = -EINVAL;
+   68| 			goto out_unlock;
+   69| 		}
+   70| 
+   71| 		range_start = le64_to_cpu(tmp_data->file_offset);
+   72| 		range_len = le64_to_cpu(tmp_data->length);
+   73| 		if (check_add_overflow(range_start, range_len, &range_end) ||
+   74| 		    range_end > S64_MAX) {
+   75| 			rc = -EINVAL;
+   76| 			goto out_unlock;
+   77| 		}
+   78| 
+   79| 		if (off < range_start) {
+   80| 			/*
+   81| 			 * We are at a hole. Write until the end of the region
+   82| 			 * or until the next allocated data,
+   83| 			 * whichever comes next.
+   84| 			 */
+   85| 			l = range_start - off;
+   86| 			if (len < l)
+   87| 				l = len;
+   88| 			rc = smb3_simple_fallocate_write_range(xid, tcon,
+   89| 					       cfile, off, l, buf);
+   90| 			if (rc)
+   91| 				goto out_unlock;
+   92| 			off = off + l;
+   93| 			len = len - l;
+   94| 			if (len == 0)
+   95| 				goto out_unlock;
+   96| 		}
+   97| 		/*
+   98| 		 * We are at a section of allocated data, just skip forward
+   99| 		 * until the end of the data or the end of the region
+  100| 		 * we are supposed to fallocate, whichever comes first.
+  101| 		 */
+  102| 		if (off < range_end) {
+  103| 			l = range_end - off;
+  104| 			if (len < l)
+  105| 				l = len;
+  106| 			off += l;
+  107| 			len -= l;
+  108| 		}
+  109| 
+  110| 		tmp_data = &tmp_data[1];
+  111| 		out_data_len -= sizeof(struct file_allocated_range_buffer);
+  112| 	}
+  113| 
+  114|  out_unlock:
+  115| 	filemap_invalidate_unlock(inode->i_mapping);
+  116|  out:
+  117| 	kfree(out_data);
+  118| 	kvfree(buf);
+  119| 	return rc;
+  120| }
+===== END OF A6295 =====
+
+===== FUNCTION A8387 =====
+    1| struct nvmet_ctrl *nvmet_alloc_ctrl(struct nvmet_alloc_ctrl_args *args)
+    2| {
+    3| 	struct nvmet_subsys *subsys;
+    4| 	struct nvmet_ctrl *ctrl;
+    5| 	u32 kato = args->kato;
+    6| 	u8 dhchap_status;
+    7| 	int ret;
+    8| 
+    9| 	args->status = NVME_SC_CONNECT_INVALID_PARAM | NVME_STATUS_DNR;
+   10| 	subsys = nvmet_find_get_subsys(args->port, args->subsysnqn);
+   11| 	if (!subsys) {
+   12| 		pr_warn("connect request for invalid subsystem %s!\n",
+   13| 			args->subsysnqn);
+   14| 		args->result = IPO_IATTR_CONNECT_DATA(subsysnqn);
+   15| 		args->error_loc = offsetof(struct nvme_common_command, dptr);
+   16| 		return NULL;
+   17| 	}
+   18| 
+   19| 	down_read(&nvmet_config_sem);
+   20| 	if (!nvmet_host_allowed(subsys, args->hostnqn)) {
+   21| 		pr_info("connect by host %s for subsystem %s not allowed\n",
+   22| 			args->hostnqn, args->subsysnqn);
+   23| 		args->result = IPO_IATTR_CONNECT_DATA(hostnqn);
+   24| 		up_read(&nvmet_config_sem);
+   25| 		args->status = NVME_SC_CONNECT_INVALID_HOST | NVME_STATUS_DNR;
+   26| 		args->error_loc = offsetof(struct nvme_common_command, dptr);
+   27| 		goto out_put_subsystem;
+   28| 	}
+   29| 	up_read(&nvmet_config_sem);
+   30| 
+   31| 	args->status = NVME_SC_INTERNAL;
+   32| 	ctrl = kzalloc_obj(*ctrl);
+   33| 	if (!ctrl)
+   34| 		goto out_put_subsystem;
+   35| 	mutex_init(&ctrl->lock);
+   36| 
+   37| 	ctrl->port = args->port;
+   38| 	ctrl->ops = args->ops;
+   39| 
+   40| #ifdef CONFIG_NVME_TARGET_PASSTHRU
+   41| 	/* By default, set loop targets to clear IDS by default */
+   42| 	if (ctrl->port->disc_addr.trtype == NVMF_TRTYPE_LOOP)
+   43| 		subsys->clear_ids = 1;
+   44| #endif
+   45| 
+   46| 	INIT_WORK(&ctrl->async_event_work, nvmet_async_event_work);
+   47| 	INIT_LIST_HEAD(&ctrl->async_events);
+   48| 	INIT_RADIX_TREE(&ctrl->p2p_ns_map, GFP_KERNEL);
+   49| 	INIT_WORK(&ctrl->fatal_err_work, nvmet_fatal_error_handler);
+   50| 	INIT_DELAYED_WORK(&ctrl->ka_work, nvmet_keep_alive_timer);
+   51| 
+   52| 	memcpy(ctrl->hostnqn, args->hostnqn, NVMF_NQN_SIZE);
+   53| 
+   54| 	kref_init(&ctrl->ref);
+   55| 	ctrl->subsys = subsys;
+   56| 	ctrl->pi_support = ctrl->port->pi_enable && ctrl->subsys->pi_support;
+   57| 	nvmet_init_cap(ctrl);
+   58| 	WRITE_ONCE(ctrl->aen_enabled, NVMET_AEN_CFG_OPTIONAL);
+   59| 
+   60| 	ctrl->changed_ns_list = kmalloc_array(NVME_MAX_CHANGED_NAMESPACES,
+   61| 			sizeof(__le32), GFP_KERNEL);
+   62| 	if (!ctrl->changed_ns_list)
+   63| 		goto out_free_ctrl;
+   64| 
+   65| 	/*
+   66| 	 * Discovery controllers may use some arbitrary high value
+   67| 	 * in order to cleanup stale discovery sessions
+   68| 	 */
+   69| 	if (nvmet_is_disc_subsys(ctrl->subsys) && !kato)
+   70| 		kato = NVMET_DISC_KATO_MS;
+   71| 
+   72| 	/* keep-alive timeout in seconds */
+   73| 	ctrl->kato = DIV_ROUND_UP(kato, 1000);
+   74| 
+   75| 	ctrl->err_counter = 0;
+   76| 	spin_lock_init(&ctrl->error_lock);
+   77| 
+   78| 	down_read(&nvmet_config_sem);
+   79| 	mutex_lock(&subsys->lock);
+   80| 
+   81| 	ctrl->max_qid = subsys->max_qid;
+   82| 
+   83| 	ctrl->sqs = kzalloc_objs(struct nvmet_sq *, ctrl->max_qid + 1);
+   84| 	if (!ctrl->sqs)
+   85| 		goto out_free_changed_ns_list;
+   86| 
+   87| 	ctrl->cqs = kzalloc_objs(struct nvmet_cq *, ctrl->max_qid + 1);
+   88| 	if (!ctrl->cqs)
+   89| 		goto out_free_sqs;
+   90| 
+   91| 	ret = ida_alloc_range(&cntlid_ida,
+   92| 			     subsys->cntlid_min, subsys->cntlid_max,
+   93| 			     GFP_KERNEL);
+   94| 	if (ret < 0) {
+   95| 		args->status = NVME_SC_CONNECT_CTRL_BUSY | NVME_STATUS_DNR;
+   96| 		goto out_free_cqs;
+   97| 	}
+   98| 	ctrl->cntlid = ret;
+   99| 
+  100| 	ret = nvmet_ctrl_init_pr(ctrl);
+  101| 	if (ret)
+  102| 		goto init_pr_fail;
+  103| 	list_add_tail(&ctrl->subsys_entry, &subsys->ctrls);
+  104| 	nvmet_setup_p2p_ns_map(ctrl, args->p2p_client);
+  105| 	nvmet_debugfs_ctrl_setup(ctrl);
+  106| 	mutex_unlock(&subsys->lock);
+  107| 	up_read(&nvmet_config_sem);
+  108| 
+  109| 	nvmet_start_keep_alive_timer(ctrl);
+  110| 
+  111| 	if (args->hostid)
+  112| 		uuid_copy(&ctrl->hostid, args->hostid);
+  113| 
+  114| 	dhchap_status = nvmet_setup_auth(ctrl, args->sq, false);
+  115| 	if (dhchap_status) {
+  116| 		pr_err("Failed to setup authentication, dhchap status %u\n",
+  117| 		       dhchap_status);
+  118| 		nvmet_ctrl_put(ctrl);
+  119| 		if (dhchap_status == NVME_AUTH_DHCHAP_FAILURE_FAILED)
+  120| 			args->status =
+  121| 				NVME_SC_CONNECT_INVALID_HOST | NVME_STATUS_DNR;
+  122| 		else
+  123| 			args->status = NVME_SC_INTERNAL;
+  124| 		return NULL;
+  125| 	}
+  126| 
+  127| 	args->status = NVME_SC_SUCCESS;
+  128| 
+  129| 	pr_info("Created %s controller %d for subsystem %s for NQN %s%s%s%s.\n",
+  130| 		nvmet_is_disc_subsys(ctrl->subsys) ? "discovery" : "nvm",
+  131| 		ctrl->cntlid, ctrl->subsys->subsysnqn, ctrl->hostnqn,
+  132| 		ctrl->pi_support ? " T10-PI is enabled" : "",
+  133| 		nvmet_has_auth(ctrl, args->sq) ? " with DH-HMAC-CHAP" : "",
+  134| 		nvmet_queue_tls_keyid(args->sq) ? ", TLS" : "");
+  135| 
+  136| 	return ctrl;
+  137| 
+  138| init_pr_fail:
+  139| 	ida_free(&cntlid_ida, ctrl->cntlid);
+  140| out_free_cqs:
+  141| 	kfree(ctrl->cqs);
+  142| out_free_sqs:
+  143| 	kfree(ctrl->sqs);
+  144| out_free_changed_ns_list:
+  145| 	mutex_unlock(&subsys->lock);
+  146| 	up_read(&nvmet_config_sem);
+  147| 	kfree(ctrl->changed_ns_list);
+  148| out_free_ctrl:
+  149| 	kfree(ctrl);
+  150| out_put_subsystem:
+  151| 	nvmet_subsys_put(subsys);
+  152| 	return NULL;
+  153| }
+===== END OF A8387 =====
+
+===== FUNCTION A8609 =====
+   1| static void zap_huge_pmd_folio(struct mm_struct *mm, struct vm_area_struct *vma,
+   2| 		pmd_t pmdval, struct folio *folio, bool is_present)
+   3| {
+   4| 	const bool is_device_private = folio_is_device_private(folio);
+   5| 
+   6| 	if (folio_test_anon(folio)) {
+   7| 		add_mm_counter(mm, MM_ANONPAGES, -HPAGE_PMD_NR);
+   8| 	} else {
+   9| 		add_mm_counter(mm, mm_counter_file(folio),
+  10| 			       -HPAGE_PMD_NR);
+  11| 
+  12| 		if (is_present && pmd_dirty(pmdval))
+  13| 			folio_mark_dirty(folio);
+  14| 		if (is_present && pmd_young(pmdval) &&
+  15| 		    likely(vma_has_recency(vma)))
+  16| 			folio_mark_accessed(folio);
+  17| 	}
+  18| 
+  19| 	/*
+  20| 	 * Present and device private folios are rmappable. Remove the
+  21| 	 * rmap after transferring young+dirty to the folio.
+  22| 	 */
+  23| 	if (is_present || is_device_private)
+  24| 		folio_remove_rmap_pmd(folio, &folio->page, vma);
+  25| 
+  26| 	/* Device private folios are pinned. */
+  27| 	if (is_device_private)
+  28| 		folio_put(folio);
+  29| }
+===== END OF A8609 =====
+
+===== FUNCTION A8981 =====
+   1| int ovl_fileattr_set(const struct mnt_idmap *idmap,
+   2| 		     struct dentry *dentry, struct file_kattr *fa)
+   3| {
+   4| 	struct inode *inode = d_inode(dentry);
+   5| 	struct path upperpath;
+   6| 	unsigned int flags;
+   7| 	int err;
+   8| 
+   9| 	/*
+  10| 	 * Lookup refuses a directory that does not agree with the casefold
+  11| 	 * state of the mount. Only FS_IOC_SETFLAGS can ask for a change.
+  12| 	 */
+  13| 	if (S_ISDIR(inode->i_mode) && fa->flags_valid &&
+  14| 	    !!(fa->flags & FS_CASEFOLD_FL) != OVL_FS(inode->i_sb)->casefold)
+  15| 		return -EOPNOTSUPP;
+  16| 
+  17| 	err = ovl_copy_up(dentry);
+  18| 	if (!err) {
+  19| 		ovl_path_real(dentry, &upperpath);
+  20| 
+  21| 		err = ovl_want_write(dentry);
+  22| 		if (err)
+  23| 			goto out;
+  24| 
+  25| 		with_ovl_creds(inode->i_sb) {
+  26| 			/*
+  27| 			 * Store immutable/append-only flags in xattr and clear them
+  28| 			 * in upper fileattr (in case they were set by older kernel)
+  29| 			 * so children of "ovl-immutable" directories lower aliases of
+  30| 			 * "ovl-immutable" hardlinks could be copied up.
+  31| 			 * Clear xattr when flags are cleared.
+  32| 			 */
+  33| 			err = ovl_set_protattr(inode, upperpath.dentry, fa);
+  34| 			if (!err)
+  35| 				err = ovl_real_fileattr_set(&upperpath, fa);
+  36| 		}
+  37| 		ovl_drop_write(dentry);
+  38| 
+  39| 		/*
+  40| 		 * Merge real inode flags with inode flags read from
+  41| 		 * overlay.protattr xattr
+  42| 		 */
+  43| 		flags = ovl_inode_real(inode)->i_flags & OVL_COPY_I_FLAGS_MASK;
+  44| 
+  45| 		BUILD_BUG_ON(OVL_PROT_I_FLAGS_MASK & ~OVL_COPY_I_FLAGS_MASK);
+  46| 		flags |= inode->i_flags & OVL_PROT_I_FLAGS_MASK;
+  47| 		inode_set_flags(inode, flags, OVL_COPY_I_FLAGS_MASK);
+  48| 
+  49| 		/* Update ctime */
+  50| 		ovl_copyattr(inode);
+  51| 	}
+  52| out:
+  53| 	return err;
+  54| }
+===== END OF A8981 =====
+
+===== FUNCTION A9906 =====
+    1| int
+    2| compound_send_recv(const unsigned int xid, struct cifs_ses *ses,
+    3| 		   struct TCP_Server_Info *server,
+    4| 		   const int flags, const int num_rqst, struct smb_rqst *rqst,
+    5| 		   int *resp_buf_type, struct kvec *resp_iov)
+    6| {
+    7| 	int i, j, optype, rc = 0;
+    8| 	struct mid_q_entry *mid[MAX_COMPOUND];
+    9| 	bool cancelled_mid[MAX_COMPOUND] = {false};
+   10| 	struct cifs_credits credits[MAX_COMPOUND] = {
+   11| 		{ .value = 0, .instance = 0 }
+   12| 	};
+   13| 	unsigned int instance;
+   14| 	char *buf;
+   15| 
+   16| 	optype = flags & CIFS_OP_MASK;
+   17| 
+   18| 	for (i = 0; i < num_rqst; i++)
+   19| 		resp_buf_type[i] = CIFS_NO_BUFFER;  /* no response buf yet */
+   20| 
+   21| 	if (!ses || !ses->server || !server) {
+   22| 		cifs_dbg(VFS, "Null session\n");
+   23| 		return smb_EIO(smb_eio_trace_null_pointers);
+   24| 	}
+   25| 
+   26| 	spin_lock(&server->srv_lock);
+   27| 	if (server->tcpStatus == CifsExiting) {
+   28| 		spin_unlock(&server->srv_lock);
+   29| 		return -ENOENT;
+   30| 	}
+   31| 	spin_unlock(&server->srv_lock);
+   32| 
+   33| 	/*
+   34| 	 * Wait for all the requests to become available.
+   35| 	 * This approach still leaves the possibility to be stuck waiting for
+   36| 	 * credits if the server doesn't grant credits to the outstanding
+   37| 	 * requests and if the client is completely idle, not generating any
+   38| 	 * other requests.
+   39| 	 * This can be handled by the eventual session reconnect.
+   40| 	 */
+   41| 	rc = wait_for_compound_request(server, num_rqst, flags,
+   42| 				       &instance);
+   43| 	if (rc)
+   44| 		return rc;
+   45| 
+   46| 	for (i = 0; i < num_rqst; i++) {
+   47| 		credits[i].value = 1;
+   48| 		credits[i].instance = instance;
+   49| 	}
+   50| 
+   51| 	/*
+   52| 	 * Make sure that we sign in the same order that we send on this socket
+   53| 	 * and avoid races inside tcp sendmsg code that could cause corruption
+   54| 	 * of smb data.
+   55| 	 */
+   56| 
+   57| 	cifs_server_lock(server);
+   58| 
+   59| 	/*
+   60| 	 * All the parts of the compound chain belong obtained credits from the
+   61| 	 * same session. We can not use credits obtained from the previous
+   62| 	 * session to send this request. Check if there were reconnects after
+   63| 	 * we obtained credits and return -EAGAIN in such cases to let callers
+   64| 	 * handle it.
+   65| 	 */
+   66| 	if (instance != server->reconnect_instance) {
+   67| 		cifs_server_unlock(server);
+   68| 		for (j = 0; j < num_rqst; j++)
+   69| 			add_credits(server, &credits[j], optype);
+   70| 		return -EAGAIN;
+   71| 	}
+   72| 
+   73| 	for (i = 0; i < num_rqst; i++) {
+   74| 		mid[i] = server->ops->setup_request(ses, server, &rqst[i]);
+   75| 		if (IS_ERR(mid[i])) {
+   76| 			revert_current_mid(server, i);
+   77| 			for (j = 0; j < i; j++)
+   78| 				delete_mid(server, mid[j]);
+   79| 			cifs_server_unlock(server);
+   80| 
+   81| 			/* Update # of requests on wire to server */
+   82| 			for (j = 0; j < num_rqst; j++)
+   83| 				add_credits(server, &credits[j], optype);
+   84| 			return PTR_ERR(mid[i]);
+   85| 		}
+   86| 
+   87| 		mid[i]->sr_flags = flags;
+   88| 		mid[i]->mid_state = MID_REQUEST_SUBMITTED;
+   89| 		mid[i]->optype = optype;
+   90| 		/*
+   91| 		 * Invoke callback for every part of the compound chain
+   92| 		 * to calculate credits properly. Wake up this thread only when
+   93| 		 * the last element is received.
+   94| 		 */
+   95| 		if (i < num_rqst - 1)
+   96| 			mid[i]->callback = cifs_compound_callback;
+   97| 		else
+   98| 			mid[i]->callback = cifs_compound_last_callback;
+   99| 	}
+  100| 	rc = smb_send_rqst(server, num_rqst, rqst, flags);
+  101| 
+  102| 	for (i = 0; i < num_rqst; i++)
+  103| 		cifs_save_when_sent(mid[i]);
+  104| 
+  105| 	if (rc < 0) {
+  106| 		revert_current_mid(server, num_rqst);
+  107| 		server->sequence_number -= 2;
+  108| 		for (i = 0; i < num_rqst; i++) {
+  109| 			delete_mid(server, mid[i]);
+  110| 			cancelled_mid[i] = true;
+  111| 		}
+  112| 	}
+  113| 
+  114| 	cifs_server_unlock(server);
+  115| 
+  116| 	/*
+  117| 	 * If sending failed for some reason or it is an oplock break that we
+  118| 	 * will not receive a response to - return credits back
+  119| 	 */
+  120| 	if (rc < 0 || (flags & CIFS_NO_SRV_RSP)) {
+  121| 		for (i = 0; i < num_rqst; i++)
+  122| 			add_credits(server, &credits[i], optype);
+  123| 		goto out;
+  124| 	}
+  125| 
+  126| 	/*
+  127| 	 * At this point the request is passed to the network stack - we assume
+  128| 	 * that any credits taken from the server structure on the client have
+  129| 	 * been spent and we can't return them back. Once we receive responses
+  130| 	 * we will collect credits granted by the server in the mid callbacks
+  131| 	 * and add those credits to the server structure.
+  132| 	 */
+  133| 
+  134| 	/*
+  135| 	 * Compounding is never used during session establish.
+  136| 	 */
+  137| 	spin_lock(&ses->ses_lock);
+  138| 	if ((ses->ses_status == SES_NEW) || (optype & CIFS_NEG_OP) || (optype & CIFS_SESS_OP)) {
+  139| 		spin_unlock(&ses->ses_lock);
+  140| 
+  141| 		if (WARN_ON_ONCE(num_rqst != 1 || !resp_iov))
+  142| 			return -EINVAL;
+  143| 
+  144| 		cifs_server_lock(server);
+  145| 		smb311_update_preauth_hash(ses, server, rqst[0].rq_iov, rqst[0].rq_nvec);
+  146| 		cifs_server_unlock(server);
+  147| 
+  148| 		spin_lock(&ses->ses_lock);
+  149| 	}
+  150| 	spin_unlock(&ses->ses_lock);
+  151| 
+  152| 	for (i = 0; i < num_rqst; i++) {
+  153| 		rc = wait_for_response(server, mid[i]);
+  154| 		if (rc != 0)
+  155| 			break;
+  156| 	}
+  157| 	if (rc != 0) {
+  158| 		for (; i < num_rqst; i++) {
+  159| 			cifs_server_dbg(FYI, "Cancelling wait for mid %llu cmd: %d\n",
+  160| 				 mid[i]->mid, le16_to_cpu(mid[i]->command));
+  161| 			send_cancel(ses, server, &rqst[i], mid[i], xid);
+  162| 			spin_lock(&mid[i]->mid_lock);
+  163| 			mid[i]->wait_cancelled = true;
+  164| 			if (mid[i]->mid_state == MID_REQUEST_SUBMITTED ||
+  165| 			    mid[i]->mid_state == MID_RESPONSE_RECEIVED) {
+  166| 				mid[i]->callback = cifs_cancelled_callback;
+  167| 				cancelled_mid[i] = true;
+  168| 				credits[i].value = 0;
+  169| 			}
+  170| 			spin_unlock(&mid[i]->mid_lock);
+  171| 		}
+  172| 	}
+  173| 
+  174| 	for (i = 0; i < num_rqst; i++) {
+  175| 		if (rc < 0)
+  176| 			goto out;
+  177| 
+  178| 		rc = cifs_sync_mid_result(mid[i], server);
+  179| 		if (rc != 0) {
+  180| 			/* mark this mid as cancelled to not free it below */
+  181| 			cancelled_mid[i] = true;
+  182| 			goto out;
+  183| 		}
+  184| 
+  185| 		if (!mid[i]->resp_buf ||
+  186| 		    mid[i]->mid_state != MID_RESPONSE_READY) {
+  187| 			rc = smb_EIO1(smb_eio_trace_rx_mid_unready, mid[i]->mid_state);
+  188| 			cifs_dbg(FYI, "Bad MID state?\n");
+  189| 			goto out;
+  190| 		}
+  191| 
+  192| 		rc = server->ops->check_receive(mid[i], server,
+  193| 						flags & CIFS_LOG_ERROR);
+  194| 
+  195| 		if (resp_iov) {
+  196| 			buf = (char *)mid[i]->resp_buf;
+  197| 			resp_iov[i].iov_base = buf;
+  198| 			resp_iov[i].iov_len = mid[i]->resp_buf_size;
+  199| 
+  200| 			if (mid[i]->large_buf)
+  201| 				resp_buf_type[i] = CIFS_LARGE_BUFFER;
+  202| 			else
+  203| 				resp_buf_type[i] = CIFS_SMALL_BUFFER;
+  204| 
+  205| 			/* mark it so buf will not be freed by delete_mid */
+  206| 			if ((flags & CIFS_NO_RSP_BUF) == 0)
+  207| 				mid[i]->resp_buf = NULL;
+  208| 		}
+  209| 	}
+  210| 
+  211| 	/*
+  212| 	 * Compounding is never used during session establish.
+  213| 	 */
+  214| 	spin_lock(&ses->ses_lock);
+  215| 	if ((ses->ses_status == SES_NEW) || (optype & CIFS_NEG_OP) || (optype & CIFS_SESS_OP)) {
+  216| 		struct kvec iov = {
+  217| 			.iov_base = resp_iov[0].iov_base,
+  218| 			.iov_len = resp_iov[0].iov_len
+  219| 		};
+  220| 		spin_unlock(&ses->ses_lock);
+  221| 		cifs_server_lock(server);
+  222| 		smb311_update_preauth_hash(ses, server, &iov, 1);
+  223| 		cifs_server_unlock(server);
+  224| 		spin_lock(&ses->ses_lock);
+  225| 	}
+  226| 	spin_unlock(&ses->ses_lock);
+  227| 
+  228| out:
+  229| 	/*
+  230| 	 * This will dequeue all mids. After this it is important that the
+  231| 	 * demultiplex_thread will not process any of these mids any further.
+  232| 	 * This is prevented above by using a noop callback that will not
+  233| 	 * wake this thread except for the very last PDU.
+  234| 	 */
+  235| 	for (i = 0; i < num_rqst; i++) {
+  236| 		if (!cancelled_mid[i])
+  237| 			delete_mid(server, mid[i]);
+  238| 	}
+  239| 
+  240| 	return rc;
+  241| }
+===== END OF A9906 =====
+
+===== FUNCTION A1451 =====
+   1| static int gud_connector_add_tv_mode(struct gud_device *gdrm, struct drm_connector *connector)
+   2| {
+   3| 	size_t buf_len = GUD_CONNECTOR_TV_MODE_MAX_NUM * GUD_CONNECTOR_TV_MODE_NAME_LEN;
+   4| 	const char *modes[GUD_CONNECTOR_TV_MODE_MAX_NUM];
+   5| 	unsigned int i, num_modes;
+   6| 	char *buf;
+   7| 	int ret;
+   8| 
+   9| 	buf = kmalloc(buf_len, GFP_KERNEL);
+  10| 	if (!buf)
+  11| 		return -ENOMEM;
+  12| 
+  13| 	ret = gud_usb_get(gdrm, GUD_REQ_GET_CONNECTOR_TV_MODE_VALUES,
+  14| 			  connector->index, buf, buf_len);
+  15| 	if (ret < 0)
+  16| 		goto free;
+  17| 	if (!ret || ret % GUD_CONNECTOR_TV_MODE_NAME_LEN) {
+  18| 		ret = -EIO;
+  19| 		goto free;
+  20| 	}
+  21| 
+  22| 	num_modes = ret / GUD_CONNECTOR_TV_MODE_NAME_LEN;
+  23| 	for (i = 0; i < num_modes; i++)
+  24| 		modes[i] = &buf[i * GUD_CONNECTOR_TV_MODE_NAME_LEN];
+  25| 
+  26| 	ret = drm_mode_create_tv_properties_legacy(connector->dev, num_modes, modes);
+  27| free:
+  28| 	kfree(buf);
+  29| 	if (ret < 0)
+  30| 		gud_conn_err(connector, "Failed to add TV modes", ret);
+  31| 
+  32| 	return ret;
+  33| }
+===== END OF A1451 =====
+
+===== FUNCTION A7948 =====
+   1| static int xsk_map_gen_lookup(struct bpf_map *map, struct bpf_insn *insn_buf)
+   2| {
+   3| 	const int ret = BPF_REG_0, mp = BPF_REG_1, index = BPF_REG_2;
+   4| 	struct bpf_insn *insn = insn_buf;
+   5| 
+   6| 	*insn++ = BPF_LDX_MEM(BPF_W, ret, index, 0);
+   7| 	*insn++ = BPF_JMP_IMM(BPF_JGE, ret, map->max_entries, 5);
+   8| 	*insn++ = BPF_ALU64_IMM(BPF_LSH, ret, ilog2(sizeof(struct xsk_sock *)));
+   9| 	*insn++ = BPF_ALU64_IMM(BPF_ADD, mp, offsetof(struct xsk_map, xsk_map));
+  10| 	*insn++ = BPF_ALU64_REG(BPF_ADD, ret, mp);
+  11| 	*insn++ = BPF_LDX_MEM(BPF_SIZEOF(struct xsk_sock *), ret, ret, 0);
+  12| 	*insn++ = BPF_JMP_IMM(BPF_JA, 0, 0, 1);
+  13| 	*insn++ = BPF_MOV64_IMM(ret, 0);
+  14| 	return insn - insn_buf;
+  15| }
+===== END OF A7948 =====
+
+===== FUNCTION A8652 =====
+    1| int
+    2| SMB2_read(const unsigned int xid, struct cifs_io_parms *io_parms,
+    3| 	  unsigned int *nbytes, char **buf, int *buf_type)
+    4| {
+    5| 	struct smb_rqst rqst;
+    6| 	int resp_buftype, rc;
+    7| 	struct smb2_read_req *req = NULL;
+    8| 	struct smb2_read_rsp *rsp = NULL;
+    9| 	struct kvec iov[1];
+   10| 	struct kvec rsp_iov;
+   11| 	unsigned int total_len;
+   12| 	u16 data_offset;
+   13| 	int flags = CIFS_LOG_ERROR;
+   14| 	struct cifs_ses *ses = io_parms->tcon->ses;
+   15| 
+   16| 	if (!io_parms->server)
+   17| 		io_parms->server = cifs_pick_channel(io_parms->tcon->ses);
+   18| 
+   19| 	*nbytes = 0;
+   20| 	rc = smb2_new_read_req((void **)&req, &total_len, io_parms, NULL, 0, 0);
+   21| 	if (rc)
+   22| 		return rc;
+   23| 
+   24| 	if (smb3_encryption_required(io_parms->tcon))
+   25| 		flags |= CIFS_TRANSFORM_REQ;
+   26| 
+   27| 	iov[0].iov_base = (char *)req;
+   28| 	iov[0].iov_len = total_len;
+   29| 
+   30| 	memset(&rqst, 0, sizeof(struct smb_rqst));
+   31| 	rqst.rq_iov = iov;
+   32| 	rqst.rq_nvec = 1;
+   33| 
+   34| 	rc = cifs_send_recv(xid, ses, io_parms->server,
+   35| 			    &rqst, &resp_buftype, flags, &rsp_iov);
+   36| 	rsp = (struct smb2_read_rsp *)rsp_iov.iov_base;
+   37| 
+   38| 	if (rc) {
+   39| 		if (rc != -ENODATA) {
+   40| 			cifs_stats_fail_inc(io_parms->tcon, SMB2_READ_HE);
+   41| 			cifs_dbg(VFS, "Send error in read = %d\n", rc);
+   42| 			trace_smb3_read_err(0, 0, xid,
+   43| 					    req->PersistentFileId,
+   44| 					    io_parms->tcon->tid, ses->Suid,
+   45| 					    io_parms->offset, io_parms->length,
+   46| 					    rc);
+   47| 		} else
+   48| 			trace_smb3_read_done(0, 0, xid,
+   49| 					     req->PersistentFileId, io_parms->tcon->tid,
+   50| 					     ses->Suid, io_parms->offset, 0);
+   51| 		free_rsp_buf(resp_buftype, rsp_iov.iov_base);
+   52| 		cifs_small_buf_release(req);
+   53| 		return rc == -ENODATA ? 0 : rc;
+   54| 	} else
+   55| 		trace_smb3_read_done(0, 0, xid,
+   56| 				     req->PersistentFileId,
+   57| 				     io_parms->tcon->tid, ses->Suid,
+   58| 				     io_parms->offset, io_parms->length);
+   59| 
+   60| 	cifs_small_buf_release(req);
+   61| 
+   62| 	*nbytes = le32_to_cpu(rsp->DataLength);
+   63| 	if ((*nbytes > CIFS_MAX_MSGSIZE) ||
+   64| 	    (*nbytes > io_parms->length)) {
+   65| 		cifs_dbg(FYI, "bad length %d for count %d\n",
+   66| 			 *nbytes, io_parms->length);
+   67| 		rc = smb_EIO2(smb_eio_trace_read_overlarge,
+   68| 			      *nbytes, io_parms->length);
+   69| 		*nbytes = 0;
+   70| 	}
+   71| 
+   72| 	data_offset = rsp->DataOffset;
+   73| 	if (data_offset < io_parms->server->vals->read_rsp_size) {
+   74| 		/*
+   75| 		 * win2k8 sometimes sends an offset of 0 when the read is beyond
+   76| 		 * the EOF.  Treat it as if the data starts just after the header,
+   77| 		 * as handle_read_data() does.
+   78| 		 */
+   79| 		cifs_dbg(FYI, "data offset %u inside read response header\n",
+   80| 			 data_offset);
+   81| 		data_offset = io_parms->server->vals->read_rsp_size;
+   82| 	}
+   83| 
+   84| 	/* The data area must lie within the response actually received */
+   85| 	if (*nbytes && (size_t)data_offset + *nbytes > rsp_iov.iov_len) {
+   86| 		cifs_dbg(FYI, "bad data offset %u length %u for response of %zu\n",
+   87| 			 data_offset, *nbytes, rsp_iov.iov_len);
+   88| 		rc = smb_EIO2(smb_eio_trace_read_bad_offset,
+   89| 			      data_offset, *nbytes);
+   90| 		*nbytes = 0;
+   91| 	}
+   92| 
+   93| 	if (*buf) {
+   94| 		memcpy(*buf, (char *)rsp + data_offset, *nbytes);
+   95| 		free_rsp_buf(resp_buftype, rsp_iov.iov_base);
+   96| 	} else if (resp_buftype != CIFS_NO_BUFFER) {
+   97| 		*buf = rsp_iov.iov_base;
+   98| 		if (resp_buftype == CIFS_SMALL_BUFFER)
+   99| 			*buf_type = CIFS_SMALL_BUFFER;
+  100| 		else if (resp_buftype == CIFS_LARGE_BUFFER)
+  101| 			*buf_type = CIFS_LARGE_BUFFER;
+  102| 	}
+  103| 	return rc;
+  104| }
+===== END OF A8652 =====
+
+END OF BATCH e5_post_code_B05

@@ -1,0 +1,843 @@
+BATCH B02: 9 functions. IDs in order: A3439, A3693, A2230, A6303, A9267, A9374, A2396, A7596, A6016
+
+===== FUNCTION A3439 =====
+   1| static void asus_wmi_led_exit(struct asus_wmi *asus)
+   2| {
+   3| 	scoped_guard(spinlock_irqsave, &asus_ref.lock)
+   4| 		asus_ref.asus = NULL;
+   5| 
+   6| 	led_classdev_unregister(&asus->tpd_led);
+   7| 	led_classdev_unregister(&asus->wlan_led);
+   8| 	led_classdev_unregister(&asus->lightbar_led);
+   9| 	led_classdev_unregister(&asus->micmute_led);
+  10| 	led_classdev_unregister(&asus->camera_led);
+  11| 
+  12| 	if (asus->led_workqueue)
+  13| 		destroy_workqueue(asus->led_workqueue);
+  14| }
+===== END OF A3439 =====
+
+===== FUNCTION A3693 =====
+   1| static int
+   2| vhost_scsi_copy_iov_to_sgl(struct vhost_scsi_cmd *cmd, struct iov_iter *iter,
+   3| 			   struct sg_table *sg_table, int sg_count,
+   4| 			   int data_dir)
+   5| {
+   6| 	size_t len = iov_iter_count(iter);
+   7| 	unsigned int nbytes = 0;
+   8| 	struct scatterlist *sg;
+   9| 	struct page *page;
+  10| 	int i, ret;
+  11| 
+  12| 	if (data_dir == DMA_FROM_DEVICE) {
+  13| 		cmd->read_iter = kzalloc_obj(*cmd->read_iter);
+  14| 		if (!cmd->read_iter)
+  15| 			return -ENOMEM;
+  16| 
+  17| 		cmd->read_iov = dup_iter(cmd->read_iter, iter, GFP_KERNEL);
+  18| 		if (!cmd->read_iov) {
+  19| 			ret = -ENOMEM;
+  20| 			goto free_iter;
+  21| 		}
+  22| 	}
+  23| 
+  24| 	for_each_sgtable_sg(sg_table, sg, i) {
+  25| 		page = alloc_page(GFP_KERNEL);
+  26| 		if (!page) {
+  27| 			ret = -ENOMEM;
+  28| 			goto err;
+  29| 		}
+  30| 
+  31| 		nbytes = min_t(unsigned int, PAGE_SIZE, len);
+  32| 		sg_set_page(sg, page, nbytes, 0);
+  33| 
+  34| 		if (data_dir == DMA_TO_DEVICE &&
+  35| 		    copy_page_from_iter(page, 0, nbytes, iter) != nbytes) {
+  36| 			ret = -EFAULT;
+  37| 			goto err;
+  38| 		}
+  39| 
+  40| 		len -= nbytes;
+  41| 	}
+  42| 
+  43| 	cmd->copied_iov = 1;
+  44| 	return 0;
+  45| 
+  46| err:
+  47| 	pr_err("Could not read %u bytes while handling misaligned cmd\n",
+  48| 	       nbytes);
+  49| 
+  50| 	for_each_sgtable_sg(sg_table, sg, i) {
+  51| 		page = sg_page(sg);
+  52| 		if (page)
+  53| 			__free_page(page);
+  54| 	}
+  55| 	kfree(cmd->read_iov);
+  56| free_iter:
+  57| 	kfree(cmd->read_iter);
+  58| 	return ret;
+  59| }
+===== END OF A3693 =====
+
+===== FUNCTION A2230 =====
+    1| static int check_ld_imm(struct bpf_verifier_env *env, struct bpf_insn *insn)
+    2| {
+    3| 	struct bpf_insn_aux_data *aux = cur_aux(env);
+    4| 	struct bpf_reg_state *regs = cur_regs(env);
+    5| 	struct bpf_reg_state *dst_reg;
+    6| 	struct bpf_map *map;
+    7| 	int err;
+    8| 
+    9| 	if (BPF_SIZE(insn->code) != BPF_DW) {
+   10| 		verbose(env, "invalid BPF_LD_IMM insn\n");
+   11| 		return -EINVAL;
+   12| 	}
+   13| 
+   14| 	err = check_reg_arg(env, insn->dst_reg, DST_OP);
+   15| 	if (err)
+   16| 		return err;
+   17| 
+   18| 	dst_reg = &regs[insn->dst_reg];
+   19| 	bpf_diag_mod_begin(env, dst_reg, NULL, BPF_DIAG_MOD_WRITE);
+   20| 	if (insn->src_reg == 0) {
+   21| 		u64 imm = ((u64)(insn + 1)->imm << 32) | (u32)insn->imm;
+   22| 
+   23| 		dst_reg->type = SCALAR_VALUE;
+   24| 		__mark_reg_known(&regs[insn->dst_reg], imm);
+   25| 		bpf_diag_mod_end(env);
+   26| 		return 0;
+   27| 	}
+   28| 
+   29| 	/* All special src_reg cases are listed below. From this point onwards
+   30| 	 * we either succeed and assign a corresponding dst_reg->type after
+   31| 	 * zeroing the offset, or fail and reject the program.
+   32| 	 */
+   33| 	mark_reg_known_zero(env, regs, insn->dst_reg);
+   34| 
+   35| 	if (insn->src_reg == BPF_PSEUDO_BTF_ID) {
+   36| 		dst_reg->type = aux->btf_var.reg_type;
+   37| 		switch (base_type(dst_reg->type)) {
+   38| 		case PTR_TO_MEM:
+   39| 			dst_reg->mem_size = aux->btf_var.mem_size;
+   40| 			break;
+   41| 		case PTR_TO_BTF_ID:
+   42| 			dst_reg->btf = aux->btf_var.btf;
+   43| 			dst_reg->btf_id = aux->btf_var.btf_id;
+   44| 			break;
+   45| 		default:
+   46| 			verifier_bug(env, "pseudo btf id: unexpected dst reg type");
+   47| 			return -EFAULT;
+   48| 		}
+   49| 		bpf_diag_mod_end(env);
+   50| 		return 0;
+   51| 	}
+   52| 
+   53| 	if (insn->src_reg == BPF_PSEUDO_FUNC) {
+   54| 		struct bpf_prog_aux *aux = env->prog->aux;
+   55| 		u32 subprogno = bpf_find_subprog(env,
+   56| 						 env->insn_idx + insn->imm + 1);
+   57| 
+   58| 		if (!aux->func_info) {
+   59| 			verbose(env, "missing btf func_info\n");
+   60| 			return -EINVAL;
+   61| 		}
+   62| 		if (aux->func_info_aux[subprogno].linkage != BTF_FUNC_STATIC) {
+   63| 			verbose(env, "callback function not static\n");
+   64| 			return -EINVAL;
+   65| 		}
+   66| 		/*
+   67| 		 * When env->subprog_cnt == 1 this instruction won't be rewritten
+   68| 		 * to hold a real function address. Assume that no usable program
+   69| 		 * combines e.g. main and timer callback and just reject here.
+   70| 		 */
+   71| 		if (subprogno == 0) {
+   72| 			verbose(env, "callback function cannot be the main program\n");
+   73| 			return -EINVAL;
+   74| 		}
+   75| 
+   76| 		dst_reg->type = PTR_TO_FUNC;
+   77| 		dst_reg->subprogno = subprogno;
+   78| 		bpf_diag_mod_end(env);
+   79| 		return 0;
+   80| 	}
+   81| 
+   82| 	map = env->used_maps[aux->map_index];
+   83| 
+   84| 	if (insn->src_reg == BPF_PSEUDO_MAP_VALUE ||
+   85| 	    insn->src_reg == BPF_PSEUDO_MAP_IDX_VALUE) {
+   86| 		if (map->map_type == BPF_MAP_TYPE_ARENA) {
+   87| 			__mark_reg_unknown(env, dst_reg);
+   88| 			dst_reg->map_ptr = map;
+   89| 			bpf_diag_mod_end(env);
+   90| 			return 0;
+   91| 		}
+   92| 		__mark_reg_known(dst_reg, aux->map_off);
+   93| 		dst_reg->type = PTR_TO_MAP_VALUE;
+   94| 		dst_reg->map_ptr = map;
+   95| 		WARN_ON_ONCE(map->map_type != BPF_MAP_TYPE_INSN_ARRAY &&
+   96| 			     map->max_entries != 1);
+   97| 		/* We want reg->id to be same (0) as map_value is not distinct */
+   98| 	} else if (insn->src_reg == BPF_PSEUDO_MAP_FD ||
+   99| 		   insn->src_reg == BPF_PSEUDO_MAP_IDX) {
+  100| 		dst_reg->type = CONST_PTR_TO_MAP;
+  101| 		dst_reg->map_ptr = map;
+  102| 	} else {
+  103| 		verifier_bug(env, "unexpected src reg value for ldimm64");
+  104| 		return -EFAULT;
+  105| 	}
+  106| 
+  107| 	bpf_diag_mod_end(env);
+  108| 	return 0;
+  109| }
+===== END OF A2230 =====
+
+===== FUNCTION A6303 =====
+   1| int tty_port_open(struct tty_port *port, struct tty_struct *tty,
+   2| 							struct file *filp)
+   3| {
+   4| 	scoped_guard(spinlock_irq, &port->lock)
+   5| 		++port->count;
+   6| 	tty_port_tty_set(port, tty);
+   7| 
+   8| 	/*
+   9| 	 * Do the device-specific open only if the hardware isn't
+  10| 	 * already initialized. Serialize open and shutdown using the
+  11| 	 * port mutex.
+  12| 	 */
+  13| 
+  14| 	scoped_guard(mutex, &port->mutex) {
+  15| 		if (tty_port_initialized(port))
+  16| 			break;
+  17| 		clear_bit(TTY_IO_ERROR, &tty->flags);
+  18| 		if (port->ops->activate) {
+  19| 			int retval = port->ops->activate(port, tty);
+  20| 			if (retval)
+  21| 				return retval;
+  22| 		}
+  23| 		tty_port_set_initialized(port, true);
+  24| 	}
+  25| 	return tty_port_block_til_ready(port, tty, filp);
+  26| }
+===== END OF A6303 =====
+
+===== FUNCTION A9267 =====
+   1| static int __init eisa_irq_setup(char *str)
+   2| {
+   3| 	char *cur = str;
+   4| 	int val;
+   5| 
+   6| 	EISA_DBG("IRQ setup\n");
+   7| 	while (cur != NULL) {
+   8| 		char *pe;
+   9| 
+  10| 		val = (int) simple_strtoul(cur, &pe, 0);
+  11| 		if (val > 15 || val < 0) {
+  12| 			printk(KERN_ERR "eisa: EISA irq value are 0-15\n");
+  13| 			cur = strchr(cur, ',');
+  14| 			if (cur)
+  15| 				cur++;
+  16| 			else
+  17| 				break;
+  18| 			continue;
+  19| 		}
+  20| 		if (val == 2) {
+  21| 			val = 9;
+  22| 		}
+  23| 		eisa_make_irq_edge(val); /* clear the corresponding bit */
+  24| 		EISA_DBG("setting IRQ %d to edge-triggered mode\n", val);
+  25| 
+  26| 		if ((cur = strchr(cur, ','))) {
+  27| 			cur++;
+  28| 		} else {
+  29| 			break;
+  30| 		}
+  31| 	}
+  32| 	return 1;
+  33| }
+===== END OF A9267 =====
+
+===== FUNCTION A9374 =====
+    1| int gpiod_set_array_value_complex(bool raw, bool can_sleep,
+    2| 				  unsigned int array_size,
+    3| 				  struct gpio_desc **desc_array,
+    4| 				  struct gpio_array *array_info,
+    5| 				  unsigned long *value_bitmap)
+    6| {
+    7| 	struct gpio_chip *gc;
+    8| 	int i = 0, ret;
+    9| 
+   10| 	/*
+   11| 	 * Validate array_info against desc_array and its size.
+   12| 	 * It should immediately follow desc_array if both
+   13| 	 * have been obtained from the same gpiod_get_array() call.
+   14| 	 */
+   15| 	if (array_info && array_info->desc == desc_array &&
+   16| 	    array_size <= array_info->size &&
+   17| 	    (void *)array_info == desc_array + array_info->size) {
+   18| 		if (!can_sleep)
+   19| 			WARN_ON(array_info->gdev->can_sleep);
+   20| 
+   21| 		for (i = 0; i < array_size; i++) {
+   22| 			if (unlikely(!test_bit(GPIOD_FLAG_IS_OUT,
+   23| 					       &desc_array[i]->flags)))
+   24| 				return -EPERM;
+   25| 		}
+   26| 
+   27| 		guard(srcu)(&array_info->gdev->srcu);
+   28| 		gc = srcu_dereference(array_info->gdev->chip,
+   29| 				      &array_info->gdev->srcu);
+   30| 		if (!gc)
+   31| 			return -ENODEV;
+   32| 
+   33| 		if (!raw && !bitmap_empty(array_info->invert_mask, array_size))
+   34| 			bitmap_xor(value_bitmap, value_bitmap,
+   35| 				   array_info->invert_mask, array_size);
+   36| 
+   37| 		ret = gpiochip_set_multiple(gc, array_info->set_mask,
+   38| 					    value_bitmap);
+   39| 		if (ret)
+   40| 			return ret;
+   41| 
+   42| 		i = find_first_zero_bit(array_info->set_mask, array_size);
+   43| 		if (i == array_size)
+   44| 			return 0;
+   45| 	} else {
+   46| 		array_info = NULL;
+   47| 	}
+   48| 
+   49| 	while (i < array_size) {
+   50| 		DECLARE_BITMAP(fastpath_mask, FASTPATH_NGPIO);
+   51| 		DECLARE_BITMAP(fastpath_bits, FASTPATH_NGPIO);
+   52| 		unsigned long *mask, *bits;
+   53| 		int count = 0;
+   54| 
+   55| 		CLASS(gpio_chip_guard, guard)(desc_array[i]);
+   56| 		if (!guard.gc)
+   57| 			return -ENODEV;
+   58| 
+   59| 		if (likely(guard.gc->ngpio <= FASTPATH_NGPIO)) {
+   60| 			mask = fastpath_mask;
+   61| 			bits = fastpath_bits;
+   62| 		} else {
+   63| 			gfp_t flags = can_sleep ? GFP_KERNEL : GFP_ATOMIC;
+   64| 
+   65| 			mask = bitmap_alloc(guard.gc->ngpio, flags);
+   66| 			if (!mask)
+   67| 				return -ENOMEM;
+   68| 
+   69| 			bits = bitmap_alloc(guard.gc->ngpio, flags);
+   70| 			if (!bits) {
+   71| 				bitmap_free(mask);
+   72| 				return -ENOMEM;
+   73| 			}
+   74| 		}
+   75| 
+   76| 		bitmap_zero(mask, guard.gc->ngpio);
+   77| 
+   78| 		if (!can_sleep)
+   79| 			WARN_ON(guard.gc->can_sleep);
+   80| 
+   81| 		do {
+   82| 			struct gpio_desc *desc = desc_array[i];
+   83| 			int hwgpio = gpiod_hwgpio(desc);
+   84| 			int value = test_bit(i, value_bitmap);
+   85| 
+   86| 			if (unlikely(!test_bit(GPIOD_FLAG_IS_OUT, &desc->flags)))
+   87| 				return -EPERM;
+   88| 
+   89| 			/*
+   90| 			 * Pins applicable for fast input but not for
+   91| 			 * fast output processing may have been already
+   92| 			 * inverted inside the fast path, skip them.
+   93| 			 */
+   94| 			if (!raw && !(array_info &&
+   95| 			    test_bit(i, array_info->invert_mask)) &&
+   96| 			    test_bit(GPIOD_FLAG_ACTIVE_LOW, &desc->flags))
+   97| 				value = !value;
+   98| 			trace_gpio_value(desc_to_gpio(desc), 0, value);
+   99| 			/*
+  100| 			 * collect all normal outputs belonging to the same chip
+  101| 			 * open drain and open source outputs are set individually
+  102| 			 */
+  103| 			if (test_bit(GPIOD_FLAG_OPEN_DRAIN, &desc->flags) && !raw) {
+  104| 				gpio_set_open_drain_value_commit(desc, value);
+  105| 			} else if (test_bit(GPIOD_FLAG_OPEN_SOURCE, &desc->flags) && !raw) {
+  106| 				gpio_set_open_source_value_commit(desc, value);
+  107| 			} else {
+  108| 				__set_bit(hwgpio, mask);
+  109| 				__assign_bit(hwgpio, bits, value);
+  110| 				count++;
+  111| 			}
+  112| 			i++;
+  113| 
+  114| 			if (array_info)
+  115| 				i = find_next_zero_bit(array_info->set_mask,
+  116| 						       array_size, i);
+  117| 		} while ((i < array_size) &&
+  118| 			 gpio_device_chip_cmp(desc_array[i]->gdev, guard.gc));
+  119| 		/* push collected bits to outputs */
+  120| 		ret = 0;
+  121| 		if (count != 0)
+  122| 			ret = gpiochip_set_multiple(guard.gc, mask, bits);
+  123| 
+  124| 		if (mask != fastpath_mask)
+  125| 			bitmap_free(mask);
+  126| 		if (bits != fastpath_bits)
+  127| 			bitmap_free(bits);
+  128| 
+  129| 		if (ret)
+  130| 			return ret;
+  131| 	}
+  132| 	return 0;
+  133| }
+===== END OF A9374 =====
+
+===== FUNCTION A2396 =====
+   1| static int nvme_parse_ana_log(struct nvme_ctrl *ctrl, void *data,
+   2| 		int (*cb)(struct nvme_ctrl *ctrl, struct nvme_ana_group_desc *,
+   3| 			void *))
+   4| 		__must_hold(&ctrl->ana_lock)
+   5| {
+   6| 	void *base = ctrl->ana_log_buf;
+   7| 	size_t offset = sizeof(struct nvme_ana_rsp_hdr);
+   8| 	int error, i;
+   9| 
+  10| 	lockdep_assert_held(&ctrl->ana_lock);
+  11| 
+  12| 	for (i = 0; i < le16_to_cpu(ctrl->ana_log_buf->ngrps); i++) {
+  13| 		struct nvme_ana_group_desc *desc = base + offset;
+  14| 		u32 nr_nsids;
+  15| 		size_t nsid_buf_size;
+  16| 
+  17| 		if (WARN_ON_ONCE(offset > ctrl->ana_log_size ||
+  18| 				 sizeof(*desc) > ctrl->ana_log_size - offset))
+  19| 			return -EINVAL;
+  20| 
+  21| 		nr_nsids = le32_to_cpu(desc->nnsids);
+  22| 		nsid_buf_size = flex_array_size(desc, nsids, nr_nsids);
+  23| 
+  24| 		if (WARN_ON_ONCE(desc->grpid == 0))
+  25| 			return -EINVAL;
+  26| 		if (WARN_ON_ONCE(le32_to_cpu(desc->grpid) > ctrl->anagrpmax))
+  27| 			return -EINVAL;
+  28| 		if (WARN_ON_ONCE(desc->state == 0))
+  29| 			return -EINVAL;
+  30| 		if (WARN_ON_ONCE(desc->state > NVME_ANA_CHANGE))
+  31| 			return -EINVAL;
+  32| 
+  33| 		offset += sizeof(*desc);
+  34| 		if (WARN_ON_ONCE(nsid_buf_size > ctrl->ana_log_size - offset))
+  35| 			return -EINVAL;
+  36| 
+  37| 		error = cb(ctrl, desc, data);
+  38| 		if (error)
+  39| 			return error;
+  40| 
+  41| 		offset += nsid_buf_size;
+  42| 	}
+  43| 
+  44| 	return 0;
+  45| }
+===== END OF A2396 =====
+
+===== FUNCTION A7596 =====
+    1| int xfrm_input(struct sk_buff *skb, int nexthdr, __be32 spi, int encap_type)
+    2| {
+    3| 	const struct xfrm_state_afinfo *afinfo;
+    4| 	struct net *net = dev_net(skb->dev);
+    5| 	struct net_device *dev = skb->dev;
+    6| 	int err;
+    7| 	__be32 seq;
+    8| 	__be32 seq_hi;
+    9| 	struct xfrm_state *x = NULL;
+   10| 	xfrm_address_t *daddr;
+   11| 	u32 mark = skb->mark;
+   12| 	unsigned int family = AF_UNSPEC;
+   13| 	int decaps = 0;
+   14| 	int async = 0;
+   15| 	bool xfrm_gro = false;
+   16| 	bool crypto_done = false;
+   17| 	struct xfrm_offload *xo = xfrm_offload(skb);
+   18| 	struct sec_path *sp;
+   19| 
+   20| 	if (encap_type < 0 || (xo && (xo->flags & XFRM_GRO || encap_type == 0 ||
+   21| 				      encap_type == UDP_ENCAP_ESPINUDP))) {
+   22| 		x = xfrm_input_state(skb);
+   23| 
+   24| 		if (unlikely(x->km.state != XFRM_STATE_VALID)) {
+   25| 			if (x->km.state == XFRM_STATE_ACQ)
+   26| 				XFRM_INC_STATS(net, LINUX_MIB_XFRMACQUIREERROR);
+   27| 			else
+   28| 				XFRM_INC_STATS(net,
+   29| 					       LINUX_MIB_XFRMINSTATEINVALID);
+   30| 
+   31| 			if (encap_type == -1)
+   32| 				dev_put(dev);
+   33| 			goto drop;
+   34| 		}
+   35| 
+   36| 		family = x->props.family;
+   37| 
+   38| 		/* An encap_type of -2 indicates reconstructed inner packet */
+   39| 		if (encap_type == -2)
+   40| 			goto resume_decapped;
+   41| 
+   42| 		/* An encap_type of -1 indicates async resumption. */
+   43| 		if (encap_type == -1) {
+   44| 			async = 1;
+   45| 			seq = XFRM_SKB_CB(skb)->seq.input.low;
+   46| 			spin_lock(&x->lock);
+   47| 			goto resume;
+   48| 		}
+   49| 		/* GRO call */
+   50| 		seq = XFRM_SPI_SKB_CB(skb)->seq;
+   51| 
+   52| 		if (xo && (xo->flags & CRYPTO_DONE)) {
+   53| 			crypto_done = true;
+   54| 			family = XFRM_SPI_SKB_CB(skb)->family;
+   55| 
+   56| 			if (!(xo->status & CRYPTO_SUCCESS)) {
+   57| 				if (xo->status &
+   58| 				    (CRYPTO_TRANSPORT_AH_AUTH_FAILED |
+   59| 				     CRYPTO_TRANSPORT_ESP_AUTH_FAILED |
+   60| 				     CRYPTO_TUNNEL_AH_AUTH_FAILED |
+   61| 				     CRYPTO_TUNNEL_ESP_AUTH_FAILED)) {
+   62| 
+   63| 					xfrm_audit_state_icvfail(x, skb,
+   64| 								 x->type->proto);
+   65| 					x->stats.integrity_failed++;
+   66| 					XFRM_INC_STATS(net, LINUX_MIB_XFRMINSTATEPROTOERROR);
+   67| 					goto drop;
+   68| 				}
+   69| 
+   70| 				if (xo->status & CRYPTO_INVALID_PROTOCOL) {
+   71| 					XFRM_INC_STATS(net, LINUX_MIB_XFRMINSTATEPROTOERROR);
+   72| 					goto drop;
+   73| 				}
+   74| 
+   75| 				XFRM_INC_STATS(net, LINUX_MIB_XFRMINBUFFERERROR);
+   76| 				goto drop;
+   77| 			}
+   78| 
+   79| 			if (xfrm_parse_spi(skb, nexthdr, &spi, &seq)) {
+   80| 				XFRM_INC_STATS(net, LINUX_MIB_XFRMINHDRERROR);
+   81| 				goto drop;
+   82| 			}
+   83| 
+   84| 			nexthdr = x->type_offload->input_tail(x, skb);
+   85| 		}
+   86| 
+   87| 		goto process;
+   88| 	}
+   89| 
+   90| 	family = XFRM_SPI_SKB_CB(skb)->family;
+   91| 
+   92| 	/* if tunnel is present override skb->mark value with tunnel i_key */
+   93| 	switch (family) {
+   94| 	case AF_INET:
+   95| 		if (XFRM_TUNNEL_SKB_CB(skb)->tunnel.ip4)
+   96| 			mark = be32_to_cpu(XFRM_TUNNEL_SKB_CB(skb)->tunnel.ip4->parms.i_key);
+   97| 		break;
+   98| 	case AF_INET6:
+   99| 		if (XFRM_TUNNEL_SKB_CB(skb)->tunnel.ip6)
+  100| 			mark = be32_to_cpu(XFRM_TUNNEL_SKB_CB(skb)->tunnel.ip6->parms.i_key);
+  101| 		break;
+  102| 	}
+  103| 
+  104| 	sp = secpath_set(skb);
+  105| 	if (!sp) {
+  106| 		XFRM_INC_STATS(net, LINUX_MIB_XFRMINERROR);
+  107| 		goto drop;
+  108| 	}
+  109| 
+  110| 	seq = 0;
+  111| 	if (!spi && xfrm_parse_spi(skb, nexthdr, &spi, &seq)) {
+  112| 		secpath_reset(skb);
+  113| 		XFRM_INC_STATS(net, LINUX_MIB_XFRMINHDRERROR);
+  114| 		goto drop;
+  115| 	}
+  116| 
+  117| 	daddr = (xfrm_address_t *)(skb_network_header(skb) +
+  118| 				   XFRM_SPI_SKB_CB(skb)->daddroff);
+  119| 	do {
+  120| 		sp = skb_sec_path(skb);
+  121| 
+  122| 		if (sp->len == XFRM_MAX_DEPTH) {
+  123| 			secpath_reset(skb);
+  124| 			XFRM_INC_STATS(net, LINUX_MIB_XFRMINBUFFERERROR);
+  125| 			goto drop;
+  126| 		}
+  127| 
+  128| 		x = xfrm_input_state_lookup(net, mark, daddr, spi, nexthdr, family);
+  129| 		if (x == NULL) {
+  130| 			secpath_reset(skb);
+  131| 			XFRM_INC_STATS(net, LINUX_MIB_XFRMINNOSTATES);
+  132| 			xfrm_audit_state_notfound(skb, family, spi, seq);
+  133| 			goto drop;
+  134| 		}
+  135| 
+  136| 		if (unlikely(x->dir && x->dir != XFRM_SA_DIR_IN)) {
+  137| 			secpath_reset(skb);
+  138| 			XFRM_INC_STATS(net, LINUX_MIB_XFRMINSTATEDIRERROR);
+  139| 			xfrm_audit_state_notfound(skb, family, spi, seq);
+  140| 			xfrm_state_put(x);
+  141| 			x = NULL;
+  142| 			goto drop;
+  143| 		}
+  144| 
+  145| 		skb->mark = xfrm_smark_get(skb->mark, x);
+  146| 
+  147| 		sp->xvec[sp->len++] = x;
+  148| 
+  149| 		skb_dst_force(skb);
+  150| 		if (!skb_dst(skb)) {
+  151| 			XFRM_INC_STATS(net, LINUX_MIB_XFRMINERROR);
+  152| 			goto drop;
+  153| 		}
+  154| 
+  155| process:
+  156| 		seq_hi = htonl(xfrm_replay_seqhi(x, seq));
+  157| 
+  158| 		XFRM_SKB_CB(skb)->seq.input.low = seq;
+  159| 		XFRM_SKB_CB(skb)->seq.input.hi = seq_hi;
+  160| 
+  161| 		spin_lock(&x->lock);
+  162| 
+  163| 		if (unlikely(x->km.state != XFRM_STATE_VALID)) {
+  164| 			if (x->km.state == XFRM_STATE_ACQ)
+  165| 				XFRM_INC_STATS(net, LINUX_MIB_XFRMACQUIREERROR);
+  166| 			else
+  167| 				XFRM_INC_STATS(net,
+  168| 					       LINUX_MIB_XFRMINSTATEINVALID);
+  169| 			goto drop_unlock;
+  170| 		}
+  171| 
+  172| 		if ((x->encap ? x->encap->encap_type : 0) != encap_type) {
+  173| 			XFRM_INC_STATS(net, LINUX_MIB_XFRMINSTATEMISMATCH);
+  174| 			goto drop_unlock;
+  175| 		}
+  176| 
+  177| 		if (xfrm_replay_check(x, skb, seq)) {
+  178| 			XFRM_INC_STATS(net, LINUX_MIB_XFRMINSTATESEQERROR);
+  179| 			goto drop_unlock;
+  180| 		}
+  181| 
+  182| 		if (xfrm_state_check_expire(x)) {
+  183| 			XFRM_INC_STATS(net, LINUX_MIB_XFRMINSTATEEXPIRED);
+  184| 			goto drop_unlock;
+  185| 		}
+  186| 
+  187| 		if (xfrm_tunnel_check(skb, x, family)) {
+  188| 			XFRM_INC_STATS(net, LINUX_MIB_XFRMINSTATEMODEERROR);
+  189| 			goto drop_unlock;
+  190| 		}
+  191| 
+  192| 		if (!crypto_done) {
+  193| 			spin_unlock(&x->lock);
+  194| 			dev_hold(dev);
+  195| 
+  196| 			nexthdr = x->type->input(x, skb);
+  197| 			if (nexthdr == -EINPROGRESS) {
+  198| 				if (async)
+  199| 					dev_put(dev);
+  200| 				return 0;
+  201| 			}
+  202| 
+  203| 			dev_put(dev);
+  204| 			spin_lock(&x->lock);
+  205| 		}
+  206| resume:
+  207| 		if (nexthdr < 0) {
+  208| 			if (nexthdr == -EBADMSG) {
+  209| 				xfrm_audit_state_icvfail(x, skb,
+  210| 							 x->type->proto);
+  211| 				x->stats.integrity_failed++;
+  212| 			}
+  213| 			XFRM_INC_STATS(net, LINUX_MIB_XFRMINSTATEPROTOERROR);
+  214| 			goto drop_unlock;
+  215| 		}
+  216| 
+  217| 		/* only the first xfrm gets the encap type */
+  218| 		encap_type = 0;
+  219| 
+  220| 		if (!crypto_done && xfrm_replay_recheck(x, skb, seq)) {
+  221| 			XFRM_INC_STATS(net, LINUX_MIB_XFRMINSTATESEQERROR);
+  222| 			goto drop_unlock;
+  223| 		}
+  224| 
+  225| 		xfrm_replay_advance(x, seq);
+  226| 
+  227| 		x->curlft.bytes += skb->len;
+  228| 		x->curlft.packets++;
+  229| 		x->lastused = ktime_get_real_seconds();
+  230| 
+  231| 		spin_unlock(&x->lock);
+  232| 
+  233| 		XFRM_MODE_SKB_CB(skb)->protocol = nexthdr;
+  234| 
+  235| 		err = xfrm_inner_mode_input(x, skb);
+  236| 		if (err == -EINPROGRESS) {
+  237| 			if (async)
+  238| 				dev_put(dev);
+  239| 			return 0;
+  240| 		} else if (err) {
+  241| 			XFRM_INC_STATS(net, LINUX_MIB_XFRMINSTATEMODEERROR);
+  242| 			goto drop;
+  243| 		}
+  244| resume_decapped:
+  245| 		if (x->outer_mode.flags & XFRM_MODE_FLAG_TUNNEL) {
+  246| 			decaps = 1;
+  247| 			break;
+  248| 		}
+  249| 
+  250| 		/*
+  251| 		 * We need the inner address.  However, we only get here for
+  252| 		 * transport mode so the outer address is identical.
+  253| 		 */
+  254| 		daddr = &x->id.daddr;
+  255| 		family = x->props.family;
+  256| 
+  257| 		err = xfrm_parse_spi(skb, nexthdr, &spi, &seq);
+  258| 		if (err < 0) {
+  259| 			XFRM_INC_STATS(net, LINUX_MIB_XFRMINHDRERROR);
+  260| 			goto drop;
+  261| 		}
+  262| 		crypto_done = false;
+  263| 	} while (!err);
+  264| 
+  265| 	rcu_read_lock();
+  266| 	err = xfrm_rcv_cb(skb, family, x->type->proto, 0);
+  267| 	if (err) {
+  268| 		rcu_read_unlock();
+  269| 		goto drop;
+  270| 	}
+  271| 
+  272| 	nf_reset_ct(skb);
+  273| 
+  274| 	if (decaps) {
+  275| 		sp = skb_sec_path(skb);
+  276| 		if (sp)
+  277| 			sp->olen = 0;
+  278| 		if (skb_valid_dst(skb))
+  279| 			skb_dst_drop(skb);
+  280| 		if (async)
+  281| 			dev_put(dev);
+  282| 		gro_cells_receive(&gro_cells, skb);
+  283| 		rcu_read_unlock();
+  284| 		return 0;
+  285| 	} else {
+  286| 		xo = xfrm_offload(skb);
+  287| 		if (xo)
+  288| 			xfrm_gro = xo->flags & XFRM_GRO;
+  289| 
+  290| 		err = -EAFNOSUPPORT;
+  291| 		afinfo = xfrm_state_afinfo_get_rcu(x->props.family);
+  292| 		if (likely(afinfo))
+  293| 			err = afinfo->transport_finish(skb, xfrm_gro || async);
+  294| 		if (xfrm_gro) {
+  295| 			sp = skb_sec_path(skb);
+  296| 			if (sp)
+  297| 				sp->olen = 0;
+  298| 			if (skb_valid_dst(skb))
+  299| 				skb_dst_drop(skb);
+  300| 			gro_cells_receive(&gro_cells, skb);
+  301| 		}
+  302| 
+  303| 		if (async)
+  304| 			dev_put(dev);
+  305| 		rcu_read_unlock();
+  306| 		return err;
+  307| 	}
+  308| 
+  309| drop_unlock:
+  310| 	spin_unlock(&x->lock);
+  311| drop:
+  312| 	if (async)
+  313| 		dev_put(dev);
+  314| 	xfrm_rcv_cb(skb, family, x && x->type ? x->type->proto : nexthdr, -1);
+  315| 	kfree_skb(skb);
+  316| 	return 0;
+  317| }
+===== END OF A7596 =====
+
+===== FUNCTION A6016 =====
+   1| STATIC int
+   2| xrep_xattr_full_reset(
+   3| 	struct xrep_xattr	*rx)
+   4| {
+   5| 	struct xfs_scrub	*sc = rx->sc;
+   6| 	struct xfs_attr_sf_hdr	*hdr;
+   7| 	struct xfs_ifork	*ifp = &sc->tempip->i_af;
+   8| 	int			error;
+   9| 
+  10| 	trace_xrep_xattr_full_reset(sc->ip, sc->tempip);
+  11| 
+  12| 	/* The temporary file's data fork had better not be in btree format. */
+  13| 	if (sc->tempip->i_df.if_format == XFS_DINODE_FMT_BTREE) {
+  14| 		ASSERT(0);
+  15| 		return -EIO;
+  16| 	}
+  17| 
+  18| 	/*
+  19| 	 * We begin in transaction context with sc->ip ILOCKed but not joined
+  20| 	 * to the transaction.  To reset to the initial state, we must hold
+  21| 	 * sc->ip's ILOCK to prevent rename from updating parent pointer
+  22| 	 * information and the tempfile's ILOCK to clear its contents.
+  23| 	 */
+  24| 	xchk_iunlock(rx->sc, XFS_ILOCK_EXCL);
+  25| 	xrep_tempfile_ilock_both(sc);
+  26| 	xfs_trans_ijoin(sc->tp, sc->ip, 0);
+  27| 	xfs_trans_ijoin(sc->tp, sc->tempip, 0);
+  28| 
+  29| 	/*
+  30| 	 * Free all the blocks of the attr fork of the temp file, and reset
+  31| 	 * it back to local format.
+  32| 	 */
+  33| 	if (xfs_ifork_has_extents(&sc->tempip->i_af)) {
+  34| 		error = xrep_reap_ifork(sc, sc->tempip, XFS_ATTR_FORK);
+  35| 		if (error)
+  36| 			return error;
+  37| 
+  38| 		ASSERT(ifp->if_bytes == 0);
+  39| 		ifp->if_format = XFS_DINODE_FMT_LOCAL;
+  40| 	}
+  41| 
+  42| 	/* Reinitialize the attr fork to an empty shortform structure. */
+  43| 	hdr = xfs_idata_realloc(sc->tempip,
+  44| 			(int64_t)sizeof(*hdr) - ifp->if_bytes, XFS_ATTR_FORK);
+  45| 	memset(hdr, 0, sizeof(*hdr));
+  46| 	hdr->totsize = cpu_to_be16(sizeof(*hdr));
+  47| 	xfs_trans_log_inode(sc->tp, sc->tempip, XFS_ILOG_CORE | XFS_ILOG_ADATA);
+  48| 
+  49| 	/*
+  50| 	 * Roll this transaction to commit our reset ondisk.  The tempfile
+  51| 	 * should no longer be joined to the transaction, so we drop its ILOCK.
+  52| 	 * This should leave us in transaction context with sc->ip ILOCKed but
+  53| 	 * not joined to the transaction.
+  54| 	 */
+  55| 	error = xrep_roll_trans(sc);
+  56| 	if (error)
+  57| 		return error;
+  58| 	xrep_tempfile_iunlock(sc);
+  59| 
+  60| 	/*
+  61| 	 * Erase any accumulated parent pointer updates now that we've erased
+  62| 	 * the tempfile's attr fork.  We're resetting the entire repair state
+  63| 	 * back to where we were initially, except now we won't flush salvaged
+  64| 	 * xattrs until the very end.
+  65| 	 */
+  66| 	mutex_lock(&rx->lock);
+  67| 	xfarray_truncate(rx->pptr_recs);
+  68| 	xfblob_truncate(rx->pptr_names);
+  69| 	mutex_unlock(&rx->lock);
+  70| 
+  71| 	rx->can_flush = false;
+  72| 	rx->attrs_found = 0;
+  73| 
+  74| 	ASSERT(xfarray_bytes(rx->xattr_records) == 0);
+  75| 	ASSERT(xfblob_bytes(rx->xattr_blobs) == 0);
+  76| 	return 0;
+  77| }
+===== END OF A6016 =====
+
+END OF BATCH e5_post_code_B01

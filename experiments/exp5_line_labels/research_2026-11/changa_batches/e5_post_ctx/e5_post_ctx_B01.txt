@@ -1,0 +1,1857 @@
+BATCH e5_post_ctx_B01: 9 functions. IDs in order: B9954, B8747, B5553, B2961, B9295, B6089, B8760, B9831, B2812
+
+===== FUNCTION B9954 =====
+   1| static int nvme_parse_ana_log(struct nvme_ctrl *ctrl, void *data,
+   2| 		int (*cb)(struct nvme_ctrl *ctrl, struct nvme_ana_group_desc *,
+   3| 			void *))
+   4| 		__must_hold(&ctrl->ana_lock)
+   5| {
+   6| 	void *base = ctrl->ana_log_buf;
+   7| 	size_t offset = sizeof(struct nvme_ana_rsp_hdr);
+   8| 	int error, i;
+   9| 
+  10| 	lockdep_assert_held(&ctrl->ana_lock);
+  11| 
+  12| 	for (i = 0; i < le16_to_cpu(ctrl->ana_log_buf->ngrps); i++) {
+  13| 		struct nvme_ana_group_desc *desc = base + offset;
+  14| 		u32 nr_nsids;
+  15| 		size_t nsid_buf_size;
+  16| 
+  17| 		if (WARN_ON_ONCE(offset > ctrl->ana_log_size - sizeof(*desc)))
+  18| 			return -EINVAL;
+  19| 
+  20| 		nr_nsids = le32_to_cpu(desc->nnsids);
+  21| 		nsid_buf_size = flex_array_size(desc, nsids, nr_nsids);
+  22| 
+  23| 		if (WARN_ON_ONCE(desc->grpid == 0))
+  24| 			return -EINVAL;
+  25| 		if (WARN_ON_ONCE(le32_to_cpu(desc->grpid) > ctrl->anagrpmax))
+  26| 			return -EINVAL;
+  27| 		if (WARN_ON_ONCE(desc->state == 0))
+  28| 			return -EINVAL;
+  29| 		if (WARN_ON_ONCE(desc->state > NVME_ANA_CHANGE))
+  30| 			return -EINVAL;
+  31| 
+  32| 		offset += sizeof(*desc);
+  33| 		if (WARN_ON_ONCE(offset > ctrl->ana_log_size - nsid_buf_size))
+  34| 			return -EINVAL;
+  35| 
+  36| 		error = cb(ctrl, desc, data);
+  37| 		if (error)
+  38| 			return error;
+  39| 
+  40| 		offset += nsid_buf_size;
+  41| 	}
+  42| 
+  43| 	return 0;
+  44| }
+===== END OF B9954 =====
+===== CONTEXT FOR B9954 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function nvme_mpath_update() (it references the target function) ---- */
+void nvme_mpath_update(struct nvme_ctrl *ctrl)
+{
+	u32 nr_change_groups = 0;
+
+	if (!ctrl->ana_log_buf)
+		return;
+
+	mutex_lock(&ctrl->ana_lock);
+	nvme_parse_ana_log(ctrl, &nr_change_groups, nvme_update_ana_state);
+	mutex_unlock(&ctrl->ana_lock);
+}
+
+/* ---- same file: function nvme_mpath_add_disk() (it references the target function) ---- */
+void nvme_mpath_add_disk(struct nvme_ns *ns, __le32 anagrpid)
+{
+	if (nvme_ctrl_use_ana(ns->ctrl)) {
+		struct nvme_ana_group_desc desc = {
+			.grpid = anagrpid,
+			.state = 0,
+		};
+
+		mutex_lock(&ns->ctrl->ana_lock);
+		ns->ana_grpid = le32_to_cpu(anagrpid);
+		nvme_parse_ana_log(ns->ctrl, &desc, nvme_lookup_ana_group_desc);
+		mutex_unlock(&ns->ctrl->ana_lock);
+		if (desc.state) {
+			/* found the group desc: update */
+			nvme_update_ns_ana_state(&desc, ns);
+		} else {
+			/* group desc not found: trigger a re-read */
+			set_bit(NVME_NS_ANA_PENDING, &ns->flags);
+			queue_work(nvme_wq, &ns->ctrl->ana_work);
+		}
+	} else {
+		ns->ana_state = NVME_ANA_OPTIMIZED;
+		nvme_mpath_set_live(ns);
+	}
+
+}
+
+/* ---- same file: function nvme_read_ana_log() (it references the target function) ---- */
+static int nvme_read_ana_log(struct nvme_ctrl *ctrl)
+{
+	u32 nr_change_groups = 0;
+	int error;
+
+	mutex_lock(&ctrl->ana_lock);
+	error = nvme_get_log(ctrl, NVME_NSID_ALL, NVME_LOG_ANA, 0, NVME_CSI_NVM,
+			ctrl->ana_log_buf, ctrl->ana_log_size, 0);
+	if (error) {
+		dev_warn(ctrl->device, "Failed to get ANA log: %d\n", error);
+		goto out_unlock;
+	}
+
+	error = nvme_parse_ana_log(ctrl, &nr_change_groups,
+			nvme_update_ana_state);
+	if (error)
+		goto out_unlock;
+
+	/*
+	 * In theory we should have an ANATT timer per group as they might enter
+	 * the change state at different times.  But that is a lot of overhead
+	 * just to protect against a target that keeps entering new changes
+	 * states while never finishing previous ones.  But we'll still
+	 * eventually time out once all groups are in change state, so this
+	 * isn't a big deal.
+	 *
+	 * We also double the ANATT value to provide some slack for transports
+	 * or AEN processing overhead.
+	 */
+	if (nr_change_groups)
+		mod_timer(&ctrl->anatt_timer, ctrl->anatt * HZ * 2 + jiffies);
+	else
+		timer_delete_sync(&ctrl->anatt_timer);
+out_unlock:
+	mutex_unlock(&ctrl->ana_lock);
+	return error;
+}
+
+===== END OF CONTEXT FOR B9954 =====
+
+===== FUNCTION B8747 =====
+   1| static int __init eisa_irq_setup(char *str)
+   2| {
+   3| 	char *cur = str;
+   4| 	int val;
+   5| 
+   6| 	EISA_DBG("IRQ setup\n");
+   7| 	while (cur != NULL) {
+   8| 		char *pe;
+   9| 
+  10| 		val = (int) simple_strtoul(cur, &pe, 0);
+  11| 		if (val > 15 || val < 0) {
+  12| 			printk(KERN_ERR "eisa: EISA irq value are 0-15\n");
+  13| 			continue;
+  14| 		}
+  15| 		if (val == 2) {
+  16| 			val = 9;
+  17| 		}
+  18| 		eisa_make_irq_edge(val); /* clear the corresponding bit */
+  19| 		EISA_DBG("setting IRQ %d to edge-triggered mode\n", val);
+  20| 
+  21| 		if ((cur = strchr(cur, ','))) {
+  22| 			cur++;
+  23| 		} else {
+  24| 			break;
+  25| 		}
+  26| 	}
+  27| 	return 1;
+  28| }
+===== END OF B8747 =====
+===== CONTEXT FOR B8747 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function eisa_make_irq_edge() (referenced by the target function) ---- */
+void eisa_make_irq_edge(int num)
+{
+	if (eisa_irq_configured& (1<<num)) {
+		printk(KERN_WARNING
+		       "IRQ %d polarity configured twice (last to edge)\n",
+		       num);
+	}
+	eisa_irq_level &= ~(1<<num); /* clear the corresponding bit */
+	eisa_irq_configured |= (1<<num); /* set the corresponding bit */
+}
+
+/* ---- same file: definition referenced by the target function ---- */
+__setup("eisa_irq_edge=", eisa_irq_setup);
+
+/* ---- same file: definition referenced by the target function ---- */
+#if 0
+#define EISA_DBG(msg, arg...) printk(KERN_DEBUG "eisa: " msg, ## arg)
+#else
+#define EISA_DBG(msg, arg...)
+#endif
+
+===== END OF CONTEXT FOR B8747 =====
+
+===== FUNCTION B5553 =====
+    1| int
+    2| compound_send_recv(const unsigned int xid, struct cifs_ses *ses,
+    3| 		   struct TCP_Server_Info *server,
+    4| 		   const int flags, const int num_rqst, struct smb_rqst *rqst,
+    5| 		   int *resp_buf_type, struct kvec *resp_iov)
+    6| {
+    7| 	int i, j, optype, rc = 0;
+    8| 	struct mid_q_entry *mid[MAX_COMPOUND];
+    9| 	bool cancelled_mid[MAX_COMPOUND] = {false};
+   10| 	struct cifs_credits credits[MAX_COMPOUND] = {
+   11| 		{ .value = 0, .instance = 0 }
+   12| 	};
+   13| 	unsigned int instance;
+   14| 	char *buf;
+   15| 
+   16| 	optype = flags & CIFS_OP_MASK;
+   17| 
+   18| 	for (i = 0; i < num_rqst; i++)
+   19| 		resp_buf_type[i] = CIFS_NO_BUFFER;  /* no response buf yet */
+   20| 
+   21| 	if (!ses || !ses->server || !server) {
+   22| 		cifs_dbg(VFS, "Null session\n");
+   23| 		return smb_EIO(smb_eio_trace_null_pointers);
+   24| 	}
+   25| 
+   26| 	spin_lock(&server->srv_lock);
+   27| 	if (server->tcpStatus == CifsExiting) {
+   28| 		spin_unlock(&server->srv_lock);
+   29| 		return -ENOENT;
+   30| 	}
+   31| 	spin_unlock(&server->srv_lock);
+   32| 
+   33| 	/*
+   34| 	 * Wait for all the requests to become available.
+   35| 	 * This approach still leaves the possibility to be stuck waiting for
+   36| 	 * credits if the server doesn't grant credits to the outstanding
+   37| 	 * requests and if the client is completely idle, not generating any
+   38| 	 * other requests.
+   39| 	 * This can be handled by the eventual session reconnect.
+   40| 	 */
+   41| 	rc = wait_for_compound_request(server, num_rqst, flags,
+   42| 				       &instance);
+   43| 	if (rc)
+   44| 		return rc;
+   45| 
+   46| 	for (i = 0; i < num_rqst; i++) {
+   47| 		credits[i].value = 1;
+   48| 		credits[i].instance = instance;
+   49| 	}
+   50| 
+   51| 	/*
+   52| 	 * Make sure that we sign in the same order that we send on this socket
+   53| 	 * and avoid races inside tcp sendmsg code that could cause corruption
+   54| 	 * of smb data.
+   55| 	 */
+   56| 
+   57| 	cifs_server_lock(server);
+   58| 
+   59| 	/*
+   60| 	 * All the parts of the compound chain belong obtained credits from the
+   61| 	 * same session. We can not use credits obtained from the previous
+   62| 	 * session to send this request. Check if there were reconnects after
+   63| 	 * we obtained credits and return -EAGAIN in such cases to let callers
+   64| 	 * handle it.
+   65| 	 */
+   66| 	if (instance != server->reconnect_instance) {
+   67| 		cifs_server_unlock(server);
+   68| 		for (j = 0; j < num_rqst; j++)
+   69| 			add_credits(server, &credits[j], optype);
+   70| 		return -EAGAIN;
+   71| 	}
+   72| 
+   73| 	for (i = 0; i < num_rqst; i++) {
+   74| 		mid[i] = server->ops->setup_request(ses, server, &rqst[i]);
+   75| 		if (IS_ERR(mid[i])) {
+   76| 			revert_current_mid(server, i);
+   77| 			for (j = 0; j < i; j++)
+   78| 				delete_mid(server, mid[j]);
+   79| 			cifs_server_unlock(server);
+   80| 
+   81| 			/* Update # of requests on wire to server */
+   82| 			for (j = 0; j < num_rqst; j++)
+   83| 				add_credits(server, &credits[j], optype);
+   84| 			return PTR_ERR(mid[i]);
+   85| 		}
+   86| 
+   87| 		mid[i]->sr_flags = flags;
+   88| 		mid[i]->mid_state = MID_REQUEST_SUBMITTED;
+   89| 		mid[i]->optype = optype;
+   90| 		/*
+   91| 		 * Invoke callback for every part of the compound chain
+   92| 		 * to calculate credits properly. Wake up this thread only when
+   93| 		 * the last element is received.
+   94| 		 */
+   95| 		if (i < num_rqst - 1)
+   96| 			mid[i]->callback = cifs_compound_callback;
+   97| 		else
+   98| 			mid[i]->callback = cifs_compound_last_callback;
+   99| 	}
+  100| 	rc = smb_send_rqst(server, num_rqst, rqst, flags);
+  101| 
+  102| 	for (i = 0; i < num_rqst; i++)
+  103| 		cifs_save_when_sent(mid[i]);
+  104| 
+  105| 	if (rc < 0) {
+  106| 		revert_current_mid(server, num_rqst);
+  107| 		server->sequence_number -= 2;
+  108| 		for (i = 0; i < num_rqst; i++) {
+  109| 			delete_mid(server, mid[i]);
+  110| 			cancelled_mid[i] = true;
+  111| 		}
+  112| 	}
+  113| 
+  114| 	cifs_server_unlock(server);
+  115| 
+  116| 	/*
+  117| 	 * If sending failed for some reason or it is an oplock break that we
+  118| 	 * will not receive a response to - return credits back
+  119| 	 */
+  120| 	if (rc < 0 || (flags & CIFS_NO_SRV_RSP)) {
+  121| 		for (i = 0; i < num_rqst; i++)
+  122| 			add_credits(server, &credits[i], optype);
+  123| 		goto out;
+  124| 	}
+  125| 
+  126| 	/*
+  127| 	 * At this point the request is passed to the network stack - we assume
+  128| 	 * that any credits taken from the server structure on the client have
+  129| 	 * been spent and we can't return them back. Once we receive responses
+  130| 	 * we will collect credits granted by the server in the mid callbacks
+  131| 	 * and add those credits to the server structure.
+  132| 	 */
+  133| 
+  134| 	/*
+  135| 	 * Compounding is never used during session establish.
+  136| 	 */
+  137| 	spin_lock(&ses->ses_lock);
+  138| 	if ((ses->ses_status == SES_NEW) || (optype & CIFS_NEG_OP) || (optype & CIFS_SESS_OP)) {
+  139| 		spin_unlock(&ses->ses_lock);
+  140| 
+  141| 		if (WARN_ON_ONCE(num_rqst != 1 || !resp_iov))
+  142| 			return -EINVAL;
+  143| 
+  144| 		cifs_server_lock(server);
+  145| 		smb311_update_preauth_hash(ses, server, rqst[0].rq_iov, rqst[0].rq_nvec);
+  146| 		cifs_server_unlock(server);
+  147| 
+  148| 		spin_lock(&ses->ses_lock);
+  149| 	}
+  150| 	spin_unlock(&ses->ses_lock);
+  151| 
+  152| 	for (i = 0; i < num_rqst; i++) {
+  153| 		rc = wait_for_response(server, mid[i]);
+  154| 		if (rc != 0)
+  155| 			break;
+  156| 	}
+  157| 	if (rc != 0) {
+  158| 		for (; i < num_rqst; i++) {
+  159| 			cifs_server_dbg(FYI, "Cancelling wait for mid %llu cmd: %d\n",
+  160| 				 mid[i]->mid, le16_to_cpu(mid[i]->command));
+  161| 			send_cancel(ses, server, &rqst[i], mid[i], xid);
+  162| 			spin_lock(&mid[i]->mid_lock);
+  163| 			mid[i]->wait_cancelled = true;
+  164| 			if (mid[i]->mid_state == MID_REQUEST_SUBMITTED ||
+  165| 			    mid[i]->mid_state == MID_RESPONSE_RECEIVED) {
+  166| 				mid[i]->callback = cifs_cancelled_callback;
+  167| 				cancelled_mid[i] = true;
+  168| 				credits[i].value = 0;
+  169| 			}
+  170| 			spin_unlock(&mid[i]->mid_lock);
+  171| 		}
+  172| 	}
+  173| 
+  174| 	for (i = 0; i < num_rqst; i++) {
+  175| 		if (rc < 0)
+  176| 			goto out;
+  177| 
+  178| 		rc = cifs_sync_mid_result(mid[i], server);
+  179| 		if (rc != 0) {
+  180| 			/* mark this mid as cancelled to not free it below */
+  181| 			cancelled_mid[i] = true;
+  182| 			goto out;
+  183| 		}
+  184| 
+  185| 		if (!mid[i]->resp_buf ||
+  186| 		    mid[i]->mid_state != MID_RESPONSE_READY) {
+  187| 			rc = smb_EIO1(smb_eio_trace_rx_mid_unready, mid[i]->mid_state);
+  188| 			cifs_dbg(FYI, "Bad MID state?\n");
+  189| 			goto out;
+  190| 		}
+  191| 
+  192| 		rc = server->ops->check_receive(mid[i], server,
+  193| 						flags & CIFS_LOG_ERROR);
+  194| 
+  195| 		if (resp_iov) {
+  196| 			buf = (char *)mid[i]->resp_buf;
+  197| 			resp_iov[i].iov_base = buf;
+  198| 			resp_iov[i].iov_len = mid[i]->resp_buf_size;
+  199| 
+  200| 			if (mid[i]->large_buf)
+  201| 				resp_buf_type[i] = CIFS_LARGE_BUFFER;
+  202| 			else
+  203| 				resp_buf_type[i] = CIFS_SMALL_BUFFER;
+  204| 
+  205| 			/* mark it so buf will not be freed by delete_mid */
+  206| 			if ((flags & CIFS_NO_RSP_BUF) == 0)
+  207| 				mid[i]->resp_buf = NULL;
+  208| 		}
+  209| 	}
+  210| 
+  211| 	/*
+  212| 	 * Compounding is never used during session establish.
+  213| 	 */
+  214| 	spin_lock(&ses->ses_lock);
+  215| 	if ((ses->ses_status == SES_NEW) || (optype & CIFS_NEG_OP) || (optype & CIFS_SESS_OP)) {
+  216| 		struct kvec iov = {
+  217| 			.iov_base = resp_iov[0].iov_base,
+  218| 			.iov_len = resp_iov[0].iov_len
+  219| 		};
+  220| 		spin_unlock(&ses->ses_lock);
+  221| 		cifs_server_lock(server);
+  222| 		smb311_update_preauth_hash(ses, server, &iov, 1);
+  223| 		cifs_server_unlock(server);
+  224| 		spin_lock(&ses->ses_lock);
+  225| 	}
+  226| 	spin_unlock(&ses->ses_lock);
+  227| 
+  228| out:
+  229| 	/*
+  230| 	 * This will dequeue all mids. After this it is important that the
+  231| 	 * demultiplex_thread will not process any of these mids any further.
+  232| 	 * This is prevented above by using a noop callback that will not
+  233| 	 * wake this thread except for the very last PDU.
+  234| 	 */
+  235| 	for (i = 0; i < num_rqst; i++) {
+  236| 		if (!cancelled_mid[i])
+  237| 			delete_mid(server, mid[i]);
+  238| 	}
+  239| 
+  240| 	return rc;
+  241| }
+===== END OF B5553 =====
+===== CONTEXT FOR B5553 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function cifs_compound_last_callback() (referenced by the target function) ---- */
+static void
+cifs_compound_last_callback(struct TCP_Server_Info *server, struct mid_q_entry *mid)
+{
+	cifs_compound_callback(server, mid);
+	cifs_wake_up_task(server, mid);
+}
+
+/* ---- same file: function cifs_cancelled_callback() (referenced by the target function) ---- */
+static void
+cifs_cancelled_callback(struct TCP_Server_Info *server, struct mid_q_entry *mid)
+{
+	cifs_compound_callback(server, mid);
+	release_mid(server, mid);
+}
+
+/* ---- same file: function delete_mid() (referenced by the target function) ---- */
+void
+delete_mid(struct TCP_Server_Info *server, struct mid_q_entry *mid)
+{
+	spin_lock(&server->mid_queue_lock);
+
+	if (!mid->deleted_from_q) {
+		list_del_init(&mid->qhead);
+		mid->deleted_from_q = true;
+	}
+	spin_unlock(&server->mid_queue_lock);
+
+	release_mid(server, mid);
+}
+
+/* ---- same file: function cifs_compound_callback() (referenced by the target function) ---- */
+static void
+cifs_compound_callback(struct TCP_Server_Info *server, struct mid_q_entry *mid)
+{
+	struct cifs_credits credits = {
+		.value = server->ops->get_credits(mid),
+		.instance = server->reconnect_instance,
+	};
+
+	add_credits(server, &credits, mid->optype);
+
+	if (mid->mid_state == MID_RESPONSE_RECEIVED)
+		mid->mid_state = MID_RESPONSE_READY;
+}
+
+/* ---- same file: function wait_for_response() (referenced by the target function) ---- */
+int wait_for_response(struct TCP_Server_Info *server, struct mid_q_entry *mid)
+{
+	unsigned int sleep_state = TASK_KILLABLE;
+	int error;
+
+	if (mid->sr_flags & CIFS_INTERRUPTIBLE_WAIT)
+		sleep_state = TASK_INTERRUPTIBLE;
+
+	error = wait_event_state(server->response_q,
+				 mid->mid_state != MID_REQUEST_SUBMITTED &&
+				 mid->mid_state != MID_RESPONSE_RECEIVED,
+				 (sleep_state | TASK_FREEZABLE_UNSAFE));
+	if (error < 0)
+		return -ERESTARTSYS;
+
+	return 0;
+}
+
+/* ---- same file: function smb_send_rqst() (referenced by the target function) ---- */
+static int
+smb_send_rqst(struct TCP_Server_Info *server, int num_rqst,
+	      struct smb_rqst *rqst, int flags)
+{
+	struct smb2_transform_hdr tr_hdr;
+	struct smb_rqst new_rqst[MAX_COMPOUND] = {};
+	struct kvec iov = {
+		.iov_base = &tr_hdr,
+		.iov_len = sizeof(tr_hdr),
+	};
+	int rc;
+
+	if (flags & CIFS_COMPRESS_REQ)
+		return smb_compress(server, &rqst[0], __smb_send_rqst);
+
+	if (!(flags & CIFS_TRANSFORM_REQ))
+		return __smb_send_rqst(server, num_rqst, rqst);
+
+	if (WARN_ON_ONCE(num_rqst > MAX_COMPOUND - 1))
+		return smb_EIO1(smb_eio_trace_tx_max_compound, num_rqst);
+
+	if (!server->ops->init_transform_rq) {
+		cifs_server_dbg(VFS, "Encryption requested but transform callback is missing\n");
+		return smb_EIO(smb_eio_trace_tx_need_transform);
+	}
+
+	new_rqst[0].rq_iov = &iov;
+	new_rqst[0].rq_nvec = 1;
+
+	rc = server->ops->init_transform_rq(server, num_rqst + 1,
+					    new_rqst, rqst);
+	if (!rc) {
+		rc = __smb_send_rqst(server, num_rqst + 1, new_rqst);
+		smb3_free_compound_rqst(num_rqst, &new_rqst[1]);
+	}
+	return rc;
+}
+
+/* ---- same file: function cifs_sync_mid_result() (referenced by the target function) ---- */
+int cifs_sync_mid_result(struct mid_q_entry *mid, struct TCP_Server_Info *server)
+{
+	int rc = 0;
+
+	cifs_dbg(FYI, "%s: cmd=%d mid=%llu state=%d\n",
+		 __func__, le16_to_cpu(mid->command), mid->mid, mid->mid_state);
+
+	spin_lock(&server->mid_queue_lock);
+	switch (mid->mid_state) {
+	case MID_RESPONSE_READY:
+		spin_unlock(&server->mid_queue_lock);
+		return rc;
+	case MID_RETRY_NEEDED:
+		rc = -EAGAIN;
+		break;
+	case MID_RESPONSE_MALFORMED:
+		rc = smb_EIO(smb_eio_trace_rx_sync_mid_malformed);
+		break;
+	case MID_SHUTDOWN:
+		rc = -EHOSTDOWN;
+		break;
+	case MID_RC:
+		rc = mid->mid_rc;
+		break;
+	default:
+		if (mid->deleted_from_q == false) {
+			list_del_init(&mid->qhead);
+			mid->deleted_from_q = true;
+		}
+		spin_unlock(&server->mid_queue_lock);
+		cifs_server_dbg(VFS, "%s: invalid mid state mid=%llu state=%d\n",
+			 __func__, mid->mid, mid->mid_state);
+		rc = smb_EIO1(smb_eio_trace_rx_sync_mid_invalid, mid->mid_state);
+		goto sync_mid_done;
+	}
+	spin_unlock(&server->mid_queue_lock);
+
+sync_mid_done:
+	release_mid(server, mid);
+	return rc;
+}
+
+/* ---- same file: function wait_for_compound_request() (referenced by the target function) ---- */
+static int
+wait_for_compound_request(struct TCP_Server_Info *server, int num,
+			  const int flags, unsigned int *instance)
+{
+	int *credits;
+	int scredits, in_flight;
+
+	credits = server->ops->get_credits_field(server, flags & CIFS_OP_MASK);
+
+	spin_lock(&server->req_lock);
+	scredits = *credits;
+	in_flight = server->in_flight;
+
+	if (*credits < num) {
+		/*
+		 * If the server is tight on resources or just gives us less
+		 * credits for other reasons (e.g. requests are coming out of
+		 * order and the server delays granting more credits until it
+		 * processes a missing mid) and we exhausted most available
+		 * credits there may be situations when we try to send
+		 * a compound request but we don't have enough credits. At this
+		 * point the client needs to decide if it should wait for
+		 * additional credits or fail the request. If at least one
+		 * request is in flight there is a high probability that the
+		 * server will return enough credits to satisfy this compound
+		 * request.
+		 *
+		 * Return immediately if no requests in flight since we will be
+		 * stuck on waiting for credits.
+		 */
+		if (server->in_flight == 0) {
+			spin_unlock(&server->req_lock);
+			trace_smb3_insufficient_credits(server->current_mid,
+					server->conn_id, server->hostname, scredits,
+					num, in_flight);
+			cifs_dbg(FYI, "%s: %d requests in flight, needed %d total=%d\n",
+					__func__, in_flight, num, scredits);
+			return -EDEADLK;
+		}
+	}
+	spin_unlock(&server->req_lock);
+
+	return wait_for_free_credits(server, num, 60000, flags,
+				     instance);
+}
+
+/* ---- same file: function cifs_send_recv() (it references the target function) ---- */
+int
+cifs_send_recv(const unsigned int xid, struct cifs_ses *ses,
+	       struct TCP_Server_Info *server,
+	       struct smb_rqst *rqst, int *resp_buf_type, const int flags,
+	       struct kvec *resp_iov)
+{
+	return compound_send_recv(xid, ses, server, flags, 1,
+				  rqst, resp_buf_type, resp_iov);
+}
+
+===== END OF CONTEXT FOR B5553 =====
+
+===== FUNCTION B2961 =====
+    1| static void read_bulk_callback(struct urb *urb)
+    2| {
+    3| 	pegasus_t *pegasus = urb->context;
+    4| 	struct net_device *net;
+    5| 	u8 *buf = urb->transfer_buffer;
+    6| 	int rx_status, count = urb->actual_length;
+    7| 	int status = urb->status;
+    8| 	int rx_offset = 0;
+    9| 	__u16 pkt_len;
+   10| 
+   11| 	if (!pegasus)
+   12| 		return;
+   13| 
+   14| 	net = pegasus->net;
+   15| 	if (!netif_device_present(net) || !netif_running(net))
+   16| 		return;
+   17| 
+   18| 	switch (status) {
+   19| 	case 0:
+   20| 		break;
+   21| 	case -ETIME:
+   22| 		netif_dbg(pegasus, rx_err, net, "reset MAC\n");
+   23| 		pegasus->flags &= ~PEGASUS_RX_BUSY;
+   24| 		break;
+   25| 	case -EPIPE:		/* stall, or disconnect from TT */
+   26| 		/* FIXME schedule work to clear the halt */
+   27| 		netif_warn(pegasus, rx_err, net, "no rx stall recovery\n");
+   28| 		return;
+   29| 	case -ENOENT:
+   30| 	case -ECONNRESET:
+   31| 	case -ESHUTDOWN:
+   32| 		netif_dbg(pegasus, ifdown, net, "rx unlink, %d\n", status);
+   33| 		return;
+   34| 	default:
+   35| 		netif_dbg(pegasus, rx_err, net, "RX status %d\n", status);
+   36| 		goto goon;
+   37| 	}
+   38| 
+   39| 	if (count < 4)
+   40| 		goto goon;
+   41| 
+   42| 	rx_status = buf[count - 2];
+   43| 	if (rx_status & 0x1c) {
+   44| 		netif_dbg(pegasus, rx_err, net,
+   45| 			  "RX packet error %x\n", rx_status);
+   46| 		net->stats.rx_errors++;
+   47| 		if (rx_status & 0x04)	/* runt	*/
+   48| 			net->stats.rx_length_errors++;
+   49| 		if (rx_status & 0x08)
+   50| 			net->stats.rx_crc_errors++;
+   51| 		if (rx_status & 0x10)	/* extra bits	*/
+   52| 			net->stats.rx_frame_errors++;
+   53| 		goto goon;
+   54| 	}
+   55| 	if (pegasus->chip == 0x8513) {
+   56| 		pkt_len = le32_to_cpu(*(__le32 *)urb->transfer_buffer);
+   57| 		pkt_len &= 0x0fff;
+   58| 		rx_offset = 2;
+   59| 	} else {
+   60| 		pkt_len = buf[count - 3] << 8;
+   61| 		pkt_len += buf[count - 4];
+   62| 		pkt_len &= 0xfff;
+   63| 		pkt_len -= 4;
+   64| 	}
+   65| 
+   66| 	/*
+   67| 	 * If the packet is unreasonably long, quietly drop it rather than
+   68| 	 * kernel panicing by calling skb_put.
+   69| 	 */
+   70| 	if (pkt_len > PEGASUS_MTU - rx_offset)
+   71| 		goto goon;
+   72| 
+   73| 	/*
+   74| 	 * at this point we are sure pegasus->rx_skb != NULL
+   75| 	 * so we go ahead and pass up the packet.
+   76| 	 */
+   77| 	skb_reserve(pegasus->rx_skb, rx_offset);
+   78| 	skb_put(pegasus->rx_skb, pkt_len);
+   79| 	pegasus->rx_skb->protocol = eth_type_trans(pegasus->rx_skb, net);
+   80| 	netif_rx(pegasus->rx_skb);
+   81| 	net->stats.rx_packets++;
+   82| 	net->stats.rx_bytes += pkt_len;
+   83| 
+   84| 	if (pegasus->flags & PEGASUS_UNPLUG)
+   85| 		return;
+   86| 
+   87| 	pegasus->rx_skb = __netdev_alloc_skb_ip_align(pegasus->net, PEGASUS_MTU,
+   88| 						      GFP_ATOMIC);
+   89| 
+   90| 	if (pegasus->rx_skb == NULL)
+   91| 		goto tl_sched;
+   92| goon:
+   93| 	usb_fill_bulk_urb(pegasus->rx_urb, pegasus->usb,
+   94| 			  usb_rcvbulkpipe(pegasus->usb, PEGASUS_USB_EP_BULK_IN),
+   95| 			  pegasus->rx_skb->data, PEGASUS_MTU,
+   96| 			  read_bulk_callback, pegasus);
+   97| 	rx_status = usb_submit_urb(pegasus->rx_urb, GFP_ATOMIC);
+   98| 	if (rx_status == -ENODEV)
+   99| 		netif_device_detach(pegasus->net);
+  100| 	else if (rx_status) {
+  101| 		pegasus->flags |= PEGASUS_RX_URB_FAIL;
+  102| 		goto tl_sched;
+  103| 	} else {
+  104| 		pegasus->flags &= ~PEGASUS_RX_URB_FAIL;
+  105| 	}
+  106| 
+  107| 	return;
+  108| 
+  109| tl_sched:
+  110| 	tasklet_schedule(&pegasus->rx_tl);
+  111| }
+===== END OF B2961 =====
+===== CONTEXT FOR B2961 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: definition referenced by the target function ---- */
+enum pegasus_usb_ep {
+	PEGASUS_USB_EP_CONTROL	= 0,
+	PEGASUS_USB_EP_BULK_IN	= 1,
+	PEGASUS_USB_EP_BULK_OUT	= 2,
+	PEGASUS_USB_EP_INT_IN	= 3,
+};
+
+/* ---- same file: function pegasus_resume() (it references the target function) ---- */
+static int pegasus_resume(struct usb_interface *intf)
+{
+	struct pegasus *pegasus = usb_get_intfdata(intf);
+
+	netif_device_attach(pegasus->net);
+	if (netif_running(pegasus->net)) {
+		pegasus->rx_urb->status = 0;
+		pegasus->rx_urb->actual_length = 0;
+		read_bulk_callback(pegasus->rx_urb);
+
+		pegasus->intr_urb->status = 0;
+		pegasus->intr_urb->actual_length = 0;
+		intr_callback(pegasus->intr_urb);
+	}
+	queue_delayed_work(system_long_wq, &pegasus->carrier_check,
+				CARRIER_CHECK_DELAY);
+	return 0;
+}
+
+/* ---- same file: function rx_fixup() (it references the target function) ---- */
+static void rx_fixup(struct tasklet_struct *t)
+{
+	pegasus_t *pegasus = from_tasklet(pegasus, t, rx_tl);
+	int status;
+
+	if (pegasus->flags & PEGASUS_UNPLUG)
+		return;
+
+	if (pegasus->flags & PEGASUS_RX_URB_FAIL)
+		if (pegasus->rx_skb)
+			goto try_again;
+	if (pegasus->rx_skb == NULL)
+		pegasus->rx_skb = __netdev_alloc_skb_ip_align(pegasus->net,
+							      PEGASUS_MTU,
+							      GFP_ATOMIC);
+	if (pegasus->rx_skb == NULL) {
+		netif_warn(pegasus, rx_err, pegasus->net, "low on memory\n");
+		tasklet_schedule(&pegasus->rx_tl);
+		return;
+	}
+	usb_fill_bulk_urb(pegasus->rx_urb, pegasus->usb,
+			  usb_rcvbulkpipe(pegasus->usb, PEGASUS_USB_EP_BULK_IN),
+			  pegasus->rx_skb->data, PEGASUS_MTU,
+			  read_bulk_callback, pegasus);
+try_again:
+	status = usb_submit_urb(pegasus->rx_urb, GFP_ATOMIC);
+	if (status == -ENODEV)
+		netif_device_detach(pegasus->net);
+	else if (status) {
+		pegasus->flags |= PEGASUS_RX_URB_FAIL;
+		tasklet_schedule(&pegasus->rx_tl);
+	} else {
+		pegasus->flags &= ~PEGASUS_RX_URB_FAIL;
+	}
+}
+
+/* ---- same file: function pegasus_open() (it references the target function) ---- */
+static int pegasus_open(struct net_device *net)
+{
+	pegasus_t *pegasus = netdev_priv(net);
+	int res=-ENOMEM;
+
+	if (pegasus->rx_skb == NULL)
+		pegasus->rx_skb = __netdev_alloc_skb_ip_align(pegasus->net,
+							      PEGASUS_MTU,
+							      GFP_KERNEL);
+	if (!pegasus->rx_skb)
+		goto exit;
+
+	set_registers(pegasus, EthID, 6, net->dev_addr);
+
+	usb_fill_bulk_urb(pegasus->rx_urb, pegasus->usb,
+			  usb_rcvbulkpipe(pegasus->usb, PEGASUS_USB_EP_BULK_IN),
+			  pegasus->rx_skb->data, PEGASUS_MTU,
+			  read_bulk_callback, pegasus);
+	if ((res = usb_submit_urb(pegasus->rx_urb, GFP_KERNEL))) {
+		if (res == -ENODEV)
+			netif_device_detach(pegasus->net);
+		netif_dbg(pegasus, ifup, net, "failed rx_urb, %d\n", res);
+		goto exit;
+	}
+
+	usb_fill_int_urb(pegasus->intr_urb, pegasus->usb,
+			 usb_rcvintpipe(pegasus->usb, PEGASUS_USB_EP_INT_IN),
+			 pegasus->intr_buff, sizeof(pegasus->intr_buff),
+			 intr_callback, pegasus, pegasus->intr_interval);
+	if ((res = usb_submit_urb(pegasus->intr_urb, GFP_KERNEL))) {
+		if (res == -ENODEV)
+			netif_device_detach(pegasus->net);
+		netif_dbg(pegasus, ifup, net, "failed intr_urb, %d\n", res);
+		usb_kill_urb(pegasus->rx_urb);
+		goto exit;
+	}
+	res = enable_net_traffic(net, pegasus->usb);
+	if (res < 0) {
+		netif_dbg(pegasus, ifup, net,
+			  "can't enable_net_traffic() - %d\n", res);
+		res = -EIO;
+		usb_kill_urb(pegasus->rx_urb);
+		usb_kill_urb(pegasus->intr_urb);
+		goto exit;
+	}
+	set_carrier(net);
+	netif_start_queue(net);
+	netif_dbg(pegasus, ifup, net, "open\n");
+	res = 0;
+exit:
+	return res;
+}
+
+===== END OF CONTEXT FOR B2961 =====
+
+===== FUNCTION B9295 =====
+   1| static void amdgpu_gem_object_close(struct drm_gem_object *obj,
+   2| 				    struct drm_file *file_priv)
+   3| {
+   4| 	struct amdgpu_bo *bo = gem_to_amdgpu_bo(obj);
+   5| 	struct amdgpu_device *adev = amdgpu_ttm_adev(bo->tbo.bdev);
+   6| 	struct amdgpu_fpriv *fpriv = file_priv->driver_priv;
+   7| 	struct amdgpu_vm *vm = &fpriv->vm;
+   8| 
+   9| 	struct dma_fence *fence = NULL;
+  10| 	struct amdgpu_bo_va *bo_va;
+  11| 	struct drm_exec exec;
+  12| 	long r;
+  13| 
+  14| 	drm_exec_init(&exec, DRM_EXEC_IGNORE_DUPLICATES, 0);
+  15| 	drm_exec_until_all_locked(&exec) {
+  16| 		r = drm_exec_prepare_obj(&exec, &bo->tbo.base, 1);
+  17| 		drm_exec_retry_on_contention(&exec);
+  18| 		if (unlikely(r))
+  19| 			goto out_unlock;
+  20| 
+  21| 		r = amdgpu_vm_lock_pd(vm, &exec, 0);
+  22| 		drm_exec_retry_on_contention(&exec);
+  23| 		if (unlikely(r))
+  24| 			goto out_unlock;
+  25| 	}
+  26| 
+  27| 	if (!amdgpu_vm_is_bo_always_valid(vm, bo))
+  28| 		amdgpu_evf_mgr_detach_fence(&fpriv->evf_mgr, bo);
+  29| 
+  30| 	bo_va = amdgpu_vm_bo_find(vm, bo);
+  31| 	if (!bo_va || --bo_va->ref_count)
+  32| 		goto out_unlock;
+  33| 
+  34| 	amdgpu_vm_bo_del(adev, bo_va);
+  35| 	amdgpu_vm_bo_update_shared(bo);
+  36| 	if (!amdgpu_vm_ready(vm))
+  37| 		goto out_unlock;
+  38| 
+  39| 	r = amdgpu_vm_clear_freed(adev, vm, &fence);
+  40| 	if (unlikely(r < 0) && !drm_dev_is_unplugged(adev_to_drm(adev)))
+  41| 		dev_err(adev->dev, "failed to clear page "
+  42| 			"tables on GEM object close (%ld)\n", r);
+  43| 	if (r || !fence)
+  44| 		goto out_unlock;
+  45| 
+  46| 	amdgpu_bo_fence(bo, fence, true);
+  47| 	dma_fence_put(fence);
+  48| 
+  49| out_unlock:
+  50| 	if (r && !drm_dev_is_unplugged(adev_to_drm(adev)))
+  51| 		dev_err(adev->dev, "leaking bo va (%ld)\n", r);
+  52| 	drm_exec_fini(&exec);
+  53| }
+===== END OF B9295 =====
+===== CONTEXT FOR B9295 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: definition referenced by the target function ---- */
+const struct drm_gem_object_funcs amdgpu_gem_object_funcs = {
+	.free = amdgpu_gem_object_free,
+	.open = amdgpu_gem_object_open,
+	.close = amdgpu_gem_object_close,
+	.export = amdgpu_gem_prime_export,
+	.vmap = drm_gem_ttm_vmap,
+	.vunmap = drm_gem_ttm_vunmap,
+	.mmap = amdgpu_gem_object_mmap,
+	.vm_ops = &amdgpu_gem_vm_ops,
+};
+
+===== END OF CONTEXT FOR B9295 =====
+
+===== FUNCTION B6089 =====
+   1| static __always_inline void *patch_map(void *addr, const unsigned int fixmap)
+   2| {
+   3| 	uintptr_t uintaddr = (uintptr_t) addr;
+   4| 	phys_addr_t phys;
+   5| 
+   6| 	if (core_kernel_text(uintaddr) || is_kernel_exittext(uintaddr)) {
+   7| 		if (!IS_ENABLED(CONFIG_STRICT_KERNEL_RWX))
+   8| 			return addr;
+   9| 		phys = __pa_symbol(addr);
+  10| 	} else if (IS_ENABLED(CONFIG_EXECMEM)) {
+  11| 		struct page *page = vmalloc_to_page(addr);
+  12| 
+  13| 		BUG_ON(!page);
+  14| 		phys = page_to_phys(page) + offset_in_page(addr);
+  15| 	} else {
+  16| 		return addr;
+  17| 	}
+  18| 
+  19| 	return (void *)set_fixmap_offset(fixmap, phys);
+  20| }
+===== END OF B6089 =====
+===== CONTEXT FOR B6089 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function is_kernel_exittext() (referenced by the target function) ---- */
+static inline bool is_kernel_exittext(uintptr_t addr)
+{
+	return system_state < SYSTEM_RUNNING &&
+		addr >= (uintptr_t)__exittext_begin &&
+		addr < (uintptr_t)__exittext_end;
+}
+
+/* ---- same file: function __patch_insn_set() (it references the target function) ---- */
+static int __patch_insn_set(void *addr, u8 c, size_t len)
+{
+	bool across_pages = (offset_in_page(addr) + len) > PAGE_SIZE;
+	void *waddr = addr;
+
+	/*
+	 * Only two pages can be mapped at a time for writing.
+	 */
+	if (len + offset_in_page(addr) > 2 * PAGE_SIZE)
+		return -EINVAL;
+	/*
+	 * Before reaching here, it was expected to lock the text_mutex
+	 * already, so we don't need to give another lock here and could
+	 * ensure that it was safe between each cores.
+	 */
+	lockdep_assert_held(&text_mutex);
+
+	preempt_disable();
+
+	if (across_pages)
+		patch_map(addr + PAGE_SIZE, FIX_TEXT_POKE1);
+
+	waddr = patch_map(addr, FIX_TEXT_POKE0);
+
+	memset(waddr, c, len);
+
+	/*
+	 * We could have just patched a function that is about to be
+	 * called so make sure we don't execute partially patched
+	 * instructions by flushing the icache as soon as possible.
+	 */
+	local_flush_icache_range((unsigned long)waddr,
+				 (unsigned long)waddr + len);
+
+	patch_unmap(FIX_TEXT_POKE0);
+
+	if (across_pages)
+		patch_unmap(FIX_TEXT_POKE1);
+
+	preempt_enable();
+
+	return 0;
+}
+
+/* ---- same file: function __patch_insn_write() (it references the target function) ---- */
+static int __patch_insn_write(void *addr, const void *insn, size_t len)
+{
+	bool across_pages = (offset_in_page(addr) + len) > PAGE_SIZE;
+	void *waddr = addr;
+	int ret;
+
+	/*
+	 * Only two pages can be mapped at a time for writing.
+	 */
+	if (len + offset_in_page(addr) > 2 * PAGE_SIZE)
+		return -EINVAL;
+
+	/*
+	 * Before reaching here, it was expected to lock the text_mutex
+	 * already, so we don't need to give another lock here and could
+	 * ensure that it was safe between each cores.
+	 *
+	 * We're currently using stop_machine() for ftrace & kprobes, and while
+	 * that ensures text_mutex is held before installing the mappings it
+	 * does not ensure text_mutex is held by the calling thread.  That's
+	 * safe but triggers a lockdep failure, so just elide it for that
+	 * specific case.
+	 */
+	if (!riscv_patch_in_stop_machine)
+		lockdep_assert_held(&text_mutex);
+
+	preempt_disable();
+
+	if (across_pages)
+		patch_map(addr + PAGE_SIZE, FIX_TEXT_POKE1);
+
+	waddr = patch_map(addr, FIX_TEXT_POKE0);
+
+	ret = copy_to_kernel_nofault(waddr, insn, len);
+
+	/*
+	 * We could have just patched a function that is about to be
+	 * called so make sure we don't execute partially patched
+	 * instructions by flushing the icache as soon as possible.
+	 */
+	local_flush_icache_range((unsigned long)waddr,
+				 (unsigned long)waddr + len);
+
+	patch_unmap(FIX_TEXT_POKE0);
+
+	if (across_pages)
+		patch_unmap(FIX_TEXT_POKE1);
+
+	preempt_enable();
+
+	return ret;
+}
+
+===== END OF CONTEXT FOR B6089 =====
+
+===== FUNCTION B8760 =====
+    1| static enum scan_result try_collapse_pte_mapped_thp(struct mm_struct *mm, unsigned long addr,
+    2| 		bool install_pmd)
+    3| {
+    4| 	enum scan_result result = SCAN_FAIL;
+    5| 	int nr_mapped_ptes = 0;
+    6| 	unsigned int nr_batch_ptes;
+    7| 	struct mmu_notifier_range range;
+    8| 	bool notified = false;
+    9| 	unsigned long haddr = addr & HPAGE_PMD_MASK;
+   10| 	unsigned long end = haddr + HPAGE_PMD_SIZE;
+   11| 	struct vm_area_struct *vma = vma_lookup(mm, haddr);
+   12| 	struct folio *folio;
+   13| 	pte_t *start_pte, *pte;
+   14| 	pmd_t *pmd, pgt_pmd;
+   15| 	spinlock_t *pml = NULL, *ptl;
+   16| 	int i;
+   17| 
+   18| 	mmap_assert_locked(mm);
+   19| 
+   20| 	/* First check VMA found, in case page tables are being torn down */
+   21| 	if (!vma || !vma->vm_file ||
+   22| 	    !range_in_vma(vma, haddr, haddr + HPAGE_PMD_SIZE))
+   23| 		return SCAN_VMA_CHECK;
+   24| 
+   25| 	/* Fast check before locking page if already PMD-mapped */
+   26| 	result = find_pmd_or_thp_or_none(mm, haddr, &pmd);
+   27| 	if (result == SCAN_PMD_MAPPED)
+   28| 		return result;
+   29| 
+   30| 	/*
+   31| 	 * If we are here, we've succeeded in replacing all the native pages
+   32| 	 * in the page cache with a single hugepage. If a mm were to fault-in
+   33| 	 * this memory (mapped by a suitably aligned VMA), we'd get the hugepage
+   34| 	 * and map it by a PMD, regardless of sysfs THP settings. As such, let's
+   35| 	 * analogously elide sysfs THP settings here and force collapse.
+   36| 	 */
+   37| 	if (!thp_vma_allowable_order(vma, vma->vm_flags, TVA_FORCED_COLLAPSE, PMD_ORDER))
+   38| 		return SCAN_VMA_CHECK;
+   39| 
+   40| 	/*
+   41| 	 * Keep pmd pgtable while the uffd bit is in use; see comment in
+   42| 	 * retract_page_tables().
+   43| 	 */
+   44| 	if (userfaultfd_protected(vma))
+   45| 		return SCAN_PTE_UFFD;
+   46| 
+   47| 	folio = filemap_lock_folio(vma->vm_file->f_mapping,
+   48| 			       linear_page_index(vma, haddr));
+   49| 	if (IS_ERR(folio))
+   50| 		return SCAN_PAGE_NULL;
+   51| 
+   52| 	if (!is_pmd_order(folio_order(folio))) {
+   53| 		result = SCAN_PAGE_COMPOUND;
+   54| 		goto drop_folio;
+   55| 	}
+   56| 
+   57| 	result = find_pmd_or_thp_or_none(mm, haddr, &pmd);
+   58| 	switch (result) {
+   59| 	case SCAN_SUCCEED:
+   60| 		break;
+   61| 	case SCAN_NO_PTE_TABLE:
+   62| 		/*
+   63| 		 * All pte entries have been removed and pmd cleared.
+   64| 		 * Skip all the pte checks and just update the pmd mapping.
+   65| 		 */
+   66| 		goto maybe_install_pmd;
+   67| 	default:
+   68| 		goto drop_folio;
+   69| 	}
+   70| 
+   71| 	result = SCAN_FAIL;
+   72| 	start_pte = pte_offset_map_lock(mm, pmd, haddr, &ptl);
+   73| 	if (!start_pte)
+   74| 		goto drop_folio;
+   75| 
+   76| 	/* step 1: check all mapped PTEs are to the right huge page */
+   77| 	for (i = 0, addr = haddr, pte = start_pte;
+   78| 	     i < HPAGE_PMD_NR; i++, addr += PAGE_SIZE, pte++) {
+   79| 		struct page *page;
+   80| 		pte_t ptent = ptep_get(pte);
+   81| 
+   82| 		/* empty pte, skip */
+   83| 		if (pte_none(ptent))
+   84| 			continue;
+   85| 
+   86| 		/* page swapped out, abort */
+   87| 		if (!pte_present(ptent)) {
+   88| 			result = SCAN_PTE_NON_PRESENT;
+   89| 			goto abort;
+   90| 		}
+   91| 
+   92| 		page = vm_normal_page(vma, addr, ptent);
+   93| 		if (WARN_ON_ONCE(page && is_zone_device_page(page)))
+   94| 			page = NULL;
+   95| 		/*
+   96| 		 * Note that uprobe, debugger, or MAP_PRIVATE may change the
+   97| 		 * page table, but the new page will not be a subpage of hpage.
+   98| 		 */
+   99| 		if (folio_page(folio, i) != page)
+  100| 			goto abort;
+  101| 	}
+  102| 
+  103| 	pte_unmap_unlock(start_pte, ptl);
+  104| 	ptl = NULL;
+  105| 	mmu_notifier_range_init(&range, MMU_NOTIFY_CLEAR, 0, mm,
+  106| 				haddr, haddr + HPAGE_PMD_SIZE);
+  107| 	mmu_notifier_invalidate_range_start(&range);
+  108| 	notified = true;
+  109| 
+  110| 	/*
+  111| 	 * pmd_lock covers a wider range than ptl, and (if split from mm's
+  112| 	 * page_table_lock) ptl nests inside pml. The less time we hold pml,
+  113| 	 * the better; but userfaultfd's mfill_atomic_pte() on a private VMA
+  114| 	 * inserts a valid as-if-COWed PTE without even looking up page cache.
+  115| 	 * So page lock of folio does not protect from it, so we must not drop
+  116| 	 * ptl before pgt_pmd is removed, so uffd private needs pml taken now.
+  117| 	 */
+  118| 	if (userfaultfd_armed(vma) && !(vma->vm_flags & VM_SHARED))
+  119| 		pml = pmd_lock(mm, pmd);
+  120| 
+  121| 	start_pte = pte_offset_map_rw_nolock(mm, pmd, haddr, &pgt_pmd, &ptl);
+  122| 	if (!start_pte)
+  123| 		goto abort;
+  124| 	if (!pml)
+  125| 		spin_lock(ptl);
+  126| 	else if (ptl != pml)
+  127| 		spin_lock_nested(ptl, SINGLE_DEPTH_NESTING);
+  128| 
+  129| 	if (unlikely(!pmd_same(pgt_pmd, pmdp_get_lockless(pmd))))
+  130| 		goto abort;
+  131| 
+  132| 	/* step 2: clear page table and adjust rmap */
+  133| 	for (i = 0, addr = haddr, pte = start_pte; i < HPAGE_PMD_NR;
+  134| 	     i += nr_batch_ptes, addr += nr_batch_ptes * PAGE_SIZE,
+  135| 	     pte += nr_batch_ptes) {
+  136| 		unsigned int max_nr_batch_ptes = (end - addr) >> PAGE_SHIFT;
+  137| 		struct page *page;
+  138| 		pte_t ptent = ptep_get(pte);
+  139| 
+  140| 		nr_batch_ptes = 1;
+  141| 
+  142| 		if (pte_none(ptent))
+  143| 			continue;
+  144| 		/*
+  145| 		 * We dropped ptl after the first scan, to do the mmu_notifier:
+  146| 		 * page lock stops more PTEs of the folio being faulted in, but
+  147| 		 * does not stop write faults COWing anon copies from existing
+  148| 		 * PTEs; and does not stop those being swapped out or migrated.
+  149| 		 */
+  150| 		if (!pte_present(ptent)) {
+  151| 			result = SCAN_PTE_NON_PRESENT;
+  152| 			goto abort;
+  153| 		}
+  154| 		page = vm_normal_page(vma, addr, ptent);
+  155| 
+  156| 		if (folio_page(folio, i) != page)
+  157| 			goto abort;
+  158| 
+  159| 		nr_batch_ptes = folio_pte_batch(folio, pte, ptent, max_nr_batch_ptes);
+  160| 
+  161| 		/*
+  162| 		 * Must clear entry, or a racing truncate may re-remove it.
+  163| 		 * TLB flush can be left until pmdp_collapse_flush() does it.
+  164| 		 * PTE dirty? Shmem page is already dirty; file is read-only.
+  165| 		 */
+  166| 		clear_ptes(mm, addr, pte, nr_batch_ptes);
+  167| 		folio_remove_rmap_ptes(folio, page, nr_batch_ptes, vma);
+  168| 		nr_mapped_ptes += nr_batch_ptes;
+  169| 	}
+  170| 
+  171| 	if (!pml)
+  172| 		spin_unlock(ptl);
+  173| 
+  174| 	/* step 3: set proper refcount and mm_counters. */
+  175| 	if (nr_mapped_ptes) {
+  176| 		folio_ref_sub(folio, nr_mapped_ptes);
+  177| 		add_mm_counter(mm, mm_counter_file(folio), -nr_mapped_ptes);
+  178| 	}
+  179| 
+  180| 	/* step 4: remove empty page table */
+  181| 	if (!pml) {
+  182| 		pml = pmd_lock(mm, pmd);
+  183| 		if (ptl != pml)
+  184| 			spin_lock_nested(ptl, SINGLE_DEPTH_NESTING);
+  185| 		if (unlikely(!pmd_same(pgt_pmd, pmdp_get_lockless(pmd)))) {
+  186| 			flush_tlb_mm(mm);
+  187| 			goto unlock;
+  188| 		}
+  189| 	}
+  190| 	pgt_pmd = pmdp_collapse_flush(vma, haddr, pmd);
+  191| 	pmdp_get_lockless_sync();
+  192| 	pte_unmap_unlock(start_pte, ptl);
+  193| 	if (ptl != pml)
+  194| 		spin_unlock(pml);
+  195| 
+  196| 	mmu_notifier_invalidate_range_end(&range);
+  197| 
+  198| 	mm_dec_nr_ptes(mm);
+  199| 	page_table_check_pte_clear_range(mm, haddr, pgt_pmd);
+  200| 	pte_free_defer(mm, pmd_pgtable(pgt_pmd));
+  201| 
+  202| maybe_install_pmd:
+  203| 	/* step 5: install pmd entry */
+  204| 	result = install_pmd
+  205| 			? set_huge_pmd(vma, haddr, pmd, folio, &folio->page)
+  206| 			: SCAN_SUCCEED;
+  207| 	goto drop_folio;
+  208| abort:
+  209| 	if (nr_mapped_ptes) {
+  210| 		flush_tlb_mm(mm);
+  211| 		folio_ref_sub(folio, nr_mapped_ptes);
+  212| 		add_mm_counter(mm, mm_counter_file(folio), -nr_mapped_ptes);
+  213| 	}
+  214| unlock:
+  215| 	if (start_pte)
+  216| 		pte_unmap_unlock(start_pte, ptl);
+  217| 	if (pml && pml != ptl)
+  218| 		spin_unlock(pml);
+  219| 	if (notified)
+  220| 		mmu_notifier_invalidate_range_end(&range);
+  221| drop_folio:
+  222| 	folio_unlock(folio);
+  223| 	folio_put(folio);
+  224| 	return result;
+  225| }
+===== END OF B8760 =====
+===== CONTEXT FOR B8760 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function find_pmd_or_thp_or_none() (referenced by the target function) ---- */
+static enum scan_result find_pmd_or_thp_or_none(struct mm_struct *mm,
+		unsigned long address, pmd_t **pmd)
+{
+	*pmd = mm_find_pmd(mm, address);
+	if (!*pmd)
+		return SCAN_NO_PTE_TABLE;
+
+	return check_pmd_state(*pmd);
+}
+
+/* ---- same file: function set_huge_pmd() (referenced by the target function) ---- */
+static enum scan_result set_huge_pmd(struct vm_area_struct *vma, unsigned long addr,
+		pmd_t *pmdp, struct folio *folio, struct page *page)
+{
+	struct mm_struct *mm = vma->vm_mm;
+	struct vm_fault vmf = {
+		.vma = vma,
+		.address = addr,
+		.flags = 0,
+	};
+	pgd_t *pgdp;
+	p4d_t *p4dp;
+	pud_t *pudp;
+
+	mmap_assert_locked(vma->vm_mm);
+
+	if (!pmdp) {
+		pgdp = pgd_offset(mm, addr);
+		p4dp = p4d_alloc(mm, pgdp, addr);
+		if (!p4dp)
+			return SCAN_FAIL;
+		pudp = pud_alloc(mm, p4dp, addr);
+		if (!pudp)
+			return SCAN_FAIL;
+		pmdp = pmd_alloc(mm, pudp, addr);
+		if (!pmdp)
+			return SCAN_FAIL;
+	}
+
+	vmf.pmd = pmdp;
+	if (do_set_pmd(&vmf, folio, page))
+		return SCAN_FAIL;
+
+	folio_get(folio);
+	return SCAN_SUCCEED;
+}
+
+/* ---- same file: function retract_page_tables() (referenced by the target function) ---- */
+static void retract_page_tables(struct address_space *mapping, pgoff_t pgoff)
+{
+	struct vm_area_struct *vma;
+
+	i_mmap_lock_read(mapping);
+	mapping_rmap_tree_foreach(vma, mapping, pgoff, pgoff) {
+		struct mmu_notifier_range range;
+		struct mm_struct *mm;
+		unsigned long addr;
+		pmd_t *pmd, pgt_pmd;
+		spinlock_t *pml;
+		spinlock_t *ptl;
+		bool success = false;
+
+		addr = vma->vm_start +
+			((pgoff - vma_start_pgoff(vma)) << PAGE_SHIFT);
+		if (addr & ~HPAGE_PMD_MASK ||
+		    vma->vm_end < addr + HPAGE_PMD_SIZE)
+			continue;
+
+		mm = vma->vm_mm;
+		if (find_pmd_or_thp_or_none(mm, addr, &pmd) != SCAN_SUCCEED)
+			continue;
+
+		if (collapse_test_exit(mm))
+			continue;
+
+		if (!file_backed_vma_is_retractable(vma))
+			continue;
+
+		/* PTEs were notified when unmapped; but now for the PMD? */
+		mmu_notifier_range_init(&range, MMU_NOTIFY_CLEAR, 0, mm,
+					addr, addr + HPAGE_PMD_SIZE);
+		mmu_notifier_invalidate_range_start(&range);
+
+		pml = pmd_lock(mm, pmd);
+		/*
+		 * The lock of new_folio is still held, we will be blocked in
+		 * the page fault path, which prevents the pte entries from
+		 * being set again. So even though the old empty PTE page may be
+		 * concurrently freed and a new PTE page is filled into the pmd
+		 * entry, it is still empty and can be removed.
+		 *
+		 * So here we only need to recheck if the state of pmd entry
+		 * still meets our requirements, rather than checking pmd_same()
+		 * like elsewhere.
+		 */
+		if (check_pmd_state(pmd) != SCAN_SUCCEED)
+			goto drop_pml;
+		ptl = pte_lockptr(mm, pmd);
+		if (ptl != pml)
+			spin_lock_nested(ptl, SINGLE_DEPTH_NESTING);
+
+		/*
+		 * Huge page lock is still held, so normally the page table must
+		 * remain empty; and we have already skipped vmas with an anon
+		 * rmap and userfaultfd_wp() vmas.  But since the mmap_lock is not
+		 * held, it is still possible for a racing userfaultfd_ioctl() or
+		 * madvise() to have inserted ptes or markers.  Now that we hold
+		 * ptlock, repeating the retractable checks protects us from
+		 * races against the prior checks.
+		 */
+		if (likely(file_backed_vma_is_retractable(vma))) {
+			pgt_pmd = pmdp_collapse_flush(vma, addr, pmd);
+			pmdp_get_lockless_sync();
+			success = true;
+		}
+
+		if (ptl != pml)
+			spin_unlock(ptl);
+drop_pml:
+		spin_unlock(pml);
+
+		mmu_notifier_invalidate_range_end(&range);
+
+		if (success) {
+			mm_dec_nr_ptes(mm);
+			page_table_check_pte_clear_range(mm, addr, pgt_pmd);
+			pte_free_defer(mm, pmd_pgtable(pgt_pmd));
+		}
+	/* ... rest of this item omitted for length ... */
+
+/* ---- same file: function collapse_pte_mapped_thp() (it references the target function) ---- */
+void collapse_pte_mapped_thp(struct mm_struct *mm, unsigned long addr,
+		bool install_pmd)
+{
+	try_collapse_pte_mapped_thp(mm, addr, install_pmd);
+}
+
+/* ---- same file: function collapse_pmd() (it references the target function) ---- */
+static enum scan_result collapse_pmd(struct mm_struct *mm,
+		unsigned long addr, enum scan_result result,
+		struct collapse_control *cc)
+{
+	struct file *file = cc->scan_file;
+	bool triggered_wb = false;
+	pgoff_t pgoff;
+
+	if (!file)
+		return collapse_anon(mm, addr, cc);
+
+	cc->scan_file = NULL;
+	pgoff = cc->scan_pgoff;
+
+	/* The scan found the PMD folio in place: nothing to collapse */
+	if (result == SCAN_PTE_MAPPED_HUGEPAGE)
+		goto put;
+retry:
+	result = collapse_file(mm, addr, file, pgoff, cc);
+
+	/* Dirty pages are worth a writeback and one more try, if asked for */
+	if (cc->policy.file_writeback_dirty && result == SCAN_PAGE_DIRTY_OR_WRITEBACK &&
+	    !triggered_wb && mapping_can_writeback(file->f_mapping)) {
+		const loff_t lstart = (loff_t)pgoff << PAGE_SHIFT;
+		const loff_t lend = lstart + HPAGE_PMD_SIZE - 1;
+
+		filemap_write_and_wait_range(file->f_mapping, lstart, lend);
+		triggered_wb = true;
+		goto retry;
+	}
+put:
+	fput(file);
+
+	/*
+	 * A PMD folio is in the page cache, whether the collapse just put it
+	 * there or found it: retract the PTE table, and map the PMD if asked.
+	 */
+	if (result == SCAN_PTE_MAPPED_HUGEPAGE) {
+		mmap_read_lock(mm);
+		if (collapse_test_exit_or_disable(mm))
+			result = SCAN_ANY_PROCESS;
+		else
+			result = try_collapse_pte_mapped_thp(mm, addr,
+							cc->policy.file_install_pmd);
+		if (result == SCAN_PMD_MAPPED)
+			result = SCAN_SUCCEED;
+		mmap_read_unlock(mm);
+	}
+	return result;
+}
+
+===== END OF CONTEXT FOR B8760 =====
+
+===== FUNCTION B9831 =====
+   1| static int crypt_ctr_cipher_new(struct dm_target *ti, char *cipher_in, char *key,
+   2| 				char **ivmode, char **ivopts)
+   3| {
+   4| 	struct crypt_config *cc = ti->private;
+   5| 	char *tmp, *cipher_api, buf[CRYPTO_MAX_ALG_NAME];
+   6| 	int ret = -EINVAL;
+   7| 
+   8| 	cc->tfms_count = 1;
+   9| 
+  10| 	/*
+  11| 	 * New format (capi: prefix)
+  12| 	 * capi:cipher_api_spec-iv:ivopts
+  13| 	 */
+  14| 	tmp = &cipher_in[strlen("capi:")];
+  15| 
+  16| 	/* Separate IV options if present, it can contain another '-' in hash name */
+  17| 	*ivopts = strrchr(tmp, ':');
+  18| 	if (*ivopts) {
+  19| 		**ivopts = '\0';
+  20| 		(*ivopts)++;
+  21| 	}
+  22| 	/* Parse IV mode */
+  23| 	*ivmode = strrchr(tmp, '-');
+  24| 	if (*ivmode) {
+  25| 		**ivmode = '\0';
+  26| 		(*ivmode)++;
+  27| 	}
+  28| 	/* The rest is crypto API spec */
+  29| 	cipher_api = tmp;
+  30| 
+  31| 	/* Alloc AEAD, can be used only in new format. */
+  32| 	if (crypt_integrity_aead(cc)) {
+  33| 		ret = crypt_ctr_auth_cipher(cc, cipher_api);
+  34| 		if (ret < 0) {
+  35| 			ti->error = "Invalid AEAD cipher spec";
+  36| 			return ret;
+  37| 		}
+  38| 	}
+  39| 
+  40| 	if (*ivmode && !strcmp(*ivmode, "lmk")) {
+  41| 		if (crypt_integrity_aead(cc)) {
+  42| 			ti->error = "AEAD transforms not supported for LMK";
+  43| 			return -EINVAL;
+  44| 		}
+  45| 		cc->tfms_count = 64;
+  46| 	}
+  47| 
+  48| 	if (*ivmode && !strcmp(*ivmode, "essiv")) {
+  49| 		if (!*ivopts) {
+  50| 			ti->error = "Digest algorithm missing for ESSIV mode";
+  51| 			return -EINVAL;
+  52| 		}
+  53| 		ret = snprintf(buf, CRYPTO_MAX_ALG_NAME, "essiv(%s,%s)",
+  54| 			       cipher_api, *ivopts);
+  55| 		if (ret < 0 || ret >= CRYPTO_MAX_ALG_NAME) {
+  56| 			ti->error = "Cannot allocate cipher string";
+  57| 			return -ENOMEM;
+  58| 		}
+  59| 		cipher_api = buf;
+  60| 	}
+  61| 
+  62| 	cc->key_parts = cc->tfms_count;
+  63| 
+  64| 	/* Allocate cipher */
+  65| 	ret = crypt_alloc_tfms(cc, cipher_api);
+  66| 	if (ret < 0) {
+  67| 		ti->error = "Error allocating crypto tfm";
+  68| 		return ret;
+  69| 	}
+  70| 
+  71| 	if (crypt_integrity_aead(cc))
+  72| 		cc->iv_size = crypto_aead_ivsize(any_tfm_aead(cc));
+  73| 	else
+  74| 		cc->iv_size = crypto_skcipher_ivsize(any_tfm(cc));
+  75| 
+  76| 	return 0;
+  77| }
+===== END OF B9831 =====
+===== CONTEXT FOR B9831 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function any_tfm() (referenced by the target function) ---- */
+static struct crypto_skcipher *any_tfm(struct crypt_config *cc)
+{
+	return cc->cipher_tfm.tfms[0];
+}
+
+/* ---- same file: function any_tfm_aead() (referenced by the target function) ---- */
+static struct crypto_aead *any_tfm_aead(struct crypt_config *cc)
+{
+	return cc->cipher_tfm.tfms_aead[0];
+}
+
+/* ---- same file: function crypt_integrity_aead() (referenced by the target function) ---- */
+static bool crypt_integrity_aead(struct crypt_config *cc)
+{
+	return test_bit(CRYPT_MODE_INTEGRITY_AEAD, &cc->cipher_flags);
+}
+
+/* ---- same file: function crypt_alloc_tfms() (referenced by the target function) ---- */
+static int crypt_alloc_tfms(struct crypt_config *cc, char *ciphermode)
+{
+	if (crypt_integrity_aead(cc))
+		return crypt_alloc_tfms_aead(cc, ciphermode);
+	else
+		return crypt_alloc_tfms_skcipher(cc, ciphermode);
+}
+
+/* ---- same file: function crypt_ctr_auth_cipher() (referenced by the target function) ---- */
+static int crypt_ctr_auth_cipher(struct crypt_config *cc, char *cipher_api)
+{
+	char *start, *end, *mac_alg = NULL;
+	struct crypto_ahash *mac;
+
+	if (!strstarts(cipher_api, "authenc("))
+		return 0;
+
+	start = strchr(cipher_api, '(');
+	end = strchr(cipher_api, ',');
+	if (!start || !end || ++start > end)
+		return -EINVAL;
+
+	mac_alg = kmemdup_nul(start, end - start, GFP_KERNEL);
+	if (!mac_alg)
+		return -ENOMEM;
+
+	mac = crypto_alloc_ahash(mac_alg, 0, CRYPTO_ALG_ALLOCATES_MEMORY);
+	kfree(mac_alg);
+
+	if (IS_ERR(mac))
+		return PTR_ERR(mac);
+
+	if (!test_bit(CRYPT_KEY_MAC_SIZE_SET, &cc->cipher_flags))
+		cc->key_mac_size = crypto_ahash_digestsize(mac);
+	crypto_free_ahash(mac);
+
+	cc->authenc_key = kmalloc(crypt_authenckey_size(cc), GFP_KERNEL);
+	if (!cc->authenc_key)
+		return -ENOMEM;
+
+	return 0;
+}
+
+/* ---- same file: function crypt_ctr_cipher() (it references the target function) ---- */
+static int crypt_ctr_cipher(struct dm_target *ti, char *cipher_in, char *key)
+{
+	struct crypt_config *cc = ti->private;
+	char *ivmode = NULL, *ivopts = NULL;
+	int ret;
+
+	cc->cipher_string = kstrdup(cipher_in, GFP_KERNEL);
+	if (!cc->cipher_string) {
+		ti->error = "Cannot allocate cipher strings";
+		return -ENOMEM;
+	}
+
+	if (strstarts(cipher_in, "capi:"))
+		ret = crypt_ctr_cipher_new(ti, cipher_in, key, &ivmode, &ivopts);
+	else
+		ret = crypt_ctr_cipher_old(ti, cipher_in, key, &ivmode, &ivopts);
+	if (ret)
+		return ret;
+
+	/* Initialize IV */
+	ret = crypt_ctr_ivmode(ti, ivmode);
+	if (ret < 0)
+		return ret;
+
+	/* Initialize and set key */
+	ret = crypt_set_key(cc, key);
+	if (ret < 0) {
+		ti->error = "Error decoding and setting key";
+		return ret;
+	}
+
+	/* Allocate IV */
+	if (cc->iv_gen_ops && cc->iv_gen_ops->ctr) {
+		ret = cc->iv_gen_ops->ctr(cc, ti, ivopts);
+		if (ret < 0) {
+			ti->error = "Error creating IV";
+			return ret;
+		}
+	}
+
+	/* Initialize IV (set keys for ESSIV etc) */
+	if (cc->iv_gen_ops && cc->iv_gen_ops->init) {
+		ret = cc->iv_gen_ops->init(cc);
+		if (ret < 0) {
+			ti->error = "Error initialising IV";
+			return ret;
+		}
+	}
+
+	/* wipe the kernel key payload copy */
+	if (cc->key_string)
+		memset(cc->key, 0, cc->key_size * sizeof(u8));
+
+	return ret;
+}
+
+===== END OF CONTEXT FOR B9831 =====
+
+===== FUNCTION B2812 =====
+   1| static noinline_for_stack void
+   2| clean_demultiplex_info(struct TCP_Server_Info *server)
+   3| {
+   4| 	int length;
+   5| 
+   6| 	/* take it off the list, if it's not already */
+   7| 	spin_lock(&server->srv_lock);
+   8| 	list_del_init(&server->tcp_ses_list);
+   9| 	spin_unlock(&server->srv_lock);
+  10| 
+  11| 	cancel_delayed_work_sync(&server->echo);
+  12| 
+  13| 	spin_lock(&server->srv_lock);
+  14| 	server->tcpStatus = CifsExiting;
+  15| 	spin_unlock(&server->srv_lock);
+  16| 	wake_up_all(&server->response_q);
+  17| 
+  18| 	/* check if we have blocked requests that need to free */
+  19| 	spin_lock(&server->req_lock);
+  20| 	if (server->credits <= 0)
+  21| 		server->credits = 1;
+  22| 	spin_unlock(&server->req_lock);
+  23| 	/*
+  24| 	 * Although there should not be any requests blocked on this queue it
+  25| 	 * can not hurt to be paranoid and try to wake up requests that may
+  26| 	 * haven been blocked when more than 50 at time were on the wire to the
+  27| 	 * same server - they now will see the session is in exit state and get
+  28| 	 * out of SendReceive.
+  29| 	 */
+  30| 	wake_up_all(&server->request_q);
+  31| 	/* give those requests time to exit */
+  32| 	msleep(125);
+  33| 	if (cifs_rdma_enabled(server))
+  34| 		smbd_destroy(server);
+  35| 	if (server->ssocket) {
+  36| 		sock_release(server->ssocket);
+  37| 		server->ssocket = NULL;
+  38| 	}
+  39| 
+  40| 	if (!list_empty(&server->pending_mid_q)) {
+  41| 		struct mid_q_entry *mid_entry;
+  42| 		struct list_head *tmp, *tmp2;
+  43| 		LIST_HEAD(dispose_list);
+  44| 
+  45| 		spin_lock(&server->mid_queue_lock);
+  46| 		list_for_each_safe(tmp, tmp2, &server->pending_mid_q) {
+  47| 			mid_entry = list_entry(tmp, struct mid_q_entry, qhead);
+  48| 			cifs_dbg(FYI, "Clearing mid %llu\n", mid_entry->mid);
+  49| 			smb_get_mid(mid_entry);
+  50| 			mid_entry->mid_state = MID_SHUTDOWN;
+  51| 			list_move(&mid_entry->qhead, &dispose_list);
+  52| 			mid_entry->deleted_from_q = true;
+  53| 		}
+  54| 		spin_unlock(&server->mid_queue_lock);
+  55| 
+  56| 		/* now walk dispose list and issue callbacks */
+  57| 		list_for_each_safe(tmp, tmp2, &dispose_list) {
+  58| 			mid_entry = list_entry(tmp, struct mid_q_entry, qhead);
+  59| 			cifs_dbg(FYI, "Callback mid %llu\n", mid_entry->mid);
+  60| 			list_del_init(&mid_entry->qhead);
+  61| 			mid_execute_callback(server, mid_entry);
+  62| 			release_mid(server, mid_entry);
+  63| 		}
+  64| 		/* 1/8th of sec is more than enough time for them to exit */
+  65| 		msleep(125);
+  66| 	}
+  67| 
+  68| 	if (!list_empty(&server->pending_mid_q)) {
+  69| 		/*
+  70| 		 * mpx threads have not exited yet give them at least the smb
+  71| 		 * send timeout time for long ops.
+  72| 		 *
+  73| 		 * Due to delays on oplock break requests, we need to wait at
+  74| 		 * least 45 seconds before giving up on a request getting a
+  75| 		 * response and going ahead and killing cifsd.
+  76| 		 */
+  77| 		cifs_dbg(FYI, "Wait for exit from demultiplex thread\n");
+  78| 		msleep(46000);
+  79| 		/*
+  80| 		 * If threads still have not exited they are probably never
+  81| 		 * coming home not much else we can do but free the memory.
+  82| 		 */
+  83| 	}
+  84| 
+  85| 	put_net(cifs_net_ns(server));
+  86| 	kfree(server->leaf_fullpath);
+  87| 	kfree(server->hostname);
+  88| 	kfree_sensitive(server);
+  89| 
+  90| 	length = atomic_dec_return(&tcpSesAllocCount);
+  91| 	if (length > 0)
+  92| 		mempool_resize(cifs_req_poolp, length + cifs_min_rcv);
+  93| }
+===== END OF B2812 =====
+===== CONTEXT FOR B2812 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function cifs_demultiplex_thread() (it references the target function) ---- */
+static int
+cifs_demultiplex_thread(void *p)
+{
+	int i, num_mids, length;
+	struct TCP_Server_Info *server = p;
+	unsigned int pdu_length;
+	unsigned int next_offset;
+	char *buf = NULL;
+	struct task_struct *task_to_wake = NULL;
+	struct mid_q_entry *mids[MAX_COMPOUND];
+	char *bufs[MAX_COMPOUND];
+	unsigned int noreclaim_flag, num_io_timeout = 0;
+	bool pending_reconnect = false;
+
+	noreclaim_flag = memalloc_noreclaim_save();
+	cifs_dbg(FYI, "Demultiplex PID: %d\n", task_pid_nr(current));
+
+	length = atomic_inc_return(&tcpSesAllocCount);
+	if (length > 1)
+		mempool_resize(cifs_req_poolp, length + cifs_min_rcv);
+
+	set_freezable();
+	allow_kernel_signal(SIGKILL);
+	while (server->tcpStatus != CifsExiting) {
+		if (try_to_freeze())
+			continue;
+
+		if (!allocate_buffers(server))
+			continue;
+
+		server->large_buf = false;
+		buf = server->smallbuf;
+		pdu_length = 4; /* enough to get RFC1001 header */
+
+		length = cifs_read_from_socket(server, buf, pdu_length);
+		if (length < 0)
+			continue;
+
+		server->total_read = 0;
+
+		/*
+		 * The right amount was read from socket - 4 bytes,
+		 * so we can now interpret the length field.
+		 */
+		pdu_length = be32_to_cpup(((__be32 *)buf)) & 0xffffff;
+
+		cifs_dbg(FYI, "RFC1002 header 0x%x\n", pdu_length);
+		if (!is_smb_response(server, buf[0]))
+			continue;
+
+		pending_reconnect = false;
+next_pdu:
+		server->pdu_size = pdu_length;
+
+		/* make sure we have enough to get to the MID */
+		if (server->pdu_size < MID_HEADER_SIZE(server)) {
+			cifs_server_dbg(VFS, "SMB response too short (%u bytes)\n",
+				 server->pdu_size);
+			cifs_reconnect(server, true);
+			continue;
+	/* ... rest of this item omitted for length ... */
+
+===== END OF CONTEXT FOR B2812 =====
+
+END OF BATCH e5_post_ctx_B01

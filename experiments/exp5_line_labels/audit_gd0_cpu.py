@@ -15,7 +15,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from clean_diff_labels import diverse_topk_order  # noqa: E402
+from clean_diff_labels import baseline_line_scores, diverse_topk_order, first_hit_ranks  # noqa: E402
 from eval_primevul import diff_flaw_lines, diff_flaw_lines_anchored  # noqa: E402
 import train_lines as tl  # noqa: E402
 
@@ -228,8 +228,22 @@ def audit_openvul(primevul_dir, sft_leak_json, eval_pv1_jsonl, out_dir):
     print(f"Smoke50: {len(picked)} pairs (changed={len(pick_chg)}, add_only={len(pick_add)})", flush=True)
 
 
-def rank_subset(rows, head_vis, n_toks, use_nms=False, nms_radius=3, control=None):
-    """Compute exact & hunk+-2 Top-1/3/5/10 and median/mean IFA across ALL and A/B/C."""
+N_RANDOM_SEEDS = 20
+# Each scorer appears raw and through the same NMS (r=3, trivial lines masked): NMS widens the ±2 window
+# coverage of ANY ranking, so "model + NMS" is only comparable with "control + NMS".
+METHODS = ("raw", "nms_r3", "longest", "longest_nms_r3", "random", "random_nms_r3", "anchor")
+MATCHED_CONTROLS = (
+    ("raw", "longest"), ("nms_r3", "longest_nms_r3"),
+    ("raw", "random"), ("nms_r3", "random_nms_r3"),
+)
+
+
+def rank_subset(rows, head_vis, n_toks, use_nms=False, nms_radius=3, control=None, n_random=N_RANDOM_SEEDS):
+    """Compute exact & hunk+-2 Top-1/3/5/10 and median/mean IFA across ALL and A/B/C.
+
+    control: None (model line_scores), "longest", "anchor" or "random" (mean over n_random seeded rankings).
+    use_nms applies to the model and to the longest/random controls alike.
+    """
     recs = []
     for r, hv, nt in zip(rows, head_vis, n_toks):
         fl = [i for i in (r.get("flaw_lines") or []) if i < r["n_lines"]]
@@ -242,29 +256,31 @@ def rank_subset(rows, head_vis, n_toks, use_nms=False, nms_radius=3, control=Non
         if not fl_set:
             continue
         if control == "longest":
-            sc = np.array([len(lines[i].strip()) for i in range(n_lines)], dtype=float)
-            order = sorted(range(n_lines), key=lambda i: (-sc[i], i))
+            sc_list = [baseline_line_scores(func, "longest")[:n_lines]]
         elif control == "anchor":
-            sc = np.array([3.0 * bool(tl.API.search(lines[i])) + 2.0 * bool(tl.ANCHOR2.search(lines[i])) for i in range(n_lines)], dtype=float)
-            order = sorted(range(n_lines), key=lambda i: (-sc[i], i))
+            sc_list = [[3.0 * bool(tl.API.search(lines[i])) + 2.0 * bool(tl.ANCHOR2.search(lines[i])) for i in range(n_lines)]]
+        elif control == "random":
+            sc_list = [baseline_line_scores(func, "random", seed=f"{s}:{r.get('idx')}")[:n_lines] for s in range(n_random)]
         else:
-            sc = list(r["line_scores"][:n_lines])
+            sc_list = [list(r["line_scores"][:n_lines])]
+
+        # One (first_exact, first_hunk2) per ranking; only the random control has more than one ranking
+        firsts = []
+        for sc in sc_list:
             if use_nms:
                 order = diverse_topk_order(func, sc, radius=nms_radius, mask_trivial=True)
             else:
-                order = sorted(range(n_lines), key=lambda i: (-sc[i], i))
-
-        rank_of = {li: idx for idx, li in enumerate(order)}
-        first_exact = min(rank_of[i] for i in fl_set)
-        # First rank where any picked line is within +-2 of any flaw line
-        first_hunk2 = next((idx for idx, p in enumerate(order) if any(abs(p - f) <= 2 for f in fl_set)), n_lines)
+                order = sorted(range(n_lines), key=lambda i, sc=sc: (-sc[i], i))
+            firsts.append(first_hit_ranks(order, fl_set, tol=2))
+        ex = [f[0] for f in firsts]
+        h2 = [f[1] for f in firsts]
         grp = "A" if nt <= 510 else ("B" if any(hv[i] for i in fl_set if i < len(hv)) else "C")
         recs.append({
             "group": grp,
-            "ifa_exact": first_exact,
-            "ifa_hunk2": first_hunk2,
-            **{f"exact_top{k}": first_exact < k for k in (1, 3, 5, 10)},
-            **{f"hunk2_top{k}": first_hunk2 < k for k in (1, 3, 5, 10)},
+            "ifa_exact": float(np.mean(ex)),
+            "ifa_hunk2": float(np.mean(h2)),
+            **{f"exact_top{k}": float(np.mean([e < k for e in ex])) for k in (1, 3, 5, 10)},
+            **{f"hunk2_top{k}": float(np.mean([h < k for h in h2])) for k in (1, 3, 5, 10)},
         })
 
     out = {}
@@ -324,6 +340,9 @@ def rescore_lines(primevul_dir, eval_pv1_jsonl, secvul_runs_dir, out_dir):
             "raw": rank_subset(sub_r, sub_hv, sub_nt, use_nms=False),
             "nms_r3": rank_subset(sub_r, sub_hv, sub_nt, use_nms=True, nms_radius=3),
             "longest": rank_subset(sub_r, sub_hv, sub_nt, control="longest"),
+            "longest_nms_r3": rank_subset(sub_r, sub_hv, sub_nt, use_nms=True, nms_radius=3, control="longest"),
+            "random": rank_subset(sub_r, sub_hv, sub_nt, control="random"),
+            "random_nms_r3": rank_subset(sub_r, sub_hv, sub_nt, use_nms=True, nms_radius=3, control="random"),
             "anchor": rank_subset(sub_r, sub_hv, sub_nt, control="anchor"),
         }
 
@@ -364,6 +383,9 @@ def rescore_lines(primevul_dir, eval_pv1_jsonl, secvul_runs_dir, out_dir):
                 base_vul = [r["idx"] for r in v_rows]
                 report["secvuleval"]["controls"] = {
                     "longest": rank_subset(v_rows, hv_sv, nt_sv, control="longest"),
+                    "longest_nms_r3": rank_subset(v_rows, hv_sv, nt_sv, use_nms=True, nms_radius=3, control="longest"),
+                    "random": rank_subset(v_rows, hv_sv, nt_sv, control="random"),
+                    "random_nms_r3": rank_subset(v_rows, hv_sv, nt_sv, use_nms=True, nms_radius=3, control="random"),
                     "anchor": rank_subset(v_rows, hv_sv, nt_sv, control="anchor"),
                 }
             # Ensure matching order for shared group_info
@@ -382,7 +404,7 @@ def rescore_lines(primevul_dir, eval_pv1_jsonl, secvul_runs_dir, out_dir):
     lines_md.append("| Subset | Method | n | Exact T1 / T3 / T5 / T10 | Hunk±2 T1 / T3 / T5 / T10 | Med IFA (Ex / H2) |")
     lines_md.append("|---|---|---:|---|---|---|")
     for sub_name, sub_obj in report["primevul"].items():
-        for mname in ("raw", "nms_r3", "longest", "anchor"):
+        for mname in METHODS:
             a = sub_obj[mname].get("ALL")
             if not a:
                 continue
@@ -393,11 +415,29 @@ def rescore_lines(primevul_dir, eval_pv1_jsonl, secvul_runs_dir, out_dir):
                 f"{a['median_ifa_exact']:.0f} / {a['median_ifa_hunk2']:.0f} |"
             )
 
+    lines_md.append("\n### Model minus matched control (Hunk±2, pp)\n")
+    lines_md.append(
+        "NMS widens the ±2 coverage of any ranking, so the model's NMS row is compared with a control that went "
+        f"through the same NMS. `random` = mean of {N_RANDOM_SEEDS} seeded rankings.\n"
+    )
+    lines_md.append("| Subset | Model row − control row | T1 | T3 | T5 | T10 |")
+    lines_md.append("|---|---|---:|---:|---:|---:|")
+    for sub_name, sub_obj in report["primevul"].items():
+        for m_row, c_row in MATCHED_CONTROLS:
+            m, c = sub_obj[m_row].get("ALL"), sub_obj[c_row].get("ALL")
+            if not m or not c:
+                continue
+            lines_md.append(
+                f"| {sub_name} | {m_row} − {c_row} | "
+                + " | ".join(f"{m[f'hunk2_top{k}'] - c[f'hunk2_top{k}']:+.1f}" for k in (1, 3, 5, 10))
+                + " |"
+            )
+
     lines_md.append("\n## SecVulEval Test (1,037 functions)\n")
     lines_md.append("| Run | Mode | Exact T1 / T5 / T10 | Hunk±2 T1 / T5 / T10 | Group C Hunk±2 T5 / T10 |")
     lines_md.append("|---|---|---|---|---|")
     for rname, robj in report["secvuleval"].items():
-        for mname in ("raw", "nms_r3", "longest", "anchor"):
+        for mname in METHODS:
             if mname not in robj:
                 continue
             a = robj[mname]["ALL"]

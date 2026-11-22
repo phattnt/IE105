@@ -1,0 +1,1928 @@
+BATCH e7_post_ctx_B04: 9 functions. IDs in order: E1786, E3568, E9032, E2651, E4337, E1134, E5391, E4976, E6404
+
+===== FUNCTION E1786 =====
+    1| static int sessionChangesetApply(
+    2|   sqlite3 *db,                    /* Apply change to "main" db of this handle */
+    3|   sqlite3_changeset_iter *pIter,  /* Changeset to apply */
+    4|   int(*xFilter)(
+    5|     void *pCtx,                   /* Copy of sixth arg to _apply() */
+    6|     const char *zTab              /* Table name */
+    7|   ),
+    8|   int(*xFilterIter)(
+    9|     void *pCtx,                   /* Copy of sixth arg to _apply() */
+   10|     sqlite3_changeset_iter *p
+   11|   ),
+   12|   int(*xConflict)(
+   13|     void *pCtx,                   /* Copy of fifth arg to _apply() */
+   14|     int eConflict,                /* DATA, MISSING, CONFLICT, CONSTRAINT */
+   15|     sqlite3_changeset_iter *p     /* Handle describing change and conflict */
+   16|   ),
+   17|   void *pCtx,                     /* First argument passed to xConflict */
+   18|   void **ppRebase, int *pnRebase, /* OUT: Rebase information */
+   19|   int flags                       /* SESSION_APPLY_XXX flags */
+   20| ){
+   21|   int schemaMismatch = 0;
+   22|   int rc = SQLITE_OK;             /* Return code */
+   23|   const char *zTab = 0;           /* Name of current table */
+   24|   int nTab = 0;                   /* Result of sqlite3Strlen30(zTab) */
+   25|   SessionApplyCtx sApply;         /* changeset_apply() context object */
+   26|   int bPatchset;
+   27|   u64 savedFlag = db->flags & SQLITE_FkNoAction;
+   28| 
+   29|   assert( xConflict!=0 );
+   30| 
+   31|   sqlite3_mutex_enter(sqlite3_db_mutex(db));
+   32|   if( flags & SQLITE_CHANGESETAPPLY_FKNOACTION ){
+   33|     db->flags |= ((u64)SQLITE_FkNoAction);
+   34|     db->aDb[0].pSchema->schema_cookie -= 32;
+   35|   }
+   36| 
+   37|   pIter->in.bNoDiscard = 1;
+   38|   memset(&sApply, 0, sizeof(sApply));
+   39|   sApply.bRebase = (ppRebase && pnRebase);
+   40|   sApply.bInvertConstraints = !!(flags & SQLITE_CHANGESETAPPLY_INVERT);
+   41|   sApply.bIgnoreNoop = !!(flags & SQLITE_CHANGESETAPPLY_IGNORENOOP);
+   42|   sApply.bNoUpdateLoop = !!(flags & SQLITE_CHANGESETAPPLY_NOUPDATELOOP);
+   43|   if( (flags & SQLITE_CHANGESETAPPLY_NOSAVEPOINT)==0 ){
+   44|     rc = sqlite3_exec(db, "SAVEPOINT changeset_apply", 0, 0, 0);
+   45|   }
+   46|   if( rc==SQLITE_OK ){
+   47|     rc = sqlite3_exec(db, "PRAGMA defer_foreign_keys = 1", 0, 0, 0);
+   48|   }
+   49|   while( rc==SQLITE_OK && SQLITE_ROW==sqlite3changeset_next(pIter) ){
+   50|     int nCol;
+   51|     int op;
+   52|     const char *zNew;
+   53|     
+   54|     sqlite3changeset_op(pIter, &zNew, &nCol, &op, 0);
+   55| 
+   56|     if( zTab==0 || sqlite3_strnicmp(zNew, zTab, nTab+1) ){
+   57|       u8 *abPK;
+   58| 
+   59|       rc = sessionRetryConstraints(
+   60|           db, pIter->bPatchset, zTab, &sApply, xConflict, pCtx
+   61|       );
+   62|       if( rc!=SQLITE_OK ) break;
+   63| 
+   64|       sessionUpdateFree(&sApply);
+   65|       sqlite3_free((char*)sApply.azCol);  /* cast works around VC++ bug */
+   66|       sqlite3_finalize(sApply.pDelete);
+   67|       sqlite3_finalize(sApply.pInsert);
+   68|       sqlite3_finalize(sApply.pSelect);
+   69|       sApply.db = db;
+   70|       sApply.pDelete = 0;
+   71|       sApply.pInsert = 0;
+   72|       sApply.pSelect = 0;
+   73|       sApply.nCol = 0;
+   74|       sApply.azCol = 0;
+   75|       sApply.abPK = 0;
+   76|       sApply.bStat1 = 0;
+   77|       sApply.bDeferConstraints = 1;
+   78|       sApply.bRebaseStarted = 0;
+   79|       sApply.bRowid = 0;
+   80|       memset(&sApply.constraints, 0, sizeof(SessionBuffer));
+   81| 
+   82|       /* If an xFilter() callback was specified, invoke it now. If the 
+   83|       ** xFilter callback returns zero, skip this table. If it returns
+   84|       ** non-zero, proceed. */
+   85|       schemaMismatch = (xFilter && (0==xFilter(pCtx, zNew)));
+   86|       if( schemaMismatch ){
+   87|         zTab = sqlite3_mprintf("%s", zNew);
+   88|         if( zTab==0 ){
+   89|           rc = SQLITE_NOMEM;
+   90|           break;
+   91|         }
+   92|         nTab = (int)strlen(zTab);
+   93|         sApply.azCol = (const char **)zTab;
+   94|       }else{
+   95|         int nMinCol = 0;
+   96|         int i;
+   97| 
+   98|         sqlite3changeset_pk(pIter, &abPK, 0);
+   99|         rc = sessionTableInfo(0, db, "main", zNew, 
+  100|             &sApply.nCol, 0, &zTab, &sApply.azCol, 0, 0, 
+  101|             &sApply.abPK, &sApply.bRowid
+  102|         );
+  103|         if( rc!=SQLITE_OK ) break;
+  104|         for(i=0; i<sApply.nCol; i++){
+  105|           if( sApply.abPK[i] ) nMinCol = i+1;
+  106|         }
+  107|   
+  108|         if( sApply.nCol==0 ){
+  109|           schemaMismatch = 1;
+  110|           sqlite3_log(SQLITE_SCHEMA, 
+  111|               "sqlite3changeset_apply(): no such table: %s", zTab
+  112|           );
+  113|         }
+  114|         else if( sApply.nCol<nCol ){
+  115|           schemaMismatch = 1;
+  116|           sqlite3_log(SQLITE_SCHEMA, 
+  117|               "sqlite3changeset_apply(): table %s has %d columns, "
+  118|               "expected %d or more", 
+  119|               zTab, sApply.nCol, nCol
+  120|           );
+  121|         }
+  122|         else if( nCol<nMinCol || memcmp(sApply.abPK, abPK, nCol)!=0 ){
+  123|           schemaMismatch = 1;
+  124|           sqlite3_log(SQLITE_SCHEMA, "sqlite3changeset_apply(): "
+  125|               "primary key mismatch for table %s", zTab
+  126|           );
+  127|         }
+  128|         else{
+  129|           sApply.nCol = nCol;
+  130|           if( 0==sqlite3_stricmp(zTab, "sqlite_stat1") ){
+  131|             if( (rc = sessionStat1Sql(db, &sApply) ) ){
+  132|               break;
+  133|             }
+  134|             sApply.bStat1 = 1;
+  135|           }else{
+  136|             if( (rc = sessionSelectRow(db, zTab, &sApply))
+  137|              || (rc = sessionDeleteRow(db, zTab, &sApply))
+  138|              || (rc = sessionInsertRow(db, zTab, &sApply))
+  139|             ){
+  140|               break;
+  141|             }
+  142|             sApply.bStat1 = 0;
+  143|           }
+  144|         }
+  145|         nTab = sqlite3Strlen30(zTab);
+  146|       }
+  147|     }
+  148| 
+  149|     /* If there is a schema mismatch on the current table, proceed to the
+  150|     ** next change. A log message has already been issued. */
+  151|     if( schemaMismatch ) continue;
+  152| 
+  153|     /* If this is a call to apply_v3(), invoke xFilterIter here. */
+  154|     if( xFilterIter && 0==xFilterIter(pCtx, pIter) ) continue;
+  155| 
+  156|     rc = sessionApplyOneWithRetry(db, pIter, &sApply, xConflict, pCtx);
+  157|   }
+  158| 
+  159|   bPatchset = pIter->bPatchset;
+  160|   if( rc==SQLITE_OK ){
+  161|     rc = sqlite3changeset_finalize(pIter);
+  162|   }else{
+  163|     sqlite3changeset_finalize(pIter);
+  164|   }
+  165| 
+  166|   if( rc==SQLITE_OK ){
+  167|     rc = sessionRetryConstraints(db, bPatchset, zTab, &sApply, xConflict, pCtx);
+  168|   }
+  169| 
+  170|   if( rc==SQLITE_OK ){
+  171|     int nFk, notUsed;
+  172|     sqlite3_db_status(db, SQLITE_DBSTATUS_DEFERRED_FKS, &nFk, &notUsed, 0);
+  173|     if( nFk!=0 ){
+  174|       int res = SQLITE_CHANGESET_ABORT;
+  175|       sqlite3_changeset_iter sIter;
+  176|       memset(&sIter, 0, sizeof(sIter));
+  177|       sIter.nCol = nFk;
+  178|       res = xConflict(pCtx, SQLITE_CHANGESET_FOREIGN_KEY, &sIter);
+  179|       if( res!=SQLITE_CHANGESET_OMIT ){
+  180|         rc = SQLITE_CONSTRAINT;
+  181|       }
+  182|     }
+  183|   }
+  184| 
+  185|   {
+  186|     int rc2 = sqlite3_exec(db, "PRAGMA defer_foreign_keys = 0", 0, 0, 0);
+  187|     if( rc==SQLITE_OK ) rc = rc2;
+  188|   }
+  189| 
+  190|   if( (flags & SQLITE_CHANGESETAPPLY_NOSAVEPOINT)==0 ){
+  191|     if( rc==SQLITE_OK ){
+  192|       rc = sqlite3_exec(db, "RELEASE changeset_apply", 0, 0, 0);
+  193|     }
+  194|     if( rc!=SQLITE_OK ){
+  195|       sqlite3_exec(db, "ROLLBACK TO changeset_apply", 0, 0, 0);
+  196|       sqlite3_exec(db, "RELEASE changeset_apply", 0, 0, 0);
+  197|     }
+  198|   }
+  199| 
+  200|   assert( sApply.bRebase || sApply.rebase.nBuf==0 );
+  201|   if( rc==SQLITE_OK && bPatchset==0 && sApply.bRebase ){
+  202|     assert( ppRebase!=0 && pnRebase!=0 );
+  203|     *ppRebase = (void*)sApply.rebase.aBuf;
+  204|     *pnRebase = sApply.rebase.nBuf;
+  205|     sApply.rebase.aBuf = 0;
+  206|   }
+  207|   sessionUpdateFree(&sApply);
+  208|   sqlite3_finalize(sApply.pInsert);
+  209|   sqlite3_finalize(sApply.pDelete);
+  210|   sqlite3_finalize(sApply.pSelect);
+  211|   sqlite3_free((char*)sApply.azCol);  /* cast works around VC++ bug */
+  212|   sqlite3_free((char*)sApply.constraints.aBuf);
+  213|   sqlite3_free((char*)sApply.rebase.aBuf);
+  214| 
+  215|   if( (flags & SQLITE_CHANGESETAPPLY_FKNOACTION) && savedFlag==0 ){
+  216|     assert( db->flags & SQLITE_FkNoAction );
+  217|     db->flags &= ~((u64)SQLITE_FkNoAction);
+  218|     db->aDb[0].pSchema->schema_cookie -= 32;
+  219|   }
+  220| 
+  221|   assert( rc!=SQLITE_OK || sApply.zErr==0 );
+  222|   sqlite3_set_errmsg(db, rc, sApply.zErr);
+  223|   sqlite3_free(sApply.zErr);
+  224| 
+  225|   sqlite3_mutex_leave(sqlite3_db_mutex(db));
+  226|   return rc;
+  227| }
+===== END OF E1786 =====
+===== CONTEXT FOR E1786 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function sqlite3changeset_next() (referenced by the target function) ---- */
+int sqlite3changeset_next(sqlite3_changeset_iter *p){
+  return sessionChangesetNext(p, 0, 0, 0);
+}
+
+/* ---- same file: function sqlite3changeset_pk() (referenced by the target function) ---- */
+int sqlite3changeset_pk(
+  sqlite3_changeset_iter *pIter,  /* Iterator object */
+  unsigned char **pabPK,          /* OUT: Array of boolean - true for PK cols */
+  int *pnCol                      /* OUT: Number of entries in output array */
+){
+  *pabPK = pIter->abPK;
+  if( pnCol ) *pnCol = pIter->nCol;
+  return SQLITE_OK;
+}
+
+/* ---- same file: function sessionSelectRow() (referenced by the target function) ---- */
+static int sessionSelectRow(
+  sqlite3 *db,                    /* Database handle */
+  const char *zTab,               /* Table name */
+  SessionApplyCtx *p              /* Session changeset-apply context */
+){
+  /* TODO */
+  return sessionSelectStmt(db, p->bIgnoreNoop,
+      "main", zTab, p->bRowid, p->nCol, p->azCol, p->abPK, &p->pSelect, &p->zErr
+  );
+}
+
+/* ---- same file: function sessionUpdateFree() (referenced by the target function) ---- */
+static void sessionUpdateFree(SessionApplyCtx *p){
+  SessionUpdate *pUp;
+  SessionUpdate *pNext;
+  for(pUp=p->pUp; pUp; pUp=pNext){
+    pNext = pUp->pNext;
+    sqlite3_finalize(pUp->pStmt);
+    sqlite3_free(pUp);
+  }
+  p->pUp = 0;
+  sqlite3_free(p->aUpdateMask);
+  p->aUpdateMask = 0;
+}
+
+/* ---- same file: function sqlite3changeset_op() (referenced by the target function) ---- */
+int sqlite3changeset_op(
+  sqlite3_changeset_iter *pIter,  /* Iterator handle */
+  const char **pzTab,             /* OUT: Pointer to table name */
+  int *pnCol,                     /* OUT: Number of columns in table */
+  int *pOp,                       /* OUT: SQLITE_INSERT, DELETE or UPDATE */
+  int *pbIndirect                 /* OUT: True if change is indirect */
+){
+  *pOp = pIter->op;
+  *pnCol = pIter->nCol;
+  *pzTab = pIter->zTab;
+  if( pbIndirect ) *pbIndirect = pIter->bIndirect;
+  return SQLITE_OK;
+}
+
+/* ---- same file: function sqlite3changeset_finalize() (referenced by the target function) ---- */
+int sqlite3changeset_finalize(sqlite3_changeset_iter *p){
+  int rc = SQLITE_OK;
+  if( p ){
+    int i;                        /* Used to iterate through p->apValue[] */
+    rc = p->rc;
+    if( p->apValue ){
+      for(i=0; i<p->nCol*2; i++) sqlite3ValueFree(p->apValue[i]);
+    }
+    sqlite3_free(p->tblhdr.aBuf);
+    sqlite3_free(p->in.buf.aBuf);
+    sqlite3_free(p);
+  }
+  return rc;
+}
+
+/* ---- same file: function sessionStat1Sql() (referenced by the target function) ---- */
+static int sessionStat1Sql(sqlite3 *db, SessionApplyCtx *p){
+  int rc = sessionSelectRow(db, "sqlite_stat1", p);
+  if( rc==SQLITE_OK ){
+    rc = sessionPrepare(db, &p->pInsert, 0,
+        "INSERT INTO main.sqlite_stat1 VALUES(?1, "
+        "CASE WHEN length(?2)=0 AND typeof(?2)='blob' THEN NULL ELSE ?2 END, "
+        "?3)"
+    );
+  }
+  if( rc==SQLITE_OK ){
+    rc = sessionPrepare(db, &p->pDelete, 0,
+        "DELETE FROM main.sqlite_stat1 WHERE tbl=?1 AND idx IS "
+        "CASE WHEN length(?2)=0 AND typeof(?2)='blob' THEN NULL ELSE ?2 END "
+        "AND (?4 OR stat IS ?3)"
+    );
+  }
+  return rc;
+}
+
+/* ---- same file: function sqlite3changeset_apply() (referenced by the target function) ---- */
+int sqlite3changeset_apply(
+  sqlite3 *db,                    /* Apply change to "main" db of this handle */
+  int nChangeset,                 /* Size of changeset in bytes */
+  void *pChangeset,               /* Changeset blob */
+  int(*xFilter)(
+    void *pCtx,                   /* Copy of sixth arg to _apply() */
+    const char *zTab              /* Table name */
+  ),
+  int(*xConflict)(
+    void *pCtx,                   /* Copy of fifth arg to _apply() */
+    int eConflict,                /* DATA, MISSING, CONFLICT, CONSTRAINT */
+    sqlite3_changeset_iter *p     /* Handle describing change and conflict */
+  ),
+  void *pCtx                      /* First argument passed to xConflict */
+){
+  return sessionChangesetApplyV23(db, 
+      nChangeset, pChangeset, 0, 0, 
+      xFilter, 0, xConflict, pCtx, 
+      0, 0, 0
+  );
+}
+
+/* ---- same file: function sessionInsertRow() (referenced by the target function) ---- */
+static int sessionInsertRow(
+  sqlite3 *db,                    /* Database handle */
+  const char *zTab,               /* Table name */
+  SessionApplyCtx *p              /* Session changeset-apply context */
+){
+  int rc = SQLITE_OK;
+  int i;
+  SessionBuffer buf = {0, 0, 0};
+
+  sessionAppendStr(&buf, "INSERT INTO main.", &rc);
+  sessionAppendIdent(&buf, zTab, &rc);
+  sessionAppendStr(&buf, "(", &rc);
+  for(i=0; i<p->nCol; i++){
+    if( i!=0 ) sessionAppendStr(&buf, ", ", &rc);
+    sessionAppendIdent(&buf, p->azCol[i], &rc);
+  }
+
+  sessionAppendStr(&buf, ") VALUES(?", &rc);
+  for(i=1; i<p->nCol; i++){
+    sessionAppendStr(&buf, ", ?", &rc);
+  }
+  sessionAppendStr(&buf, ")", &rc);
+
+  if( rc==SQLITE_OK ){
+    rc = sessionPrepare(db, &p->pInsert, &p->zErr, (char*)buf.aBuf);
+  }
+  sqlite3_free(buf.aBuf);
+  return rc;
+}
+
+/* ---- same file: function sessionDeleteRow() (referenced by the target function) ---- */
+static int sessionDeleteRow(
+  sqlite3 *db,                    /* Database handle */
+  const char *zTab,               /* Table name */
+  SessionApplyCtx *p              /* Session changeset-apply context */
+){
+  int i;
+  const char *zSep = "";
+  int rc = SQLITE_OK;
+  SessionBuffer buf = {0, 0, 0};
+  int nPk = 0;
+
+  sessionAppendStr(&buf, "DELETE FROM main.", &rc);
+  sessionAppendIdent(&buf, zTab, &rc);
+  sessionAppendStr(&buf, " WHERE ", &rc);
+
+  for(i=0; i<p->nCol; i++){
+    if( p->abPK[i] ){
+      nPk++;
+      sessionAppendStr(&buf, zSep, &rc);
+      sessionAppendIdent(&buf, p->azCol[i], &rc);
+      sessionAppendStr(&buf, " = ?", &rc);
+      sessionAppendInteger(&buf, i+1, &rc);
+      zSep = " AND ";
+    }
+  }
+
+  if( nPk<p->nCol ){
+    sessionAppendStr(&buf, " AND (?", &rc);
+    sessionAppendInteger(&buf, p->nCol+1, &rc);
+    sessionAppendStr(&buf, " OR ", &rc);
+
+    zSep = "";
+    for(i=0; i<p->nCol; i++){
+      if( !p->abPK[i] ){
+        sessionAppendStr(&buf, zSep, &rc);
+        sessionAppendIdent(&buf, p->azCol[i], &rc);
+        sessionAppendStr(&buf, " IS ?", &rc);
+        sessionAppendInteger(&buf, i+1, &rc);
+        zSep = "AND ";
+      }
+    }
+    sessionAppendStr(&buf, ")", &rc);
+  }
+
+  if( rc==SQLITE_OK ){
+    rc = sessionPrepare(db, &p->pDelete, &p->zErr, (char*)buf.aBuf);
+  }
+  sqlite3_free(buf.aBuf);
+
+  return rc;
+}
+
+/* ---- same file: function sessionApplyOneWithRetry() (referenced by the target function) ---- */
+static int sessionApplyOneWithRetry(
+  sqlite3 *db,                    /* Apply change to "main" db of this handle */
+  sqlite3_changeset_iter *pIter,  /* Changeset iterator to read change from */
+  SessionApplyCtx *pApply,        /* Apply context */
+  int(*xConflict)(void*, int, sqlite3_changeset_iter*),
+  void *pCtx                      /* First argument passed to xConflict */
+){
+  int bReplace = 0;
+  int bRetry = 0;
+  int rc;
+
+  rc = sessionApplyOneOp(pIter, pApply, xConflict, pCtx, &bReplace, &bRetry);
+  if( rc==SQLITE_OK ){
+    /* If the bRetry flag is set, the change has not been applied due to an
+    ** SQLITE_CHANGESET_DATA problem (i.e. this is an UPDATE or DELETE and
+    ** a row with the correct PK is present in the db, but one or more other
+    ** fields do not contain the expected values) and the conflict handler 
+    ** returned SQLITE_CHANGESET_REPLACE. In this case retry the operation,
+    ** but pass NULL as the final argument so that sessionApplyOneOp() ignores
+    ** the SQLITE_CHANGESET_DATA problem.  */
+    if( bRetry ){
+      assert( pIter->op==SQLITE_UPDATE || pIter->op==SQLITE_DELETE );
+      rc = sessionApplyOneOp(pIter, pApply, xConflict, pCtx, 0, 0);
+    }
+
+    /* If the bReplace flag is set, the change is an INSERT that has not
+    ** been performed because the database already contains a row with the
+    ** specified primary key and the conflict handler returned
+    ** SQLITE_CHANGESET_REPLACE. In this case remove the conflicting row
+    ** before reattempting the INSERT.  */
+    else if( bReplace ){
+      assert( pIter->op==SQLITE_INSERT );
+      rc = sqlite3_exec(db, "SAVEPOINT replace_op", 0, 0, 0);
+      if( rc==SQLITE_OK ){
+        rc = sessionBindRow(pIter, 
+            sqlite3changeset_new, pApply->nCol, pApply->abPK, pApply->pDelete);
+        sqlite3_bind_int(pApply->pDelete, pApply->nCol+1, 1);
+      }
+      if( rc==SQLITE_OK ){
+        sqlite3_step(pApply->pDelete);
+        rc = sqlite3_reset(pApply->pDelete);
+      }
+      if( rc==SQLITE_OK ){
+        rc = sessionApplyOneOp(pIter, pApply, xConflict, pCtx, 0, 0);
+      }
+      if( rc==SQLITE_OK ){
+        rc = sqlite3_exec(db, "RELEASE replace_op", 0, 0, 0);
+      }
+    }
+  }
+
+  return rc;
+}
+
+/* ---- same file: definition referenced by the target function ---- */
+typedef struct SessionApplyCtx SessionApplyCtx;
+struct SessionApplyCtx {
+  sqlite3 *db;
+  sqlite3_stmt *pDelete;          /* DELETE statement */
+  sqlite3_stmt *pInsert;          /* INSERT statement */
+  sqlite3_stmt *pSelect;          /* SELECT statement */
+  int nCol;                       /* Size of azCol[] and abPK[] arrays */
+  const char **azCol;             /* Array of column names */
+  u8 *abPK;                       /* Boolean array - true if column is in PK */
+  u32 *aUpdateMask;               /* Used by sessionUpdateFind */
+  SessionUpdate *pUp;
+  int bStat1;                     /* True if table is sqlite_stat1 */
+  int bDeferConstraints;          /* True to defer constraints */
+  int bInvertConstraints;         /* Invert when iterating constraints buffer */
+  SessionBuffer constraints;      /* Deferred constraints are stored here */
+  SessionBuffer rebase;           /* Rebase information (if any) here */
+  u8 bRebaseStarted;              /* If table header is already in rebase */
+  u8 bRebase;                     /* True to collect rebase information */
+  u8 bIgnoreNoop;                 /* True to ignore no-op conflicts */
+  u8 bNoUpdateLoop;               /* No update-loop processing */
+  int bRowid;
+  char *zErr;                     /* Error message, if any */
+};
+
+===== END OF CONTEXT FOR E1786 =====
+
+===== FUNCTION E3568 =====
+   1| bool					// O - `true` on success, `false` on failure
+   2| pdfioDictSetStringf(
+   3|     pdfio_dict_t  *dict,		// I - Dictionary
+   4|     const char    *key,			// I - Key
+   5|     const char    *format,		// I - `printf`-style format string
+   6|     ...)				// I - Additional arguments as needed
+   7| {
+   8|   char		buffer[8192];		// String buffer
+   9|   va_list	ap;			// Argument list
+  10| 
+  11| 
+  12|   // Range check input...
+  13|   if (!dict || !key || !format)
+  14|     return (false);
+  15| 
+  16|   // Set the key/value pair...
+  17|   va_start(ap, format);
+  18|   vsnprintf(buffer, sizeof(buffer), format, ap);
+  19|   va_end(ap);
+  20| 
+  21|   return (pdfioDictSetString(dict, key, pdfioStringCreate(dict->pdf, buffer)));
+  22| }
+===== END OF E3568 =====
+===== CONTEXT FOR E3568 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function pdfioDictSetString() (referenced by the target function) ---- */
+bool					// O - `true` on success, `false` on failure
+pdfioDictSetString(pdfio_dict_t  *dict,	// I - Dictionary
+                  const char     *key,	// I - Key
+                  const char     *value)// I - Value
+{
+  _pdfio_value_t temp;			// New value
+
+
+  // Range check input...
+  if (!dict || !key || !value)
+    return (false);
+
+  // Set the key/value pair...
+  temp.type         = PDFIO_VALTYPE_STRING;
+  temp.value.string = value;
+
+  return (_pdfioDictSetValue(dict, key, &temp));
+}
+
+===== END OF CONTEXT FOR E3568 =====
+
+===== FUNCTION E9032 =====
+   1| void Lz4Decoder::decompress() {
+   2|     // The message is never on buffer boundaries.
+   3|     if (m_decompressed.size() - m_decompressed_pos < m_decompressed_size) {
+   4|         m_decompressed_pos = 0;
+   5|     }
+   6| 
+   7|     int res = LZ4_decompress_safe_continue(
+   8|         m_decoder.get(),
+   9|         reinterpret_cast<char *>(m_compressed.data()),
+  10|         reinterpret_cast<char *>(m_decompressed.data()) + m_decompressed_pos,
+  11|         m_compressed_size,
+  12|         m_decompressed_size
+  13|     );
+  14| 
+  15|     if (res < 0) {
+  16|         throw std::runtime_error("LZ4 Decoder: decompression failed");
+  17|     }
+  18| 
+  19|     if (static_cast<size_t>(res) != m_decompressed_size) {
+  20|         // this shouldn't happen, but it is not error
+  21|         m_decompressed_size = res;
+  22|     }
+  23| 
+  24|     // Copy the decompressed data into the decode buffer
+  25|     m_decoded.read_from(
+  26|         m_decompressed.data(),
+  27|         m_decompressed.size(),
+  28|         m_decompressed_size,
+  29|         m_decompressed_pos
+  30|     );
+  31| 
+  32|     m_decompressed_pos += m_decompressed_size;
+  33|     if (m_decompressed_pos >= m_decompressed.size()) {
+  34|         m_decompressed_pos -= m_decompressed.size();
+  35|     }
+  36| 
+  37|     m_compressed.clear();
+  38|     m_compressed_size = 0;
+  39| }
+===== END OF E9032 =====
+===== CONTEXT FOR E9032 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function Lz4Decoder::Lz4Decoder() (referenced by the target function) ---- */
+Lz4Decoder::Lz4Decoder(int fd) :
+    m_fd(fd),
+    m_decoded(),
+    m_decoder(LZ4_createStreamDecode()),
+    m_decompressed(),
+    m_decompressed_pos(0),
+    m_compressed(),
+    m_compressed_size(0),
+    m_decompressed_size(0)
+{
+    if (!m_decoder) {
+        throw std::runtime_error("LZ4 Decoder: Failed to create stream decoder");
+    }
+}
+
+/* ---- same file: function Lz4Decoder::decode() (referenced by the target function) ---- */
+DecodeBuffer &Lz4Decoder::decode() {
+    while (!m_decoded.enough_data()) {
+        // Read the header.
+        if (!read_header()) {
+            // There is not enough data to read the whole header.
+            break;
+        }
+
+        // Read the body of the message.
+        if (!read_body()) {
+            // There is not enough data to read the whole body.
+            break;
+        }
+
+        // Decompress the readed message and add it to the decode buffer.
+        decompress();
+    }
+
+    if (m_decoded.is_eof_reached() && m_compressed.size() != 0) {
+        throw std::runtime_error("Incomplete compressed message received");
+    }
+
+    return m_decoded;
+}
+
+===== END OF CONTEXT FOR E9032 =====
+
+===== FUNCTION E2651 =====
+    1| static void
+    2| ms_kill(struct MsgBuf *msgbuf_p, struct Client *client_p, struct Client *source_p, int parc, const char *parv[])
+    3| {
+    4| 	struct Client *target_p;
+    5| 	const char *user;
+    6| 	const char *reason;
+    7| 	char default_reason[] = "<No reason given>";
+    8| 	const char *path;
+    9| 
+   10| 	*buf = '\0';
+   11| 
+   12| 	user = parv[1];
+   13| 
+   14| 	if(EmptyString(parv[2]))
+   15| 	{
+   16| 		reason = default_reason;
+   17| 
+   18| 		/* hyb6 takes the nick of the killer from the path *sigh* --fl_ */
+   19| 		path = source_p->name;
+   20| 	}
+   21| 	else
+   22| 	{
+   23| 		char *s = LOCAL_COPY(parv[2]), *t;
+   24| 		t = strchr(s, ' ');
+   25| 
+   26| 		if(t)
+   27| 		{
+   28| 			*t = '\0';
+   29| 			t++;
+   30| 			reason = t;
+   31| 		}
+   32| 		else
+   33| 			reason = default_reason;
+   34| 
+   35| 		path = s;
+   36| 	}
+   37| 
+   38| 	if((target_p = find_person(user)) == NULL)
+   39| 	{
+   40| 		/*
+   41| 		 * If the user has recently changed nick, but only if its
+   42| 		 * not an uid, automatically rewrite the KILL for this new nickname.
+   43| 		 * --this keeps servers in synch when nick change and kill collide
+   44| 		 */
+   45| 		if(IsDigit(*user) || (!(target_p = whowas_get_history(user, (long) KILLCHASETIMELIMIT))))
+   46| 		{
+   47| 			sendto_one_numeric(source_p, ERR_NOSUCHNICK,
+   48| 					   form_str(ERR_NOSUCHNICK), IsDigit(*user) ? "*" : user);
+   49| 			return;
+   50| 		}
+   51| 		sendto_one_notice(source_p, ":KILL changed from %s to %s", user, target_p->name);
+   52| 	}
+   53| 
+   54| 	if(IsServer(target_p) || IsMe(target_p))
+   55| 	{
+   56| 		sendto_one_numeric(source_p, ERR_CANTKILLSERVER, form_str(ERR_CANTKILLSERVER));
+   57| 		return;
+   58| 	}
+   59| 
+   60| 	if(MyConnect(target_p))
+   61| 	{
+   62| 		if(IsServer(source_p))
+   63| 		{
+   64| 			sendto_one(target_p, ":%s KILL %s :%s",
+   65| 				   source_p->name, target_p->name, reason);
+   66| 		}
+   67| 		else
+   68| 			sendto_one(target_p, ":%s!%s@%s KILL %s :%s",
+   69| 				   source_p->name, source_p->username, source_p->host,
+   70| 				   target_p->name, reason);
+   71| 	}
+   72| 
+   73| 	/* Be warned, this message must be From %s, or it confuses clients
+   74| 	 * so dont change it to From: or the case or anything! -- fl -- db */
+   75| 	/* path must contain at least 2 !'s, or bitchx falsely declares it
+   76| 	 * local --fl
+   77| 	 */
+   78| 	if(IsOper(source_p))	/* send it normally */
+   79| 	{
+   80| 		sendto_realops_snomask(IsService(source_p) ? SNO_SKILL : SNO_GENERAL, L_ALL,
+   81| 				     "Received KILL message for %s!%s@%s. From %s Path: %s!%s!%s!%s %s",
+   82| 				     target_p->name, target_p->username, target_p->orighost, source_p->name,
+   83| 				     source_p->servptr->name, source_p->host, source_p->username,
+   84| 				     source_p->name, reason);
+   85| 
+   86| 		ilog(L_KILL, "%c %s %s!%s@%s %s %s",
+   87| 		     MyConnect(target_p) ? 'O' : 'R', get_oper_name(source_p),
+   88| 		     target_p->name, target_p->username, target_p->host,
+   89| 		     target_p->servptr->name, reason);
+   90| 	}
+   91| 	else
+   92| 	{
+   93| 		sendto_realops_snomask(SNO_SKILL, L_ALL,
+   94| 				     "Received KILL message for %s!%s@%s. From %s %s",
+   95| 				     target_p->name, target_p->username, target_p->orighost,
+   96| 				     source_p->name, reason);
+   97| 
+   98| 		ilog(L_KILL, "S %s %s!%s@%s %s %s",
+   99| 		     source_p->name, target_p->name, target_p->username,
+  100| 		     target_p->host, target_p->servptr->name, reason);
+  101| 	}
+  102| 
+  103| 	relay_kill(client_p, source_p, target_p, path, reason);
+  104| 
+  105| 	/* FLAGS_KILLED prevents a quit being sent out */
+  106| 	target_p->flags |= FLAGS_KILLED;
+  107| 
+  108| 	sprintf(buf, "Killed (%s %s)", source_p->name, reason);
+  109| 
+  110| 	exit_client(client_p, target_p, source_p, buf);
+  111| }
+===== END OF E2651 =====
+===== CONTEXT FOR E2651 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function relay_kill() (referenced by the target function) ---- */
+static void
+relay_kill(struct Client *one, struct Client *source_p,
+	   struct Client *target_p, const char *inpath, const char *reason)
+{
+	struct Client *client_p;
+	rb_dlink_node *ptr;
+	char buffer[BUFSIZE];
+
+	if(MyClient(source_p))
+		snprintf(buffer, sizeof(buffer),
+			    "%s!%s!%s!%s (%s)",
+			    me.name, source_p->host, source_p->username, source_p->name, reason);
+	else
+		snprintf(buffer, sizeof(buffer), "%s %s", inpath, reason);
+
+	RB_DLINK_FOREACH(ptr, serv_list.head)
+	{
+		client_p = ptr->data;
+
+		if(!client_p || client_p == one)
+			continue;
+
+		sendto_one(client_p, ":%s KILL %s :%s",
+			   get_id(source_p, client_p), get_id(target_p, client_p), buffer);
+	}
+}
+
+/* ---- same file: definition referenced by the target function ---- */
+static void ms_kill(struct MsgBuf *, struct Client *, struct Client *, int, const char **);
+static void mo_kill(struct MsgBuf *, struct Client *, struct Client *, int, const char **);
+static void relay_kill(struct Client *, struct Client *, struct Client *,
+		       const char *, const char *);
+
+/* ---- same file: definition referenced by the target function ---- */
+struct Message kill_msgtab = {
+	"KILL", 0, 0, 0, 0,
+	{mg_unreg, mg_not_oper, {ms_kill, 2}, {ms_kill, 2}, mg_ignore, {mo_kill, 2}}
+};
+
+===== END OF CONTEXT FOR E2651 =====
+
+===== FUNCTION E4337 =====
+   1| static int dng_decode_tiles(AVCodecContext *avctx, AVFrame *frame,
+   2|                             const AVPacket *avpkt)
+   3| {
+   4|     TiffContext *s = avctx->priv_data;
+   5|     int tile_idx;
+   6|     int tile_offset_offset, tile_offset;
+   7|     int tile_byte_count_offset, tile_byte_count;
+   8|     int tile_count_x, tile_count_y;
+   9|     int tile_width, tile_length;
+  10|     int has_width_leftover, has_height_leftover;
+  11|     int tile_x = 0, tile_y = 0;
+  12|     int pos_x = 0, pos_y = 0;
+  13|     int ret;
+  14| 
+  15|     if (s->tile_width <= 0 || s->tile_length <= 0)
+  16|         return AVERROR_INVALIDDATA;
+  17| 
+  18|     has_width_leftover = (s->width % s->tile_width != 0);
+  19|     has_height_leftover = (s->height % s->tile_length != 0);
+  20| 
+  21|     /* Calculate tile counts (round up) */
+  22|     tile_count_x = (s->width + s->tile_width - 1) / s->tile_width;
+  23|     tile_count_y = (s->height + s->tile_length - 1) / s->tile_length;
+  24| 
+  25|     /* Iterate over the number of tiles */
+  26|     for (tile_idx = 0; tile_idx < tile_count_x * tile_count_y; tile_idx++) {
+  27|         tile_x = tile_idx % tile_count_x;
+  28|         tile_y = tile_idx / tile_count_x;
+  29| 
+  30|         if (has_width_leftover && tile_x == tile_count_x - 1) // If on the right-most tile
+  31|             tile_width = s->width % s->tile_width;
+  32|         else
+  33|             tile_width = s->tile_width;
+  34| 
+  35|         if (has_height_leftover && tile_y == tile_count_y - 1) // If on the bottom-most tile
+  36|             tile_length = s->height % s->tile_length;
+  37|         else
+  38|             tile_length = s->tile_length;
+  39| 
+  40|         /* Read tile offset */
+  41|         tile_offset_offset = s->tile_offsets_offset + tile_idx * sizeof(int);
+  42|         bytestream2_seek(&s->gb, tile_offset_offset, SEEK_SET);
+  43|         tile_offset = ff_tget_long(&s->gb, s->le);
+  44| 
+  45|         /* Read tile byte size */
+  46|         tile_byte_count_offset = s->tile_byte_counts_offset + tile_idx * sizeof(int);
+  47|         bytestream2_seek(&s->gb, tile_byte_count_offset, SEEK_SET);
+  48|         tile_byte_count = ff_tget_long(&s->gb, s->le);
+  49| 
+  50|         /* Seek to tile data */
+  51|         bytestream2_seek(&s->gb, tile_offset, SEEK_SET);
+  52| 
+  53|         /* Decode JPEG tile and copy it in the reference frame */
+  54|         ret = dng_decode_jpeg(avctx, frame, tile_byte_count, pos_x, pos_y, tile_width, tile_length);
+  55| 
+  56|         if (ret < 0)
+  57|             return ret;
+  58| 
+  59|         /* Advance current positions */
+  60|         pos_x += tile_width;
+  61|         if (tile_x == tile_count_x - 1) { // If on the right edge
+  62|             pos_x = 0;
+  63|             pos_y += tile_length;
+  64|         }
+  65|     }
+  66| 
+  67|     /* Frame is ready to be output */
+  68|     frame->pict_type = AV_PICTURE_TYPE_I;
+  69|     frame->flags |= AV_FRAME_FLAG_KEY;
+  70| 
+  71|     return avpkt->size;
+  72| }
+===== END OF E4337 =====
+===== CONTEXT FOR E4337 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function dng_decode_jpeg() (referenced by the target function) ---- */
+static int dng_decode_jpeg(AVCodecContext *avctx, AVFrame *frame,
+                           int tile_byte_count, int dst_x, int dst_y, int w, int h)
+{
+    TiffContext *s = avctx->priv_data;
+    uint8_t *dst_data, *src_data;
+    uint32_t dst_offset; /* offset from dst buffer in pixels */
+    int is_single_comp, is_u16, pixel_size;
+    int ret;
+
+    if (tile_byte_count < 0 || tile_byte_count > bytestream2_get_bytes_left(&s->gb))
+        return AVERROR_INVALIDDATA;
+
+    /* Prepare a packet and send to the MJPEG decoder */
+    av_packet_unref(s->jpkt);
+    s->jpkt->data = (uint8_t*)s->gb.buffer;
+    s->jpkt->size = tile_byte_count;
+
+    if (s->is_bayer) {
+        MJpegDecodeContext *mjpegdecctx = s->avctx_mjpeg->priv_data;
+        /* We have to set this information here, there is no way to know if a given JPEG is a DNG-embedded
+           image or not from its own data (and we need that information when decoding it). */
+        mjpegdecctx->bayer = 1;
+    }
+
+    ret = avcodec_send_packet(s->avctx_mjpeg, s->jpkt);
+    if (ret < 0) {
+        av_log(avctx, AV_LOG_ERROR, "Error submitting a packet for decoding\n");
+        return ret;
+    }
+
+    ret = avcodec_receive_frame(s->avctx_mjpeg, s->jpgframe);
+    if (ret < 0) {
+        av_log(avctx, AV_LOG_ERROR, "JPEG decoding error: %s.\n", av_err2str(ret));
+
+        /* Normally skip, error if explode */
+        if (avctx->err_recognition & AV_EF_EXPLODE)
+            return AVERROR_INVALIDDATA;
+        else
+            return 0;
+    }
+
+    is_u16 = (s->bpp > 8);
+
+    /* Copy the outputted tile's pixels from 'jpgframe' to 'frame' (final buffer) */
+
+    if (s->jpgframe->width  != s->avctx_mjpeg->width  ||
+        s->jpgframe->height != s->avctx_mjpeg->height ||
+        s->jpgframe->format != s->avctx_mjpeg->pix_fmt)
+        return AVERROR_INVALIDDATA;
+
+    /* See dng_blit for explanation */
+    if (s->avctx_mjpeg->width  == w * 2 &&
+        s->avctx_mjpeg->height == h / 2 &&
+        s->avctx_mjpeg->pix_fmt == AV_PIX_FMT_GRAY16LE) {
+        is_single_comp = 1;
+    } else if (s->avctx_mjpeg->width  >= w &&
+               s->avctx_mjpeg->height >= h &&
+               s->avctx_mjpeg->pix_fmt == (is_u16 ? AV_PIX_FMT_GRAY16 : AV_PIX_FMT_GRAY8)
+              ) {
+        is_single_comp = 0;
+    } else
+        return AVERROR_INVALIDDATA;
+
+    pixel_size = (is_u16 ? sizeof(uint16_t) : sizeof(uint8_t));
+
+    if (is_single_comp && !is_u16) {
+        av_log(s->avctx, AV_LOG_ERROR, "DNGs with bpp <= 8 and 1 component are unsupported\n");
+        av_frame_unref(s->jpgframe);
+        return AVERROR_PATCHWELCOME;
+    }
+
+    dst_offset = dst_x + frame->linesize[0] * dst_y / pixel_size;
+    dst_data = frame->data[0] + dst_offset * pixel_size;
+    src_data = s->jpgframe->data[0];
+
+    dng_blit(s,
+             dst_data,
+             frame->linesize[0] / pixel_size,
+             src_data,
+             s->jpgframe->linesize[0] / pixel_size,
+	/* ... rest of this item omitted for length ... */
+
+/* ---- same file: definition referenced by the target function ---- */
+typedef struct TiffContext {
+    AVClass *class;
+    AVCodecContext *avctx;
+    GetByteContext gb;
+
+/* ---- same file: function decode_frame() (it references the target function) ---- */
+static int decode_frame(AVCodecContext *avctx, AVFrame *p,
+                        int *got_frame, AVPacket *avpkt)
+{
+    TiffContext *const s = avctx->priv_data;
+    unsigned off, last_off = 0;
+    int le, ret, plane, planes;
+    int i, j, entries, stride;
+    unsigned soff, ssize;
+    GetByteContext stripsizes;
+    GetByteContext stripdata;
+    int retry_for_subifd, retry_for_page;
+    int is_dng;
+    int has_tile_bits, has_strip_bits;
+
+    av_exif_free(&s->exif_meta);
+    /* this will not parse the image data */
+    ret = av_exif_parse_buffer(avctx, avpkt->data, avpkt->size, &s->exif_meta, AV_EXIF_TIFF_HEADER);
+    if (ret < 0)
+        av_log(avctx, AV_LOG_ERROR, "could not parse EXIF data: %s\n", av_err2str(ret));
+
+    bytestream2_init(&s->gb, avpkt->data, avpkt->size);
+
+    // parse image header
+    if ((ret = ff_tdecode_header(&s->gb, &le, &off))) {
+        av_log(avctx, AV_LOG_ERROR, "Invalid TIFF header\n");
+        return ret;
+    } else if (off >= UINT_MAX - 14 || avpkt->size < off + 14) {
+        av_log(avctx, AV_LOG_ERROR, "IFD offset is greater than image size\n");
+        return AVERROR_INVALIDDATA;
+    }
+    s->le          = le;
+    // TIFF_BPP is not a required tag and defaults to 1
+
+    s->tiff_type   = TIFF_TYPE_TIFF;
+    s->use_color_matrix = 0;
+again:
+    s->is_thumbnail = 0;
+    s->bppcount    = s->bpp = 1;
+    s->photometric = TIFF_PHOTOMETRIC_NONE;
+    s->compr       = TIFF_RAW;
+    s->fill_order  = 0;
+    s->white_level = 0;
+    s->is_bayer    = 0;
+    s->is_tiled    = 0;
+    s->is_jpeg     = 0;
+    s->cur_page    = 0;
+    s->last_tag    = 0;
+
+    for (i = 0; i < 65536; i++)
+        s->dng_lut[i] = i;
+
+    for (i = 0; i < FF_ARRAY_ELEMS(s->black_level); i++)
+        s->black_level[i] = 0.f;
+
+    for (i = 0; i < FF_ARRAY_ELEMS(s->as_shot_neutral); i++)
+        s->as_shot_neutral[i] = 0.f;
+
+    for (i = 0; i < FF_ARRAY_ELEMS(s->as_shot_white); i++)
+        s->as_shot_white[i] = 1.f;
+
+	/* ... rest of this item omitted for length ... */
+
+===== END OF CONTEXT FOR E4337 =====
+
+===== FUNCTION E1134 =====
+   1| template <>
+   2| bool TYPVAL<double>::SetValue_char(const char *p, int n)
+   3| {
+   4|   if (p && n > 0) {
+   5|     char buf[64];
+   6| 
+   7|     for (; n > 0 && *p == ' '; p++)
+   8|       n--;
+   9| 
+  10|     memcpy(buf, p, n= MY_MIN(n, 31));
+  11|     buf[n] = '\0';
+  12|     Tval = atof(buf);
+  13| 
+  14|     if (trace(2))
+  15|       htrc(" setting double: '%s' -> %lf\n", buf, Tval);
+  16| 
+  17|     Null = false;
+  18|   } else {
+  19|     Reset();
+  20|     Null = Nullable;
+  21|   } // endif p
+  22| 
+  23|   return false;
+  24| } // end of SetValue
+===== END OF E1134 =====
+===== CONTEXT FOR E1134 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function SetValue() (referenced by the target function) ---- */
+void TYPVAL<PSZ>::SetValue(short i)
+{
+  SetValue((int)i);
+  Null = false;
+} // end of SetValue
+
+/* ---- same file: function SetValue() (referenced by the target function) ---- */
+void TYPVAL<PSZ>::SetValue(ushort i)
+{
+  SetValue((uint)i);
+  Null = false;
+} // end of SetValue
+
+/* ---- same file: function SetValue() (referenced by the target function) ---- */
+void TYPVAL<PSZ>::SetValue(char c)
+{
+  SetValue((int)c);
+  Null = false;
+} // end of SetValue
+
+/* ---- same file: function SetValue() (referenced by the target function) ---- */
+void TYPVAL<PSZ>::SetValue(uchar c)
+{
+  SetValue((uint)c);
+  Null = false;
+} // end of SetValue
+
+/* ---- same file: function BINVAL::Reset() (referenced by the target function) ---- */
+void BINVAL::Reset(void) 
+{
+  memset(Binp, 0, Clen);
+  Len = 0;
+} // end of Reset
+
+/* ---- same file: function TYPVAL() (referenced by the target function) ---- */
+TYPVAL<PSZ>::TYPVAL(PSZ s, short c) : VALUE(TYPE_STRING)
+{
+  Strp = s;
+  Len = strlen(s);
+  Clen = Len;
+  Ci = (c == 1);
+} // end of STRING constructor
+
+/* ---- same file: function TYPVAL() (referenced by the target function) ---- */
+template <class TYPE>
+TYPVAL<TYPE>::TYPVAL(TYPE n, int type, int prec, bool un)
+            : VALUE(type, un)
+{
+  Tval = n;
+  Clen = sizeof(TYPE);
+  Prec = prec;
+} // end of TYPVAL constructor
+
+/* ---- same file: function BINVAL::SetValue() (referenced by the target function) ---- */
+void BINVAL::SetValue(char c)
+{
+	if (Len > 1)
+		memset(Binp, 0, Len);
+
+	*((char*)Binp) = c;
+  Len = 1;
+} // end of SetValue
+
+/* ---- same file: function BINVAL::SetValue() (referenced by the target function) ---- */
+void BINVAL::SetValue(uchar c)
+{
+	if (Len > 1)
+		memset(Binp, 0, Len);
+
+	*((uchar*)Binp) = c;
+  Len = 1;
+} // end of SetValue
+
+/* ---- same file: function BINVAL::SetValue() (referenced by the target function) ---- */
+void BINVAL::SetValue(int n)
+{
+  if (Clen >= 4) {
+		if (Len > 4)
+			memset(Binp, 0, Len);
+
+		*((int*)Binp) = n;
+    Len = 4;
+  } else
+    SetValue((short)n);
+
+} // end of SetValue
+
+/* ---- same file: function BINVAL::SetValue() (referenced by the target function) ---- */
+void BINVAL::SetValue(uint n)
+{
+  if (Clen >= 4) {
+		if (Len > 4)
+			memset(Binp, 0, Len);
+
+		*((uint*)Binp) = n;
+    Len = 4;
+  } else
+    SetValue((ushort)n);
+
+} // end of SetValue
+
+/* ---- same file: function BINVAL::SetValue() (referenced by the target function) ---- */
+void BINVAL::SetValue(short i)
+{
+  if (Clen >= 2) {
+		if (Len > 2)
+			memset(Binp, 0, Len);
+
+		*((int*)Binp) = i;
+    Len = 2;
+  } else
+    SetValue((char)i);
+
+} // end of SetValue
+
+/* ---- same file: function BINVAL::SetValue() (referenced by the target function) ---- */
+void BINVAL::SetValue(ushort i)
+{
+  if (Clen >= 2) {
+		if (Len > 2)
+			memset(Binp, 0, Len);
+
+		*((uint*)Binp) = i;
+    Len = 2;
+  } else
+    SetValue((uchar)i);
+
+} // end of SetValue
+
+/* ---- same file: function BINVAL::SetValue() (referenced by the target function) ---- */
+void BINVAL::SetValue(longlong n)
+{
+  if (Clen >= 8) {
+		if (Len > 8)
+			memset(Binp, 0, Len);
+
+		*((longlong*)Binp) = n;
+    Len = 8;
+  } else
+    SetValue((int)n);
+
+} // end of SetValue
+
+/* ---- same file: function BINVAL::SetValue() (referenced by the target function) ---- */
+void BINVAL::SetValue(ulonglong n)
+{
+  if (Clen >= 8) {
+		if (Len > 8)
+			memset(Binp, 0, Len);
+
+		*((ulonglong*)Binp) = n;
+    Len = 8;
+  } else
+    SetValue((uint)n);
+
+} // end of SetValue
+
+/* ---- same file: function SetValue() (referenced by the target function) ---- */
+void TYPVAL<PSZ>::SetValue(int n)
+{
+  char     buf[16];
+  PGLOBAL& g = Global;
+  int      k = sprintf(buf, "%d", n);
+
+  if (k > Len) {
+    snprintf(g->Message, sizeof(g->Message), MSG(VALSTR_TOO_LONG), buf, Len);
+		throw 138;
+	} else
+    SetValue_psz(buf);
+
+  Null = false;
+} // end of SetValue
+
+/* ---- same file: function SetValue() (referenced by the target function) ---- */
+void TYPVAL<PSZ>::SetValue(uint n)
+{
+  char     buf[16];
+  PGLOBAL& g = Global;
+  int      k = sprintf(buf, "%u", n);
+
+  if (k > Len) {
+    snprintf(g->Message, sizeof(g->Message), MSG(VALSTR_TOO_LONG), buf, Len);
+    throw 138;
+  } else
+    SetValue_psz(buf);
+
+  Null = false;
+} // end of SetValue
+
+/* ---- same file: function SetValue() (referenced by the target function) ---- */
+void TYPVAL<PSZ>::SetValue(longlong n)
+{
+  char     buf[24];
+  PGLOBAL& g = Global;
+  int      k = sprintf(buf, "%lld", n);
+
+  if (k > Len) {
+    snprintf(g->Message, sizeof(g->Message), MSG(VALSTR_TOO_LONG), buf, Len);
+		throw 138;
+	} else
+    SetValue_psz(buf);
+
+  Null = false;
+} // end of SetValue
+
+/* ---- same file: function SetValue() (referenced by the target function) ---- */
+void TYPVAL<PSZ>::SetValue(ulonglong n)
+{
+  char     buf[24];
+  PGLOBAL& g = Global;
+  int      k = sprintf(buf, "%llu", n);
+
+  if (k > Len) {
+    snprintf(g->Message, sizeof(g->Message), MSG(VALSTR_TOO_LONG), buf, Len);
+    throw 138;
+  } else
+    SetValue_psz(buf);
+
+  Null = false;
+} // end of SetValue
+
+/* ---- same file: function DTVAL::SetValue() (referenced by the target function) ---- */
+void DTVAL::SetValue(int n)
+{
+  Tval = n;
+
+  if (Pdtp) {
+    size_t slen = (size_t)Len + 1;
+    struct tm tm, *ptm= GetGmTime(&tm);
+
+    if (ptm)
+      strftime(Sdate, slen, Pdtp->OutFmt, ptm);
+
+  } // endif Pdtp
+
+} // end of SetValue
+
+/* ---- same file: function BINVAL::SetValue() (referenced by the target function) ---- */
+void BINVAL::SetValue(double n)
+{
+	if (Len > 8)
+	  memset(Binp, 0, Len);
+
+  if (Clen >= 8) {
+    *((double*)Binp) = n;
+    Len = 8;
+  } else if (Clen >= 4) {
+    *((float*)Binp) = (float)n;
+    Len = 4;
+  } else
+    Len = 0;
+  
+} // end of SetValue
+
+/* ---- same file: function DECVAL::Reset() (referenced by the target function) ---- */
+void DECVAL::Reset(void)
+{
+  int i = 0;
+
+  Strp[i++] = '0';
+
+  if (Prec) {
+    Strp[i++] = '.';
+
+    do {
+      Strp[i++] = '0';
+      } while (i < Prec + 2);
+
+  } // endif Prec
+
+  Strp[i] = 0;
+} // end of Reset
+
+/* ---- same file: function SetValue_char() (referenced by the target function) ---- */
+template <class TYPE>
+bool TYPVAL<TYPE>::SetValue_char(const char *p, int n)
+{
+  bool      rc, minus;
+  ulonglong maxval = MaxVal();
+  ulonglong val = CharToNumber(p, n, maxval, Unsigned, &minus, &rc);
+
+  if (minus && val < maxval)
+    Tval = (TYPE)(-(signed)val);
+  else
+    Tval = (TYPE)val;
+
+  if (trace(2)) {
+    char buf[64];
+    htrc(strcat(strcat(strcpy(buf, " setting %s to: "), Fmt), "\n"),
+                              GetTypeName(Type), Tval);
+  } // endif trace
+
+  Null = false;
+  return rc;
+} // end of SetValue
+
+===== END OF CONTEXT FOR E1134 =====
+
+===== FUNCTION E5391 =====
+   1| bool socket_t::impl::rdma_recv(void * data, size_t size) {
+   2|     rdma_conn * c = rdma.get();
+   3|     uint8_t * dst = (uint8_t *)data;
+   4|     size_t rem = size;
+   5|     while (rem > 0) {
+   6|         struct ibv_wc wc;
+   7|         if (!rdma_poll(c->rcq, &wc)) return false;
+   8| 
+   9|         int slot = (int)wc.wr_id;
+  10|         size_t got = wc.byte_len;
+  11|         memcpy(dst, c->rx_slot(slot), got);
+  12| 
+  13|         if (!c->post_rx(slot)) return false;
+  14| 
+  15|         dst += got;
+  16|         rem -= got;
+  17|     }
+  18|     return true;
+  19| }
+===== END OF E5391 =====
+===== CONTEXT FOR E5391 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function socket_t::socket_t() (referenced by the target function) ---- */
+socket_t::socket_t(std::unique_ptr<impl> p) : pimpl(std::move(p)) {}
+
+/* ---- same file: function socket_t::impl::rdma_poll() (referenced by the target function) ---- */
+bool socket_t::impl::rdma_poll(struct ibv_cq * cq, struct ibv_wc * wc) {
+    rdma_conn * c = rdma.get();
+    bool armed = false;
+    for (uint64_t s = 1; ; s++) {
+        int n = ibv_poll_cq(cq, 1, wc);
+        if (n > 0) {
+            c->last_active = std::chrono::steady_clock::now();
+            if (wc->status != IBV_WC_SUCCESS) {
+                LOG_ERROR("RDMA CQ wc error: status=%d (%s) vendor_err=0x%x\n",
+                    wc->status, ibv_wc_status_str(wc->status), wc->vendor_err);
+            }
+            return wc->status == IBV_WC_SUCCESS;
+        }
+        if (n < 0) return false;
+        if (armed) {
+            // armed and still empty: sleep until the next completion
+            if (!rdma_wait_event()) {
+                return false;
+            }
+            armed = false;
+            continue;
+        }
+        // spin while the connection is busy, arm the CQ once it has been idle for RDMA_SPIN_TIME
+        // a completion that arrives before arming raises no event, so poll once more after arming
+        if (c->ch && (s & 0x3FF) == 0 && std::chrono::steady_clock::now() - c->last_active > RDMA_SPIN_TIME) {
+            if (ibv_req_notify_cq(cq, 0) != 0) {
+                return false;
+            }
+            armed = true;
+            continue;
+        }
+        if ((s & 0xFFFFF) == 0) {
+            if (tcp_peer_closed()) {
+                return false;
+            }
+        }
+    }
+}
+
+/* ---- same file: definition referenced by the target function ---- */
+struct rdma_conn {
+    struct ibv_context * ctx = nullptr;
+    struct ibv_pd * pd  = nullptr;
+    struct ibv_cq * scq = nullptr;   // send completions
+    struct ibv_cq * rcq = nullptr;   // recv completions
+    struct ibv_qp * qp  = nullptr;
+    struct ibv_comp_channel * ch = nullptr; // CQ events, so an idle connection can sleep instead of spinning
+
+/* ---- same file: definition referenced by the target function ---- */
+#  ifdef GGML_RPC_RDMA_APPLE
+    std::unique_ptr<apple_rdma> rdma;
+#  else
+    bool rdma_probe();
+    bool rdma_send(const void * data, size_t size);
+    bool rdma_recv(void * data, size_t size);
+    bool tcp_peer_closed();
+    bool rdma_activate(uint32_t remote_qpn, uint32_t remote_psn, const uint8_t * remote_gid);
+    bool rdma_poll(struct ibv_cq * cq, struct ibv_wc * wc);
+    bool rdma_wait_event();
+
+/* ---- same file: function socket_t::impl::recv_data() (it references the target function) ---- */
+bool socket_t::impl::recv_data(void * data, size_t size) {
+    LOG_DBG3("[%s] transport: %s, size: %s\n", __func__, use_rdma ? "RDMA" : "TCP", rpc_log_format_size(size).c_str());
+#ifdef GGML_RPC_RDMA_APPLE
+    if (use_rdma) {
+        return rdma->recv(data, size);
+    }
+#elif defined(GGML_RPC_RDMA)
+    if (use_rdma) {
+        return rdma_recv(data, size);
+    }
+#endif
+    size_t bytes_recv = 0;
+    while (bytes_recv < size) {
+        size_t size_to_recv = std::min(size - bytes_recv, MAX_CHUNK_SIZE);
+        ssize_t n = recv(fd, (char *)data + bytes_recv, size_to_recv, 0);
+        if (n < 0) {
+            LOG_ERROR("recv failed (bytes_recv=%zu, size_to_recv=%zu)\n",
+                           bytes_recv, size_to_recv);
+            return false;
+        }
+        if (n == 0) {
+            LOG_WARN("recv returned 0 (peer closed?)\n");
+            return false;
+        }
+        bytes_recv += (size_t)n;
+    }
+    return true;
+}
+
+===== END OF CONTEXT FOR E5391 =====
+
+===== FUNCTION E4976 =====
+   1| char* get_peer_tag(const char* msg)
+   2| {
+   3|     static char   tag[MAX_HEADER_LEN];
+   4|     const char  * to_hdr;
+   5|     const char  * ptr;
+   6|     int           tag_i = 0;
+   7| 
+   8|     /* Find start of header */
+   9|     to_hdr = internal_find_header(msg, "To", "t", true);
+  10|     if (!to_hdr) {
+  11|         WARNING("No valid To: header in reply");
+  12|         return nullptr;
+  13|     }
+  14| 
+  15|     /* Skip past display-name */
+  16|     /* FIXME */
+  17| 
+  18|     /* Skip past LA/RA-quoted addr-spec if any */
+  19|     ptr = internal_hdrchr(to_hdr, '>');
+  20|     if (!ptr) {
+  21|         /* Maybe an addr-spec without quotes */
+  22|         ptr = to_hdr;
+  23|     }
+  24| 
+  25|     /* Find tag in this header */
+  26|     ptr = internal_find_param(ptr, "tag");
+  27|     if (!ptr) {
+  28|         return nullptr;
+  29|     }
+  30| 
+  31|     while (*ptr && *ptr != ' ' && *ptr != ';' && *ptr != '\t' &&
+  32|            *ptr != '\r' && *ptr != '\n') {
+  33|         tag[tag_i++] = *(ptr++);
+  34|     }
+  35|     tag[tag_i] = '\0';
+  36| 
+  37|     return tag;
+  38| }
+===== END OF E4976 =====
+===== CONTEXT FOR E4976 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function internal_hdrchr() (referenced by the target function) ---- */
+static const char* internal_hdrchr(const char* ptr, const char needle)
+{
+    if (*ptr == '\n') {
+        return nullptr; /* stray LF */
+    }
+
+    while (1) {
+        if (*ptr == '\0') {
+            return nullptr;
+        } else if (*ptr == needle) {
+            return ptr;
+        } else if (*ptr == '\n') {
+            if (ptr[-1] == '\r' && ptr[1] != ' ' && ptr[1] != '\t') {
+                return nullptr; /* end of header */
+            }
+        }
+        ++ptr;
+    }
+
+    return nullptr; /* never gets here */
+}
+
+/* ---- same file: function internal_find_param() (referenced by the target function) ---- */
+static const char* internal_find_param(const char* ptr, const char* name)
+{
+    int namelen = strlen(name);
+
+    while (1) {
+        ptr = internal_hdrchr(ptr, ';');
+        if (!ptr) {
+            return nullptr;
+        }
+        ++ptr;
+
+        ptr = internal_skip_lws(ptr);
+        if (!ptr || !*ptr) {
+            return nullptr;
+        }
+
+        /* Case insensitive, see RFC 3261 7.3.1 notes above. */
+        if (strncasecmp(ptr, name, namelen) == 0 && *(ptr + namelen) == '=') {
+            ptr += namelen + 1;
+            return ptr;
+        }
+    }
+
+    return nullptr; /* never gets here */
+}
+
+/* ---- same file: function internal_find_header() (referenced by the target function) ---- */
+static const char* internal_find_header(const char* msg, const char* name, const char* shortname,
+        bool content)
+{
+    const char *ptr = msg;
+    int namelen = strlen(name);
+    int shortnamelen = shortname ? strlen(shortname) : 0;
+
+    while (1) {
+        int is_short = 0;
+        /* RFC3261, 7.3.1: When comparing header fields, field names
+         * are always case-insensitive.  Unless otherwise stated in
+         * the definition of a particular header field, field values,
+         * parameter names, and parameter values are case-insensitive.
+         * Tokens are always case-insensitive.  Unless specified
+         * otherwise, values expressed as quoted strings are case-
+         * sensitive.
+         *
+         * Ergo, strcasecmp, because:
+         *   To:...;tag=bla == TO:...;TAG=BLA
+         * But:
+         *   Warning: "something" != Warning: "SoMeThInG"
+         */
+        if (strncasecmp(ptr, name, namelen) == 0 ||
+                (shortname && (is_short = 1) &&
+                    strncasecmp(ptr, shortname, shortnamelen) == 0)) {
+            const char *tmp = ptr + (is_short ? strlen(shortname) : strlen(name));
+            while (*tmp == ' ' || *tmp == '\t') {
+                ++tmp;
+            }
+            if (*tmp == ':') {
+                /* Found */
+                if (content) {
+                    /* We just want the content */
+                    ptr = internal_skip_lws(tmp + 1);
+                }
+                break;
+            }
+        }
+
+        /* Seek to next line, but not past EOH */
+        ptr = strchr(ptr, '\n');
+        if (!ptr || ptr[-1] != '\r' || (ptr[1] == '\r' && ptr[2] == '\n')) {
+            if (ptr && ptr[-1] != '\r') {
+                WARNING("Missing CR during header scan at pos %d", int(ptr - msg));
+                /* continue? */
+            }
+            return nullptr;
+        }
+        ++ptr;
+    }
+
+    return ptr;
+}
+
+/* ---- same file: function TEST() (it references the target function) ---- */
+TEST(Parser, get_peer_tag__notag) {
+    EXPECT_STREQ(nullptr, get_peer_tag("...\r\nTo: <abc>\r\n;tag=notag\r\n\r\n"));
+}
+
+/* ---- same file: function TEST() (it references the target function) ---- */
+TEST(Parser, get_peer_tag__normal) {
+    EXPECT_STREQ("normal", get_peer_tag("...\r\nTo: <abc>;t2=x;tag=normal;t3=y\r\n\r\n"));
+}
+
+/* ---- same file: function TEST() (it references the target function) ---- */
+TEST(Parser, get_peer_tag__upper) {
+    EXPECT_STREQ("upper", get_peer_tag("...\r\nTo: <abc>;t2=x;TAG=upper;t3=y\r\n\r\n"));
+}
+
+/* ---- same file: function TEST() (it references the target function) ---- */
+TEST(Parser, get_peer_tag__normal_2) {
+    EXPECT_STREQ("normal2", get_peer_tag("...\r\nTo: abc;tag=normal2\r\n\r\n"));
+}
+
+/* ---- same file: function TEST() (it references the target function) ---- */
+TEST(Parser, get_peer_tag__folded) {
+    EXPECT_STREQ("folded", get_peer_tag("...\r\nTo: <abc>\r\n ;tag=folded\r\n\r\n"));
+}
+
+/* ---- same file: function TEST() (it references the target function) ---- */
+TEST(Parser, get_peer_tag__space) {
+    EXPECT_STREQ("space", get_peer_tag("...\r\nTo: <abc> ;tag=space\r\n\r\n"));
+}
+
+/* ---- same file: function TEST() (it references the target function) ---- */
+TEST(Parser, get_peer_tag__space_2) {
+    EXPECT_STREQ("space2", get_peer_tag("...\r\nTo \t:\r\n abc\r\n ;tag=space2\r\n\r\n"));
+}
+
+===== END OF CONTEXT FOR E4976 =====
+
+===== FUNCTION E6404 =====
+    1| static BOOL DSM_Load(BOOL curious)
+    2| {
+    3| 	int t;
+    4| 	DSMINST s;
+    5| 	SAMPLE *q;
+    6| 	int cursmp=0,curpat=0,track=0;
+    7| 	unsigned int numtrk;
+    8| 
+    9| 	blocklp=0;
+   10| 	blockln=12;
+   11| 
+   12| 	if(!GetBlockHeader()) return 0;
+   13| 	if(memcmp(blockid,SONGID,4)) {
+   14| 		_mm_errno = MMERR_LOADING_HEADER;
+   15| 		return 0;
+   16| 	}
+   17| 
+   18| 	_mm_read_UBYTES(mh->songname,28,modreader);
+   19| 	mh->version=_mm_read_I_UWORD(modreader);
+   20| 	mh->flags=_mm_read_I_UWORD(modreader);
+   21| 	mh->reserved2=_mm_read_I_ULONG(modreader);
+   22| 	mh->numord=_mm_read_I_UWORD(modreader);
+   23| 	mh->numsmp=_mm_read_I_UWORD(modreader);
+   24| 	mh->numpat=_mm_read_I_UWORD(modreader);
+   25| 	mh->numtrk=_mm_read_I_UWORD(modreader);
+   26| 	mh->globalvol=_mm_read_UBYTE(modreader);
+   27| 	mh->mastervol=_mm_read_UBYTE(modreader);
+   28| 	mh->speed=_mm_read_UBYTE(modreader);
+   29| 	mh->bpm=_mm_read_UBYTE(modreader);
+   30| 	_mm_read_UBYTES(mh->panpos,DSM_MAXCHAN,modreader);
+   31| 	_mm_read_UBYTES(mh->orders,DSM_MAXORDERS,modreader);
+   32| 
+   33| 	/* set module variables */
+   34| 	of.initspeed=mh->speed;
+   35| 	of.inittempo=mh->bpm;
+   36| 	of.modtype=MikMod_strdup(DSM_Version);
+   37| 	of.numchn=mh->numtrk;
+   38| 	of.numpat=mh->numpat;
+   39| 	numtrk=of.numchn*of.numpat;
+   40| 	if(of.numchn>DSM_MAXCHAN || numtrk>65535) {
+   41| 		_mm_errno = MMERR_LOADING_HEADER;
+   42| 		return 0;
+   43| 	}
+   44| 	of.numtrk=(UWORD)numtrk;
+   45| 	of.songname=DupStr(mh->songname,28,1); /* make a cstr of songname */
+   46| 	of.reppos=0;
+   47| 	of.flags |= UF_PANNING;
+   48| 	/* XXX whenever possible, we should try to determine the original format.
+   49| 	   Here we assume it was S3M-style wrt bpmlimit... */
+   50| 	of.bpmlimit = 32;
+   51| 
+   52| 	for(t=0;t<DSM_MAXCHAN;t++)
+   53| 		of.panning[t]=mh->panpos[t]==DSM_SURROUND?PAN_SURROUND:
+   54| 		              mh->panpos[t]<0x80?(mh->panpos[t]<<1):255;
+   55| 
+   56| 	if(!AllocPositions(mh->numord)) return 0;
+   57| 	of.numpos=0;
+   58| 	for(t=0;t<mh->numord;t++) {
+   59| 		int order=mh->orders[t];
+   60| 		if(order==255) order=LAST_PATTERN;
+   61| 		else if (of.positions[t]>of.numpat) { /* SANITIY CHECK */
+   62| 		/*	fprintf(stderr,"positions[%d]=%d > numpat=%d\n",t,of.positions[t],of.numpat);*/
+   63| 			_mm_errno = MMERR_LOADING_HEADER;
+   64| 			return 0;
+   65| 		}
+   66| 		of.positions[of.numpos]=order;
+   67| 		if(mh->orders[t]<254) of.numpos++;
+   68| 	}
+   69| 
+   70| 	of.numins=of.numsmp=mh->numsmp;
+   71| 
+   72| 	if(!AllocSamples()) return 0;
+   73| 	if(!AllocTracks()) return 0;
+   74| 	if(!AllocPatterns()) return 0;
+   75| 
+   76| 	while(cursmp<of.numins||curpat<of.numpat) {
+   77| 		if(!GetBlockHeader()) return 0;
+   78| 		if(!memcmp(blockid,INSTID,4) && cursmp<of.numins) {
+   79| 			q=&of.samples[cursmp];
+   80| 
+   81| 			/* try to read sample info */
+   82| 			_mm_read_UBYTES(s.filename,13,modreader);
+   83| 			s.flags=_mm_read_I_UWORD(modreader);
+   84| 			s.volume=_mm_read_UBYTE(modreader);
+   85| 			s.length=_mm_read_I_ULONG(modreader);
+   86| 			s.loopstart=_mm_read_I_ULONG(modreader);
+   87| 			s.loopend=_mm_read_I_ULONG(modreader);
+   88| 			s.reserved1=_mm_read_I_ULONG(modreader);
+   89| 			s.c2spd=_mm_read_I_UWORD(modreader);
+   90| 			s.period=_mm_read_I_UWORD(modreader);
+   91| 			_mm_read_UBYTES(s.samplename,28,modreader);
+   92| 
+   93| 			q->samplename=DupStr(s.samplename,28,1);
+   94| 			q->seekpos=_mm_ftell(modreader);
+   95| 			q->speed=s.c2spd;
+   96| 			q->length=s.length;
+   97| 			q->loopstart=s.loopstart;
+   98| 			q->loopend=s.loopend;
+   99| 			q->volume=s.volume;
+  100| 
+  101| 			if(s.flags&1) q->flags|=SF_LOOP;
+  102| 			if(s.flags&2) q->flags|=SF_SIGNED;
+  103| 			/* (s.flags&4) means packed sample,
+  104| 			   but did they really exist in dsm ?*/
+  105| 			cursmp++;
+  106| 		} else
+  107| 		  if(!memcmp(blockid,PATTID,4) && curpat<of.numpat) {
+  108| 			DSM_ReadPattern();
+  109| 			for(t=0;t<of.numchn;t++)
+  110| 				if(!(of.tracks[track++]=DSM_ConvertTrack(&dsmbuf[t*64]))) return 0;
+  111| 			curpat++;
+  112| 		}
+  113| 	}
+  114| 
+  115| 	return 1;
+  116| }
+===== END OF E6404 =====
+===== CONTEXT FOR E6404 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function GetBlockHeader() (referenced by the target function) ---- */
+static BOOL GetBlockHeader(void)
+{
+	/* make sure we're at the right position for reading the
+	   next riff block, no matter how many bytes read */
+	_mm_fseek(modreader, blocklp+blockln, SEEK_SET);
+
+	while(1) {
+		_mm_read_UBYTES(blockid,4,modreader);
+		blockln=_mm_read_I_ULONG(modreader);
+		if(_mm_eof(modreader)) {
+			_mm_errno = MMERR_LOADING_HEADER;
+			return 0;
+		}
+
+		if(memcmp(blockid,SONGID,4) && memcmp(blockid,INSTID,4) &&
+		   memcmp(blockid,PATTID,4)) {
+#ifdef MIKMOD_DEBUG
+				fprintf(stderr,"\rDSM: Skipping unknown block type %4.4s\n",blockid);
+#endif
+				_mm_fseek(modreader, blockln, SEEK_CUR);
+		} else
+			break;
+	}
+
+	blocklp = _mm_ftell(modreader);
+
+	return 1;
+}
+
+/* ---- same file: function DSM_ReadPattern() (referenced by the target function) ---- */
+static BOOL DSM_ReadPattern(void)
+{
+	int flag,row=0;
+	SWORD length;
+	DSMNOTE *n;
+
+	/* clear pattern data */
+	memset(dsmbuf,255,DSM_MAXCHAN*64*sizeof(DSMNOTE));
+	length=_mm_read_I_SWORD(modreader);
+
+	while(row<64) {
+		flag=_mm_read_UBYTE(modreader);
+		if((_mm_eof(modreader))||(--length<0)) {
+			_mm_errno = MMERR_LOADING_PATTERN;
+			return 0;
+		}
+
+		if(flag) {
+			n=&dsmbuf[((flag&0xf)*64)+row];
+			if(flag&0x80) n->note=_mm_read_UBYTE(modreader);
+			if(flag&0x40) n->ins=_mm_read_UBYTE(modreader);
+			if(flag&0x20) n->vol=_mm_read_UBYTE(modreader);
+			if(flag&0x10) {
+				n->cmd=_mm_read_UBYTE(modreader);
+				n->inf=_mm_read_UBYTE(modreader);
+			}
+		} else
+			row++;
+	}
+
+	return 1;
+}
+
+/* ---- same file: function DSM_ConvertTrack() (referenced by the target function) ---- */
+static UBYTE *DSM_ConvertTrack(DSMNOTE *tr)
+{
+	int t;
+	UBYTE note,ins,vol,cmd,inf;
+
+	UniReset();
+	for(t=0;t<64;t++) {
+		note=tr[t].note;
+		ins=tr[t].ins;
+		vol=tr[t].vol;
+		cmd=tr[t].cmd;
+		inf=tr[t].inf;
+
+		if(ins!=0 && ins!=255) UniInstrument(ins-1);
+		if(note!=255) UniNote(note-1); /* normal note */
+		if(vol<65) UniPTEffect(0xc,vol);
+
+		if(cmd!=255) {
+			if(cmd==0x8) {
+				if(inf==DSM_SURROUND)
+					UniEffect(UNI_ITEFFECTS0,0x91);
+				else
+				  if(inf<=0x80) {
+					inf=(inf<0x80)?inf<<1:255;
+					UniPTEffect(cmd,inf);
+				}
+			} else
+			  if(cmd==0xb) {
+				if(inf<=0x7f) UniPTEffect(cmd,inf);
+			} else {
+				/* Convert pattern jump from Dec to Hex */
+				if(cmd == 0xd)
+					inf = (((inf&0xf0)>>4)*10)+(inf&0xf);
+				UniPTEffect(cmd,inf);
+			}
+		}
+		UniNewline();
+	}
+	return UniDup();
+}
+
+/* ---- same file: definition referenced by the target function ---- */
+#define DSM_SURROUND (0xa4)
+
+/* ---- same file: definition referenced by the target function ---- */
+static	CHAR DSM_Version[]="DSIK DSM-format";
+
+/* ---- same file: definition referenced by the target function ---- */
+#define DSM_MAXCHAN (16)
+#define DSM_MAXORDERS (128)
+
+/* ---- same file: definition referenced by the target function ---- */
+static	const CHAR* SONGID="SONG";
+static	const CHAR* INSTID="INST";
+static	const CHAR* PATTID="PATT";
+
+/* ---- same file: definition referenced by the target function ---- */
+MIKMODAPI MLOADER load_dsm={
+	NULL,
+	"DSM",
+	"DSM (DSIK internal format)",
+	DSM_Init,
+	DSM_Test,
+	DSM_Load,
+	DSM_Cleanup,
+	DSM_LoadTitle
+};
+
+/* ---- same file: definition referenced by the target function ---- */
+typedef struct DSMINST {
+	CHAR	filename[13];
+	UWORD	flags;
+	UBYTE	volume;
+	ULONG	length;
+	ULONG	loopstart;
+	ULONG	loopend;
+	ULONG	reserved1;
+	UWORD	c2spd;
+	UWORD	period;
+	CHAR	samplename[28];
+} DSMINST;
+
+===== END OF CONTEXT FOR E6404 =====
+
+END OF BATCH e7_post_ctx_B04

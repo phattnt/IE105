@@ -1,0 +1,65 @@
+{
+ "telemetry": {
+  "model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+  "max_len": 2048,
+  "lora_r": 16,
+  "lora_alpha": 16,
+  "mid_layer": 13,
+  "last_layer": 27,
+  "trainable_params": 24708490,
+  "peak_vram_gb": 18.35,
+  "train_secs": 34.0,
+  "oom_fallbacks": 0,
+  "arm": "lora_nohint",
+  "head_only": false,
+  "lora_b_abs_sum": 241.89346504211426,
+  "total_opt_steps": 4,
+  "head_warmup_opt_steps": 1,
+  "lora_opt_steps": 3,
+  "backbone_dtype": "bf16",
+  "lora_from_layer": 12,
+  "lora_modules": 112,
+  "lora_dropout": 0.0,
+  "head_arch": "siamese_res_mha",
+  "head_wd": 0.05
+ },
+ "split_stats": {
+  "train_pairs": 50,
+  "train_add": 43,
+  "train_rem": 5,
+  "valid_pairs": 20,
+  "valid_benign": 20,
+  "test_pairs": 564,
+  "test_seen_projects": 190,
+  "test_unseen_projects": 374,
+  "extra_eval_pairs": 0
+ },
+ "benign_stats": {
+  "requested": 50,
+  "selected": 50,
+  "matched": 42,
+  "random": 8,
+  "pair_median_chars": 1546.0,
+  "benign_median_chars": 1194.0
+ },
+ "curve": [
+  {
+   "epoch": 1.0,
+   "pairs_done": 50,
+   "train_loss": 2.4844,
+   "val_bal_rank": 50.59,
+   "val_rem_rank": 25.0,
+   "val_rem_n": 2,
+   "val_debias_roc": 0.4344,
+   "val_net_med": -5.0,
+   "val_spearman": -0.544,
+   "val_composite": 0.4701
+  }
+ ],
+ "best_composite": 0.4701,
+ "test_pairs": null,
+ "test_pair_sep": null,
+ "test_fulltest": null,
+ "extra_pair_eval": null,
+ "gate": null
+}

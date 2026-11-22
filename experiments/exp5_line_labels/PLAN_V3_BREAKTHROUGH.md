@@ -27,7 +27,7 @@ Phần này trình bày ngắn gọn, không dùng thuật ngữ nặng, giúp n
 
 ### 0.3. Hiện trạng & bước tiếp theo
 - **Tầng 1 (giữ nguyên model 7B, chỉ gắn đầu dò ngoài — `3.21 CU`):** Chứng minh model 7B *có nhìn ra tín hiệu lỗi thật* (`78.8%` rank, `64.6%` ngay cả khi bản vá ngắn hơn bản lỗi, `78.9%` dự án chưa từng gặp), nhưng đầu dò ngoài bị lỗi **báo nhầm hàng loạt khi thả chung với 25.000 hàm bình thường** (`Debias ROC = 0.4548`) do bám vào *"cú pháp vừa mới vá"*.
-- **Tầng 2 Sanity V1 & V2 (huấn luyện trực tiếp LoRA + thêm hàm bình thường cùng độ dài — `1.54 CU`):** Đã chứng minh pipeline học rất ổn (`val_bal_rank` tăng `+10.2%`, `loss` giảm đều từ `2.55 → 1.94` chỉ trên 200 cặp nháp), bộ nhớ dùng rất nhẹ (`12.49 / 23 GB`, `0` lỗi). **Vướng duy nhất:** dùng nén 4-bit `bitsandbytes` chạy chậm (`~492 tok/s`), nếu giữ nguyên chạy toàn bộ dữ liệu sẽ mất ~12 tiếng (`~24 CU`). **Giải pháp kế tiếp:** bỏ nén 4-bit sang `bf16` thuần và chỉ train 16 tầng trên (`layers 12..27`), rút toàn bộ bản full xuống còn **`~1.5–4 tiếng` (`~7–8 CU`)**.
+- **Tầng 2 Sanity V1 & V2 (huấn luyện trực tiếp LoRA + thêm hàm bình thường cùng độ dài — `1.54 CU`):** Đã xác nhận pipeline **chạy ổn định về kỹ thuật** (không NaN, `gnorm` hạ từ `11.99` xuống `6.87`, bộ nhớ `12.49 / 23 GB`, `0` lỗi OOM). *(Sửa 21/11: bản trước ghi "đã chứng minh pipeline học rất ổn"; với `13` bước tối ưu, trong đó LoRA chỉ được cập nhật `9` bước, phép thử này chưa đủ để nói mô hình đã học — xem ghi chú ở Mục 5.2.)* **Vướng về tốc độ:** dùng nén 4-bit `bitsandbytes` chạy chậm (`~492 tok/s`), nếu giữ nguyên chạy toàn bộ dữ liệu sẽ mất ~12 tiếng (`~24 CU`). **Giải pháp kế tiếp:** bỏ nén 4-bit sang `bf16` thuần và chỉ train 16 tầng trên (`layers 12..27`), rút toàn bộ bản full xuống còn **`~1.5–4 tiếng` (`~7–8 CU`)**.
 
 ---
 
@@ -167,6 +167,12 @@ Do `probe_llm_t1.py` gọi `random.Random(1).sample(range(564), 40)` thay vì `s
    - Đặc biệt, Bảng 4.4 phơi bày rõ: **`probe_len_orth` thắng mạnh nhất ở `Man40 outside = 85.7%` nhưng lại tụt xuống `53.3%` ở `Man40 local`**, chứng tỏ mô hình không thực sự hiểu lỗi bảo mật cục bộ mà đang nhận diện ***"cú pháp phòng thủ mới được vá (guard syntax)"*** ở hàm cố định (`P_fix`), khiến hàm sạch bình thường chưa từng chạm vào guard syntax (`B_ben`) bị đẩy lên cao hơn cả hàm lỗi!
    - **Quyết định theo Ma trận Thất bại:** **PARTIAL PASS → Bỏ qua Tầng 1B** (tiết kiệm `~3.8 CU` vì probe tầng ẩn đóng băng không tạo được biên phân loại toàn cục `Debiased ROC ≥ 0.65`), **tiến thẳng Tầng 2 (`Paired Anti-Shortcut QLoRA`)** trên chính `Qwen/Qwen2.5-Coder-7B-Instruct`.
 
+> **Ghi chú rà soát 21/11/2026 — bốn điểm cần giữ khi trích Mục 4.5.** Các con số ở trên đều khớp [`t1_results.json`](results/gd3_1_probe_qwen25_7b/t1_results.json); phần cần thận trọng là *diễn giải*.
+> 1. **Chẩn đoán "guard-syntax shortcut" mới là giả thuyết.** Chứng cứ trực tiếp là `Man40 local = 53.3%` so với `Man40 outside = 85.7%`, tức `8/15` so với `12/14` cặp; hai tỉ lệ trên mẫu cỡ này không tách được về thống kê. Trên taxonomy đủ mẫu, khoảng cách hẹp hơn nhiều (`tax_local_ab 70.7%`, `n = 58`, so với `tax_out_ab 83.4%`, `n = 296`), và đối chứng **`length_only` cho cùng hình dạng** (`61.2%` so với `82.6%`), nên chênh lệch local/outside phần lớn có thể là cấu trúc độ dài của hai nhóm chứ không riêng gì probe. Thêm nữa, bảng 4.2 cho `U_vul = -2.111` thấp hơn cả `P_fix = -1.329`: nếu probe đang nhận diện "cú pháp vừa được vá" thì hàm lỗi ngoài cặp (chưa vá) không thể có điểm thấp nhất. Một cách giải thích khác khớp cả bốn giá trị trung bình là probe chỉ được fit trên hàm trong cặp nên điểm của nó trên hàm ngoài cặp (`U_vul`, `B_ben`) là ngoại suy tùy ý. Chưa có thí nghiệm nào phân biệt hai cách giải thích này.
+> 2. **`PatchRemoves 64.6%` chưa tách khỏi zero-shot.** Khoảng tin cậy `[53.9; 76.9]` của `probe_len_orth` chồng gần hết lên `[48.5; 70.8]` của `zero_shot_yesno` (`60.0%`, không train gì) trên cùng `65` cặp. Điều chắc chắn là cả hai đều vượt xa luật độ dài (`20.0%`); điều chưa chắc là probe hơn zero-shot trên tập này. Kết quả mạnh và đủ mẫu của Tầng 1 là `rank_acc_debiased = 78.8%` trên `564` cặp và `unseen_projects = 78.9%`.
+> 3. **"PARTIAL PASS" không có trong Ma trận Thất bại ở Mục 2.** Ma trận chỉ định nghĩa "qua cổng" (cả bốn ngưỡng, gồm `debiased ROC ≥ 0.65`) và các nhánh trượt. Tầng 1 trượt ngưỡng ROC (`0.4548`), nên theo đúng chữ của ma trận là **trượt cổng Tầng 1, bỏ Tầng 1B, lên Tầng 2**. Quyết định thực tế trùng với nhánh đó; chỉ nhãn "PARTIAL PASS" là đặt sau khi có kết quả.
+> 4. **"Pre-registered" chưa kiểm chứng được từ lịch sử git.** Kế hoạch, ngưỡng và kết quả Tầng 1 cùng vào repo trong một commit (`dd17643`). Từ Tầng 2 trở đi, ngưỡng trong `evaluate_t2_gate` đã nằm trong repo trước khi có kết quả; nên commit riêng tài liệu/ngưỡng **trước** mỗi lần chạy để chữ "pre-registered" có dấu thời gian.
+
 ---
 
 ## 5. Giải pháp Tầng 2 — `Paired Anti-Shortcut QLoRA` & Nhật ký Sanity V1 / V2 ([`train_lora_t2.py`](train_lora_t2.py))
@@ -191,15 +197,24 @@ Nguồn xác minh: [`results/gd3_2_lora_sanity/t2_report.md`](results/gd3_2_lora
 | Thông số (`gd3_2_lora_sanity` trên L4) | **Sanity V1 (`0.72 CU`)** | **Sanity V2 (`0.82 CU`)** | Chẩn đoán kỹ thuật |
 |---|---|---|---|
 | **Chiến lược chạy** | `bs=1` lẻ, `lr=1e-4`, `alpha=32`, head random, không warmup | **Batched `B=12/6/3`**, **`LP-FT` `warmup=64`**, zero-init head, `lr=2e-5`, `alpha=16`, `matched_frac=0.85` | Chỉ 13 opt steps để kiểm tra độ ổn định & tốc độ |
-| **Loss cuối cửa sổ** (`50→100→150→200`) | `2.18 → 2.20 → 2.22 → 2.2753` | `2.32 → 2.55 → 2.46 → `**`1.9417`** *(mean `2.3180`)* | V2 giảm đều cả 3 nhánh (`pair 1.006`, `bce 0.357`, `ben 0.579`) |
-| **`gnorm` cuối** | `11.99` *(nổ sớm)* | **`6.87`** | Ổn định, hội tụ mượt |
-| **`Valid Bal Rank` (`100` cặp)** | `45.8%` | **`56.0%` (`+10.2 pp`)** | Bật lên rõ rệt ngay sau 13 opt steps |
-| **`Valid Debias ROC` (`300` hàm)** | `0.5208` | **`0.5411`** | Tăng đồng bộ năng lực tách cặp & hàm lành |
-| **`Valid Net@med`** | `-3.0%` | **`+1.0%`** | Đảo chiều từ âm sang dương |
-| **`Composite`** | `0.4895` | **`0.5504`** | Vượt trội trên toàn bộ tiêu chí chọn lọc |
+| **Loss cuối cửa sổ** (`50→100→150→200`) | `2.18 → 2.20 → 2.22 → 2.2753` | `2.32 → 2.55 → 2.46 → `**`1.9417`** *(mean `2.3180`)* | V2 không giảm đều: tăng `2.32 → 2.55` khi mở LoRA, cửa sổ cuối `1.94` là một cửa sổ `50` cặp (`pair 1.006`, `bce 0.357`, `ben 0.579`) |
+| **`gnorm` cuối** | `11.99` *(nổ sớm)* | **`6.87`** | Ổn định hơn V1 |
+| **`Valid Bal Rank` (`100` cặp)** | `45.8%` | **`56.0%` (`+10.2 pp`)** | Trong khoảng nhiễu của `100` cặp (sai số chuẩn `~5` điểm % mỗi lần đo); probe đóng băng Tầng 1 đạt `70.2%` trên valid |
+| **`Valid PatchRemoves` (`cv > cf`)** | `46.1%` | `46.1%` | **Không đổi** giữa V1 và V2 (`46,15%` khớp `6/13` cặp); đây là chỉ số chống lối tắt độ dài chính |
+| **`Valid Debias ROC` (`300` hàm)** | `0.5208` | **`0.5411`** | Cả hai gần mức ngẫu nhiên `0.5` |
+| **`Valid Net@med`** | `-3.0%` | **`+1.0%`** | Chênh `4` cặp trên `100` |
+| **`Composite`** | `0.4895` | **`0.5504`** | Tổng hợp từ hai dòng trên, cùng mức nhiễu |
 | **`peakVRAM` / `OOM fallbacks`** | `10.15 GB` / `0` | **`12.49 GB / 23.03 GB`** / `0` | Dư hơn `10.5 GB` VRAM trên L4 |
 | **Tốc độ & Thời gian train** | `0.18 pair/s` (`506 tok/s`), `1.239,6s` | `HEAD 0.54 pair/s` (**`1.599 tok/s`**) / `LORA 0.19 pair/s` (`492 tok/s`), `1.013,9s` | **Chạm nút thắt phần cứng NF4** |
 | **Trạng thái VM & Số dư CU** | Tắt sạch `0` active (`62.01 → 61.29`) | Tắt sạch `0` active (`61.29 → 60.47`) | Không mất dữ liệu, 0 session treo |
+
+> **Cách đọc bảng này (ghi chú rà soát 21/11/2026).** Sanity V1/V2 là phép thử **kỹ thuật** (chạy được, không OOM, không nổ gradient, đo được tốc độ) và nó đạt mục đích đó. Nó chưa phải bằng chứng mô hình học được, vì bốn lý do đọc thẳng từ log:
+> 1. **V2 chỉ có `13` bước tối ưu** (`[sched] total_opt_steps=13 head_warmup_opt_steps=4`): `4` bước chỉ train head, `9` bước mở LoRA với `lr = 2e-5` có warmup. Lượng cập nhật LoRA là rất nhỏ.
+> 2. **Loss không giảm đều:** `2.32` (pha HEAD) `→ 2.55 → 2.46 → 1.94`. Mỗi cửa sổ là `50` cặp khác nhau, nên một cửa sổ thấp ở cuối không tách được khỏi độ khó của lô.
+> 3. **`Valid PatchRemoves` đứng yên ở `46.1%`** trong cả hai bản (dòng này bị thiếu trong bảng trước đây), và `+10.2` điểm % của `Valid Bal Rank` nằm trong nhiễu của `100` cặp.
+> 4. **V1 → V2 đổi sáu thứ cùng lúc** (batch, LP-FT warmup, zero-init head, `lr`, `alpha`, `matched_frac`), nên dù có chênh lệch thật cũng không quy được cho thay đổi nào.
+>
+> Mốc cần vượt trên valid là probe đóng băng của Tầng 1 (`valid_bal_rank = 70.2%`, đo trên toàn bộ valid chứ không phải `100` cặp này), không phải Sanity V1.
 
 ### 5.3. Giải phẫu điểm nghẽn tốc độ NF4 & Phương án tăng tốc `~3×` cho bản Full
 - **Nguyên nhân chậm ở `LORA` (`492 tok/s`):** Khi đối chiếu trực tiếp `bf16` thuần ở Tầng 1 (**`3.555 tok/s`**) với `phase=HEAD` không backprop trên **4-bit NF4 `bitsandbytes`** (**`1.599 tok/s`**), riêng giải nén 4-bit NF4 đã chậm hơn `bf16` tới **`2.22×`**, cộng thêm recompute toàn bộ 28 tầng trong `gradient_checkpointing` khiến pha LORA rơi xuống ~`492 tok/s` → bản full 2 epoch (`4.347` cặp) sẽ tốn `~12,5 giờ` (`~24 CU`), vượt dự toán `6–10 CU`.
@@ -207,24 +222,28 @@ Nguồn xác minh: [`results/gd3_2_lora_sanity/t2_report.md`](results/gd3_2_lora
   1. **Chuyển từ 4-bit NF4 sang `bf16` LoRA thuần (bỏ `bitsandbytes`):** `AutoModel` không có `lm_head` chỉ chiếm `~14,1 GB` trong `23,03 GB` của L4 (`~18,5–19,5 GB` khi kèm activation checkpoint ở `B=6/3/3`), lấy lại đúng tốc độ ma trận Tensor Core bản địa (`~2,2×` nhanh hơn).
   2. **Chỉ gắn LoRA vào 16 tầng trên (`layers 12..27`), đóng băng hoàn toàn `layers 0..11`:** Tầng 1 đã chứng minh biểu diễn lỗi nổi lên từ `L13` trở lên; giữ nguyên 12 tầng đáy giúp bỏ recompute & backward cho `43%` mạng (`~1,4×` nhanh hơn + giảm rủi ro overfit cú pháp C cơ bản).
   3. **Quy trình chạy an toàn:** Kiểm tốc **3 phút** (`50` cặp, `~0.10 CU`) xác nhận đạt `≥ 1.300 tok/s` & `peakVRAM < 21 GB`, sau đó mới chạy **`gd3_2_lora_nohint`** (thử `A100 ~1,5 giờ` trước, fallback `L4 ~3,5–4 giờ`, tổng **`~7–8 CU`**).
+- **Đối chứng chỉ train head (`--head_only`, preset `gd3_2_head_only`, bổ sung 21/11):** Tầng 2 đổi cùng lúc bốn thứ so với Tầng 1 (head attention hai tầng, triplet loss, benign khớp độ dài, LoRA), nên nếu chỉ chạy `gd3_2_lora_nohint` thì không biết phần tăng đến từ đâu. Nhánh đối chứng giữ nguyên dữ liệu, loss, head và lịch `lr` của head, chỉ khác là **LoRA không bao giờ được cập nhật** (`lora_B` giữ `0`, backbone đúng bằng mô hình gốc; `t2_results.json` ghi `lora_b_abs_sum` để kiểm). Điểm lưu ở `scores/head_only`.
+  - **Cách đọc:** `lora_nohint − head_only` là phần LoRA đóng góp; phần hai nhánh cùng đạt là của head + loss + cách lấy mẫu. Nếu `head_only` đã qua cổng hoặc ngang `lora_nohint` trong khoảng tin cậy, kết luận là fine-tune backbone không cần thiết cho bài này, và các run LoRA có hint ở Tầng 2B nên thay bằng head trên backbone đóng băng (rẻ hơn nhiều).
+  - **Chi phí:** backbone chạy `no_grad` nên tốc độ là của pha `HEAD` (`~1.600 tok/s` với NF4, so với `~490 tok/s` của pha `LORA`). Ước lượng `2` epoch trên L4: `~4` giờ / `~8 CU` nếu giữ NF4, `~1,8` giờ / `~3,5 CU` nếu backbone `bf16`. Hai nhánh phải dùng **cùng** kiểu nạp backbone (cùng NF4 hoặc cùng `bf16`) thì hiệu số mới sạch. Kiểm kỹ thuật trước bằng `gd3_2_head_only_sanity` (`200` cặp, `~0,5 CU`).
+  - **Thứ tự nên chạy:** `head_only` trước `lora_nohint`, vì nó rẻ hơn và kết quả của nó quyết định có đáng tốn `~7–8 CU` (hoặc `~24 CU` với NF4) cho LoRA hay không.
 - **Cổng qua `gd3_2_lora_nohint` (`PASS_T2_GATE`):** `Net@med ≥ +14%`, `PatchRemoves ≥ 58%`, `Unseen Projects ≥ 65%`, **`Full-Test Debiased ROC ≥ 0.65`**, `|Spearman| < 0.25`. Đạt cổng → tiến sang **Tầng 2B (`SecVulEval-ModernBERT` + `LoRA(NMS)` vs `LoRA(rand)`)**; nếu sau sửa 1 vòng vẫn `Net ≤ +10%` → chốt trần `code-only` và chuyển thẳng **Tầng 3 (Repo Context)**.
 
 ---
 
-## 6. Danh mục Kiểm thử Phần mềm (`35/35` OK) & Sổ Ngân sách CU Tổng hợp
+## 6. Danh mục Kiểm thử Phần mềm (`40/40` OK) & Sổ Ngân sách CU Tổng hợp
 
 ### 6.1. Bộ Unit Tests Cục bộ (`python3 -m unittest discover -s experiments/exp5_line_labels -p "test_*.py" -v`)
-Phạm vi xác minh: toàn bộ **35 bài test** dùng stdlib Python thuần để kiểm chứng logic tách nhãn diff, lọc nhiễu, đối chứng prompt 2 pha, chống rò rỉ dữ liệu, cân bằng trọng số, ánh xạ chính xác `40/40` `manual40` & `564/564` `patch_taxonomy`, kiểm tra cú pháp (`ast.parse`) và giao thức báo cáo (`Ran 35 tests in 0.105s — OK`); các vòng chạy PyTorch/CUDA thực tế được xác minh riêng trên Colab L4 qua các phiên Sanity V1 & V2.
+Phạm vi xác minh: toàn bộ **40 bài test** *(35 bài gốc + 5 bài thêm ngày 21/11 cho đối chứng NMS và nhánh `--head_only`)* dùng stdlib Python thuần để kiểm chứng logic tách nhãn diff, lọc nhiễu, đối chứng prompt 2 pha, chống rò rỉ dữ liệu, cân bằng trọng số, ánh xạ chính xác `40/40` `manual40` & `564/564` `patch_taxonomy`, kiểm tra cú pháp (`ast.parse`) và giao thức báo cáo (`Ran 40 tests — OK`); các vòng chạy PyTorch/CUDA thực tế được xác minh riêng trên Colab L4 qua các phiên Sanity V1 & V2.
 
 | File kiểm thử | Số test | Trạng thái | Phạm vi bảo chứng |
 |---|---:|---|---|
 | [`test_analyze_transfer.py`](test_analyze_transfer.py) | `3` | `OK` | Xếp hạng tie-aware & tái tạo báo cáo chuyển miền từ JSON thật |
-| [`test_clean_diff_labels.py`](test_clean_diff_labels.py) | `5` | `OK` | Lọc dòng diff sạch, chống gộp khối `{}` & `diverse_topk_order` NMS |
+| [`test_clean_diff_labels.py`](test_clean_diff_labels.py) | `7` | `OK` | Lọc dòng diff sạch, chống gộp khối `{}`, `diverse_topk_order` NMS, đối chứng `longest`/`random` & NMS nâng Hunk±2 của cả đối chứng không dùng mô hình |
 | [`test_label_noise.py`](test_label_noise.py) | `8` | `OK` | Nhận diện dòng tầm thường/comment chuỗi & ngưỡng mật độ nhiễu |
 | [`test_llm_audit_v2.py`](test_llm_audit_v2.py) | `8` | `OK` | Đối xứng prompt hint/rand, parser JSON/`HAS_VUL`, 2 pha Prosecutor→Defense & `n=3` |
 | [`test_plan_v3_t1.py`](test_plan_v3_t1.py) | `3` | `OK` | Cắt ghép giữ nguyên `PROBE_SUFFIX`, lọc rò rỉ commit/hash/benign & `ast.parse` |
-| [`test_plan_v3_t2.py`](test_plan_v3_t2.py) | `8` | `OK` | Khớp benign 20 quantile, cân bằng trọng số 50/50, bucket `B=12/6/3`, khớp `40/40` `manual40` & `564/564` `taxonomy`, cổng gate & `ast.parse` |
-| **Tổng cộng** | **`35`** | **`OK`** | `0` skipped, `0` failed |
+| [`test_plan_v3_t2.py`](test_plan_v3_t2.py) | `11` | `OK` | Khớp benign 20 quantile, cân bằng trọng số 50/50, bucket `B=12/6/3`, khớp `40/40` `manual40` & `564/564` `taxonomy`, cổng gate, `ast.parse`; nhánh `--head_only` (LoRA `lr = 0` mọi bước, lịch head không đổi, nhãn báo cáo riêng, preset chỉ khác cờ và đường dẫn) |
+| **Tổng cộng** | **`40`** | **`OK`** | `0` skipped, `0` failed |
 
 ### 6.2. Sổ theo dõi Compute Units tích lũy (Colab Pro)
 
@@ -239,3 +258,16 @@ Phạm vi xác minh: toàn bộ **35 bài test** dùng stdlib Python thuần đ�
 | `exp5llm` | Plan v3 Tầng 2 Sanity V1 ([`results/gd3_2_lora_sanity/`](results/gd3_2_lora_sanity/)) | L4 (`1.94 CU/h`) | Đã tắt (`0` active) | `62.01` | `61.29` | **`0.72`** |
 | `exp5llm` | Plan v3 Tầng 2 Sanity V2 ([`results/gd3_2_lora_sanity/`](results/gd3_2_lora_sanity/)) | L4 (`1.94 CU/h`) | Đã tắt (`0` active) | `61.29` | **`60.47`** | **`0.82`** |
 | **Tổng cộng** | **8 mốc thực nghiệm (toàn bộ log đã lưu)** | — | **`0` active** | **`67.29`** | **`60.47`** | **`6.82`** |
+
+---
+
+## 7. Rủi ro còn mở & việc chưa làm (ghi chú rà soát 21/11/2026)
+
+Mục này gom các điểm chưa có trong các mục trên. Ghi chú gắn với từng kết quả nằm ngay tại chỗ (cuối Mục 4.5, dưới bảng Mục 5.2, trong Mục 5.3).
+
+1. **Backbone có thể đã thấy dữ liệu test trong lúc pretrain (chưa kiểm).** `Qwen2.5-Coder` được pretrain trên mã nguồn công khai, còn PrimeVul lấy hàm từ các dự án mã mở lớn và các commit vá đã công bố từ lâu. Cả bản lỗi lẫn bản vá của các cặp test vì vậy nhiều khả năng nằm trong dữ liệu pretrain. Cột `unseen_projects` chỉ kiểm trùng dự án với `primevul_train`, không nói gì về dữ liệu pretrain của backbone. Hệ quả: một phần của `78.8%` có thể là "nhận ra phiên bản nào là bản hiện hành trong repo" chứ không phải hiểu lỗi. Cách kiểm rẻ nhất chưa làm: chấm lại trên các cặp có commit vá **sau** mốc dữ liệu của mô hình, hoặc so `rank_acc` theo năm commit trong chính tập test.
+2. **`VD-S @ 0.5% FPR` gần như không phân giải được trên manifest này.** Manifest ước lượng `25.911` hàm bằng `2.000` hàm benign lấy mẫu, mỗi hàm trọng số `12,327`. Ngưỡng `0.5% FPR` tương ứng khoảng `126` hàm âm có trọng số, tức chỉ khoảng **`10` hàm benign thực được lấy mẫu** quyết định ngưỡng. Các giá trị `97.55%` / `97.70%` / `98.42%` ở bảng 4.2 không tách được khỏi nhau; nên dùng `debiased ROC-AUC` và `AUPRC` làm chỉ số full-test chính, và chỉ báo cáo `VD-S` kèm lời chú này.
+3. **Cổng Tầng 2 cần đọc cùng nhánh đối chứng.** `PASS_T2_GATE` trên `gd3_2_lora_nohint` chỉ nói "hệ thống đạt ngưỡng"; muốn nói "LoRA giúp" thì cần `gd3_2_head_only` (Mục 5.3) chạy cùng cấu hình.
+4. **Ngân sách.** Còn `60.47 CU`, sàn `~25–30 CU`. Kế hoạch hiện tại: `lora_nohint` (`~7–8 CU` nếu tối ưu `bf16` đạt như dự tính, `~24 CU` nếu không) + hai run LoRA có hint (cùng cỡ) + ModernBERT SecVulEval (`~3,8 CU`) ≈ `27 CU` ở kịch bản tốt, thêm `head_only` `~3,5–8 CU`. Kịch bản tốt để lại `~25–30 CU`, tức sát sàn; nếu tối ưu `bf16` không đạt tốc độ thì chỉ đủ cho **một** run LoRA. Đây là thêm một lý do chạy `head_only` trước.
+5. **Plan v2.2 (Hướng A/B) vẫn treo**, xem [`PLAN_V2_AUDIT_AND_DESIGN.md`](PLAN_V2_AUDIT_AND_DESIGN.md) Mục 5.4.
+6. **Việc chưa chạy sau lần sửa này:** (a) sinh lại [`nms_hunk_rescore.md`](results/gd0_audit/nms_hunk_rescore.md) với các dòng đối chứng cùng NMS (`~0,02 CU` CPU); (b) `gd3_2_head_only_sanity` (`~0,5 CU`) rồi `gd3_2_head_only`. Mã `--head_only` mới chỉ qua unit test stdlib và `ast.parse`; **chưa chạy trên GPU**.

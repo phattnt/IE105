@@ -1,0 +1,837 @@
+BATCH e5_post_code_B04: 9 functions. IDs in order: A8440, A8419, A4702, A6397, A8262, A6973, A3978, A2684, A7155
+
+===== FUNCTION A8440 =====
+    1| static int parse_dacl(struct mnt_idmap *idmap,
+    2| 		      struct smb_acl *pdacl, char *end_of_acl,
+    3| 		      struct smb_sid *pownersid, struct smb_sid *pgrpsid,
+    4| 		      struct smb_fattr *fattr)
+    5| {
+    6| 	int i, ret;
+    7| 	u16 num_aces = 0;
+    8| 	u16 dacl_size;
+    9| 	unsigned int acl_size;
+   10| 	char *acl_base;
+   11| 	struct smb_ace **ppace;
+   12| 	struct posix_acl_entry *cf_pace, *cf_pdace;
+   13| 	struct posix_acl_state acl_state, default_acl_state;
+   14| 	umode_t mode = 0, acl_mode;
+   15| 	bool owner_found = false, group_found = false, others_found = false;
+   16| 
+   17| 	if (!pdacl)
+   18| 		return 0;
+   19| 
+   20| 	/* validate that we do not go past end of acl */
+   21| 	if (end_of_acl < (char *)pdacl + sizeof(struct smb_acl) ||
+   22| 	    end_of_acl < (char *)pdacl + le16_to_cpu(pdacl->size)) {
+   23| 		pr_err("ACL too small to parse DACL\n");
+   24| 		return -EINVAL;
+   25| 	}
+   26| 
+   27| 	ksmbd_debug(SMB, "DACL revision %d size %d num aces %d\n",
+   28| 		    le16_to_cpu(pdacl->revision), le16_to_cpu(pdacl->size),
+   29| 		    le16_to_cpu(pdacl->num_aces));
+   30| 
+   31| 	acl_base = (char *)pdacl;
+   32| 	acl_size = sizeof(struct smb_acl);
+   33| 
+   34| 	num_aces = le16_to_cpu(pdacl->num_aces);
+   35| 	if (num_aces <= 0)
+   36| 		return 0;
+   37| 
+   38| 	dacl_size = le16_to_cpu(pdacl->size);
+   39| 	if (dacl_size < sizeof(struct smb_acl))
+   40| 		return -EINVAL;
+   41| 
+   42| 	if (num_aces > (dacl_size - sizeof(struct smb_acl)) /
+   43| 			(offsetof(struct smb_ace, sid) +
+   44| 			 offsetof(struct smb_sid, sub_auth) + sizeof(__le16)))
+   45| 		return -EINVAL;
+   46| 
+   47| 	ret = init_acl_state(&acl_state, num_aces);
+   48| 	if (ret)
+   49| 		return ret;
+   50| 	ret = init_acl_state(&default_acl_state, num_aces);
+   51| 	if (ret) {
+   52| 		free_acl_state(&acl_state);
+   53| 		return ret;
+   54| 	}
+   55| 
+   56| 	ppace = kmalloc_objs(struct smb_ace *, num_aces, KSMBD_DEFAULT_GFP);
+   57| 	if (!ppace) {
+   58| 		free_acl_state(&default_acl_state);
+   59| 		free_acl_state(&acl_state);
+   60| 		return -ENOMEM;
+   61| 	}
+   62| 
+   63| 	/*
+   64| 	 * reset rwx permissions for user/group/other.
+   65| 	 * Also, if num_aces is 0 i.e. DACL has no ACEs,
+   66| 	 * user/group/other have no permissions
+   67| 	 */
+   68| 	for (i = 0; i < num_aces; ++i) {
+   69| 		if (end_of_acl - acl_base < acl_size) {
+   70| 			ret = -EINVAL;
+   71| 			goto out;
+   72| 		}
+   73| 
+   74| 		ppace[i] = (struct smb_ace *)(acl_base + acl_size);
+   75| 		acl_base = (char *)ppace[i];
+   76| 		acl_size = offsetof(struct smb_ace, sid) +
+   77| 			offsetof(struct smb_sid, sub_auth);
+   78| 
+   79| 		if (end_of_acl - acl_base < acl_size ||
+   80| 		    ppace[i]->sid.num_subauth == 0 ||
+   81| 		    ppace[i]->sid.num_subauth > SID_MAX_SUB_AUTHORITIES ||
+   82| 		    (end_of_acl - acl_base <
+   83| 		     acl_size + sizeof(__le32) * ppace[i]->sid.num_subauth) ||
+   84| 		    (le16_to_cpu(ppace[i]->size) <
+   85| 		     acl_size + sizeof(__le32) * ppace[i]->sid.num_subauth)) {
+   86| 			ret = -EINVAL;
+   87| 			goto out;
+   88| 		}
+   89| 
+   90| 		acl_size = le16_to_cpu(ppace[i]->size);
+   91| 		ppace[i]->access_req =
+   92| 			smb_map_generic_desired_access(ppace[i]->access_req);
+   93| 
+   94| 		if (ppace[i]->sid.num_subauth >= 3 &&
+   95| 		    !(compare_sids(&ppace[i]->sid, &sid_unix_NFS_mode))) {
+   96| 			fattr->cf_mode =
+   97| 				le32_to_cpu(ppace[i]->sid.sub_auth[2]);
+   98| 			break;
+   99| 		} else if (!compare_sids(&ppace[i]->sid, pownersid)) {
+  100| 			acl_mode = access_flags_to_mode(fattr,
+  101| 							ppace[i]->access_req,
+  102| 							ppace[i]->type);
+  103| 			acl_mode &= 0700;
+  104| 
+  105| 			if (!owner_found) {
+  106| 				mode &= ~(0700);
+  107| 				mode |= acl_mode;
+  108| 			}
+  109| 			owner_found = true;
+  110| 		} else if (!compare_sids(&ppace[i]->sid, pgrpsid) ||
+  111| 			   ppace[i]->sid.sub_auth[ppace[i]->sid.num_subauth - 1] ==
+  112| 			    DOMAIN_USER_RID_LE) {
+  113| 			acl_mode = access_flags_to_mode(fattr,
+  114| 							ppace[i]->access_req,
+  115| 							ppace[i]->type);
+  116| 			acl_mode &= 0070;
+  117| 			if (!group_found) {
+  118| 				mode &= ~(0070);
+  119| 				mode |= acl_mode;
+  120| 			}
+  121| 			group_found = true;
+  122| 		} else if (!compare_sids(&ppace[i]->sid, &sid_everyone)) {
+  123| 			acl_mode = access_flags_to_mode(fattr,
+  124| 							ppace[i]->access_req,
+  125| 							ppace[i]->type);
+  126| 			acl_mode &= 0007;
+  127| 			if (!others_found) {
+  128| 				mode &= ~(0007);
+  129| 				mode |= acl_mode;
+  130| 			}
+  131| 			others_found = true;
+  132| 		} else if (!compare_sids(&ppace[i]->sid, &creator_owner)) {
+  133| 			continue;
+  134| 		} else if (!compare_sids(&ppace[i]->sid, &creator_group)) {
+  135| 			continue;
+  136| 		} else if (!compare_sids(&ppace[i]->sid, &sid_authusers)) {
+  137| 			continue;
+  138| 		} else {
+  139| 			struct smb_fattr temp_fattr;
+  140| 
+  141| 			acl_mode = access_flags_to_mode(fattr, ppace[i]->access_req,
+  142| 							ppace[i]->type);
+  143| 			temp_fattr.cf_uid = INVALID_UID;
+  144| 			ret = sid_to_id(idmap, &ppace[i]->sid, SIDOWNER, &temp_fattr);
+  145| 			if (ret || uid_eq(temp_fattr.cf_uid, INVALID_UID)) {
+  146| 				pr_err("%s: Error %d mapping Owner SID to uid\n",
+  147| 				       __func__, ret);
+  148| 				continue;
+  149| 			}
+  150| 
+  151| 			acl_state.owner.allow = ((acl_mode & 0700) >> 6) | 0004;
+  152| 			acl_state.users->aces[acl_state.users->n].uid =
+  153| 				temp_fattr.cf_uid;
+  154| 			acl_state.users->aces[acl_state.users->n++].perms.allow =
+  155| 				((acl_mode & 0700) >> 6) | 0004;
+  156| 			default_acl_state.owner.allow = ((acl_mode & 0700) >> 6) | 0004;
+  157| 			default_acl_state.users->aces[default_acl_state.users->n].uid =
+  158| 				temp_fattr.cf_uid;
+  159| 			default_acl_state.users->aces[default_acl_state.users->n++].perms.allow =
+  160| 				((acl_mode & 0700) >> 6) | 0004;
+  161| 		}
+  162| 	}
+  163| 
+  164| 	if (owner_found) {
+  165| 		/* The owner must be set to at least read-only. */
+  166| 		acl_state.owner.allow = ((mode & 0700) >> 6) | 0004;
+  167| 		acl_state.users->aces[acl_state.users->n].uid = fattr->cf_uid;
+  168| 		acl_state.users->aces[acl_state.users->n++].perms.allow =
+  169| 			((mode & 0700) >> 6) | 0004;
+  170| 		default_acl_state.owner.allow = ((mode & 0700) >> 6) | 0004;
+  171| 		default_acl_state.users->aces[default_acl_state.users->n].uid =
+  172| 			fattr->cf_uid;
+  173| 		default_acl_state.users->aces[default_acl_state.users->n++].perms.allow =
+  174| 			((mode & 0700) >> 6) | 0004;
+  175| 	}
+  176| 
+  177| 	if (group_found) {
+  178| 		acl_state.group.allow = (mode & 0070) >> 3;
+  179| 		acl_state.groups->aces[acl_state.groups->n].gid =
+  180| 			fattr->cf_gid;
+  181| 		acl_state.groups->aces[acl_state.groups->n++].perms.allow =
+  182| 			(mode & 0070) >> 3;
+  183| 		default_acl_state.group.allow = (mode & 0070) >> 3;
+  184| 		default_acl_state.groups->aces[default_acl_state.groups->n].gid =
+  185| 			fattr->cf_gid;
+  186| 		default_acl_state.groups->aces[default_acl_state.groups->n++].perms.allow =
+  187| 			(mode & 0070) >> 3;
+  188| 	}
+  189| 
+  190| 	if (others_found) {
+  191| 		fattr->cf_mode &= ~(0007);
+  192| 		fattr->cf_mode |= mode & 0007;
+  193| 
+  194| 		acl_state.other.allow = mode & 0007;
+  195| 		default_acl_state.other.allow = mode & 0007;
+  196| 	}
+  197| 
+  198| 	if (acl_state.users->n || acl_state.groups->n) {
+  199| 		acl_state.mask.allow = 0x07;
+  200| 
+  201| 		if (IS_ENABLED(CONFIG_FS_POSIX_ACL)) {
+  202| 			fattr->cf_acls =
+  203| 				posix_acl_alloc(acl_state.users->n +
+  204| 					acl_state.groups->n + 4, KSMBD_DEFAULT_GFP);
+  205| 			if (!fattr->cf_acls) {
+  206| 				ret = -ENOMEM;
+  207| 				goto out;
+  208| 			}
+  209| 			cf_pace = fattr->cf_acls->a_entries;
+  210| 			posix_state_to_acl(&acl_state, cf_pace);
+  211| 		}
+  212| 	}
+  213| 
+  214| 	if (default_acl_state.users->n || default_acl_state.groups->n) {
+  215| 		default_acl_state.mask.allow = 0x07;
+  216| 
+  217| 		if (IS_ENABLED(CONFIG_FS_POSIX_ACL)) {
+  218| 			fattr->cf_dacls =
+  219| 				posix_acl_alloc(default_acl_state.users->n +
+  220| 				default_acl_state.groups->n + 4, KSMBD_DEFAULT_GFP);
+  221| 			if (!fattr->cf_dacls) {
+  222| 				ret = -ENOMEM;
+  223| 				goto out;
+  224| 			}
+  225| 			cf_pdace = fattr->cf_dacls->a_entries;
+  226| 			posix_state_to_acl(&default_acl_state, cf_pdace);
+  227| 		}
+  228| 	}
+  229| 	ret = 0;
+  230| out:
+  231| 	kfree(ppace);
+  232| 	free_acl_state(&acl_state);
+  233| 	free_acl_state(&default_acl_state);
+  234| 	return ret;
+  235| }
+===== END OF A8440 =====
+
+===== FUNCTION A8419 =====
+   1| static int __init gic_acpi_parse_iaffid(union acpi_subtable_headers *header,
+   2| 					const unsigned long end)
+   3| {
+   4| 	struct acpi_madt_generic_interrupt *gicc = (struct acpi_madt_generic_interrupt *)header;
+   5| 	int cpu;
+   6| 
+   7| 	if (!(gicc->flags & (ACPI_MADT_ENABLED | ACPI_MADT_GICC_ONLINE_CAPABLE)))
+   8| 		return 0;
+   9| 
+  10| 	if (gicc->irs_id != current_irsid)
+  11| 		return 0;
+  12| 
+  13| 	cpu = get_logical_index(gicc->arm_mpidr);
+  14| 
+  15| 	if (gicc->iaffid & ~GENMASK(current_iaffid_bits - 1, 0)) {
+  16| 		pr_warn("CPU %d iaffid 0x%x exceeds IRS iaffid bits\n", cpu, gicc->iaffid);
+  17| 		return 0;
+  18| 	}
+  19| 
+  20| 	/* Bind the IAFFID and the CPU */
+  21| 	per_cpu(cpu_iaffid, cpu).iaffid = gicc->iaffid;
+  22| 	per_cpu(cpu_iaffid, cpu).valid = true;
+  23| 	pr_debug("Processed IAFFID %u for CPU%d", per_cpu(cpu_iaffid, cpu).iaffid, cpu);
+  24| 
+  25| 	/* We also know that the CPU is connected to this IRS */
+  26| 	per_cpu(per_cpu_irs_data, cpu) = current_irs_data;
+  27| 
+  28| 	return 0;
+  29| }
+===== END OF A8419 =====
+
+===== FUNCTION A4702 =====
+    1| void ip_vs_sync_conn(struct netns_ipvs *ipvs, struct ip_vs_conn *cp, int pkts)
+    2| {
+    3| 	struct ip_vs_sync_mesg *m;
+    4| 	union ip_vs_sync_conn *s;
+    5| 	struct ip_vs_sync_buff *buff;
+    6| 	struct ipvs_master_sync_state *ms;
+    7| 	int id;
+    8| 	__u8 *p;
+    9| 	unsigned int len, pe_name_len, pad;
+   10| 
+   11| 	/* Handle old version of the protocol */
+   12| 	if (sysctl_sync_ver(ipvs) == 0) {
+   13| 		ip_vs_sync_conn_v0(ipvs, cp, pkts);
+   14| 		return;
+   15| 	}
+   16| 	/* Do not sync ONE PACKET */
+   17| 	if (cp->flags & IP_VS_CONN_F_ONE_PACKET)
+   18| 		goto control;
+   19| sloop:
+   20| 	if (!ip_vs_sync_conn_needed(ipvs, cp, pkts))
+   21| 		goto control;
+   22| 
+   23| 	/* Sanity checks */
+   24| 	pe_name_len = 0;
+   25| 	if (cp->pe_data_len) {
+   26| 		if (!cp->pe_data || !cp->dest) {
+   27| 			IP_VS_ERR_RL("SYNC, connection pe_data invalid\n");
+   28| 			return;
+   29| 		}
+   30| 		pe_name_len = strnlen(cp->pe->name, IP_VS_PENAME_MAXLEN);
+   31| 	}
+   32| 
+   33| 	spin_lock_bh(&ipvs->sync_buff_lock);
+   34| 	if (!(ipvs->sync_state & IP_VS_STATE_MASTER)) {
+   35| 		spin_unlock_bh(&ipvs->sync_buff_lock);
+   36| 		return;
+   37| 	}
+   38| 
+   39| 	id = select_master_thread_id(ipvs, cp);
+   40| 	ms = &ipvs->ms[id];
+   41| 
+   42| #ifdef CONFIG_IP_VS_IPV6
+   43| 	if (cp->af == AF_INET6)
+   44| 		len = sizeof(struct ip_vs_sync_v6);
+   45| 	else
+   46| #endif
+   47| 		len = sizeof(struct ip_vs_sync_v4);
+   48| 
+   49| 	if (cp->flags & IP_VS_CONN_F_SEQ_MASK)
+   50| 		len += sizeof(struct ip_vs_sync_conn_options) + 2;
+   51| 
+   52| 	if (cp->pe_data_len)
+   53| 		len += cp->pe_data_len + 2;	/* + Param hdr field */
+   54| 	if (pe_name_len)
+   55| 		len += pe_name_len + 2;
+   56| 
+   57| 	/* check if there is a space for this one  */
+   58| 	pad = 0;
+   59| 	buff = ms->sync_buff;
+   60| 	if (buff) {
+   61| 		m = buff->mesg;
+   62| 		pad = (4 - (size_t) buff->head) & 3;
+   63| 		/* Send buffer if it is for v0 */
+   64| 		if (buff->head + len + pad > buff->end || m->reserved) {
+   65| 			sb_queue_tail(ipvs, ms);
+   66| 			ms->sync_buff = NULL;
+   67| 			buff = NULL;
+   68| 			pad = 0;
+   69| 		}
+   70| 	}
+   71| 
+   72| 	if (!buff) {
+   73| 		buff = ip_vs_sync_buff_create(ipvs, len);
+   74| 		if (!buff) {
+   75| 			spin_unlock_bh(&ipvs->sync_buff_lock);
+   76| 			pr_err("ip_vs_sync_buff_create failed.\n");
+   77| 			return;
+   78| 		}
+   79| 		ms->sync_buff = buff;
+   80| 		m = buff->mesg;
+   81| 	}
+   82| 
+   83| 	p = buff->head;
+   84| 	buff->head += pad + len;
+   85| 	m->size = htons(ntohs(m->size) + pad + len);
+   86| 	/* Add ev. padding from prev. sync_conn */
+   87| 	while (pad--)
+   88| 		*(p++) = 0;
+   89| 
+   90| 	s = (union ip_vs_sync_conn *)p;
+   91| 
+   92| 	/* Set message type  & copy members */
+   93| 	s->v4.type = (cp->af == AF_INET6 ? STYPE_F_INET6 : 0);
+   94| 	s->v4.ver_size = htons(len & SVER_MASK);	/* Version 0 */
+   95| 	s->v4.flags = htonl(cp->flags & ~IP_VS_CONN_F_HASHED);
+   96| 	s->v4.state = htons(cp->state);
+   97| 	s->v4.protocol = cp->protocol;
+   98| 	s->v4.cport = cp->cport;
+   99| 	s->v4.vport = cp->vport;
+  100| 	s->v4.dport = cp->dport;
+  101| 	s->v4.fwmark = htonl(cp->fwmark);
+  102| 	s->v4.timeout = htonl(cp->timeout / HZ);
+  103| 	m->nr_conns++;
+  104| 
+  105| #ifdef CONFIG_IP_VS_IPV6
+  106| 	if (cp->af == AF_INET6) {
+  107| 		p += sizeof(struct ip_vs_sync_v6);
+  108| 		s->v6.caddr = cp->caddr.in6;
+  109| 		s->v6.vaddr = cp->vaddr.in6;
+  110| 		s->v6.daddr = cp->daddr.in6;
+  111| 	} else
+  112| #endif
+  113| 	{
+  114| 		p += sizeof(struct ip_vs_sync_v4);	/* options ptr */
+  115| 		s->v4.caddr = cp->caddr.ip;
+  116| 		s->v4.vaddr = cp->vaddr.ip;
+  117| 		s->v4.daddr = cp->daddr.ip;
+  118| 	}
+  119| 	if (cp->flags & IP_VS_CONN_F_SEQ_MASK) {
+  120| 		*(p++) = IPVS_OPT_SEQ_DATA;
+  121| 		*(p++) = sizeof(struct ip_vs_sync_conn_options);
+  122| 		hton_seq(&cp->in_seq, (struct ip_vs_seq *)p);
+  123| 		p += sizeof(struct ip_vs_seq);
+  124| 		hton_seq(&cp->out_seq, (struct ip_vs_seq *)p);
+  125| 		p += sizeof(struct ip_vs_seq);
+  126| 	}
+  127| 	/* Handle pe data */
+  128| 	if (cp->pe_data_len && cp->pe_data) {
+  129| 		*(p++) = IPVS_OPT_PE_DATA;
+  130| 		*(p++) = cp->pe_data_len;
+  131| 		memcpy(p, cp->pe_data, cp->pe_data_len);
+  132| 		p += cp->pe_data_len;
+  133| 		if (pe_name_len) {
+  134| 			/* Add PE_NAME */
+  135| 			*(p++) = IPVS_OPT_PE_NAME;
+  136| 			*(p++) = pe_name_len;
+  137| 			memcpy(p, cp->pe->name, pe_name_len);
+  138| 			p += pe_name_len;
+  139| 		}
+  140| 	}
+  141| 
+  142| 	spin_unlock_bh(&ipvs->sync_buff_lock);
+  143| 
+  144| control:
+  145| 	/* synchronize its controller if it has */
+  146| 	cp = cp->control;
+  147| 	if (!cp)
+  148| 		return;
+  149| 	if (cp->flags & IP_VS_CONN_F_TEMPLATE)
+  150| 		pkts = atomic_inc_return(&cp->in_pkts);
+  151| 	else
+  152| 		pkts = sysctl_sync_threshold(ipvs);
+  153| 	goto sloop;
+  154| }
+===== END OF A4702 =====
+
+===== FUNCTION A6397 =====
+   1| static int vmclock_miscdev_mmap(struct file *fp, struct vm_area_struct *vma)
+   2| {
+   3| 	struct vmclock_file_state *fst = fp->private_data;
+   4| 	struct vmclock_state *st = fst->st;
+   5| 
+   6| 	if ((vma->vm_flags & (VM_READ|VM_WRITE)) != VM_READ)
+   7| 		return -EROFS;
+   8| 
+   9| 	if (vma->vm_end - vma->vm_start != PAGE_SIZE || vma->vm_pgoff)
+  10| 		return -EINVAL;
+  11| 
+  12| 	if (io_remap_pfn_range(vma, vma->vm_start,
+  13| 			       st->res.start >> PAGE_SHIFT, PAGE_SIZE,
+  14| 			       vma->vm_page_prot))
+  15| 		return -EAGAIN;
+  16| 
+  17| 	return 0;
+  18| }
+===== END OF A6397 =====
+
+===== FUNCTION A8262 =====
+   1| static int crypt_ctr_cipher_new(struct dm_target *ti, char *cipher_in, char *key,
+   2| 				char **ivmode, char **ivopts)
+   3| {
+   4| 	struct crypt_config *cc = ti->private;
+   5| 	char *tmp, *cipher_api, buf[CRYPTO_MAX_ALG_NAME];
+   6| 	int ret = -EINVAL;
+   7| 
+   8| 	cc->tfms_count = 1;
+   9| 
+  10| 	/*
+  11| 	 * New format (capi: prefix)
+  12| 	 * capi:cipher_api_spec-iv:ivopts
+  13| 	 */
+  14| 	tmp = &cipher_in[strlen("capi:")];
+  15| 
+  16| 	/* Separate IV options if present, it can contain another '-' in hash name */
+  17| 	*ivopts = strrchr(tmp, ':');
+  18| 	if (*ivopts) {
+  19| 		**ivopts = '\0';
+  20| 		(*ivopts)++;
+  21| 	}
+  22| 	/* Parse IV mode */
+  23| 	*ivmode = strrchr(tmp, '-');
+  24| 	if (*ivmode) {
+  25| 		**ivmode = '\0';
+  26| 		(*ivmode)++;
+  27| 	}
+  28| 	/* The rest is crypto API spec */
+  29| 	cipher_api = tmp;
+  30| 
+  31| 	/* Alloc AEAD, can be used only in new format. */
+  32| 	if (crypt_integrity_aead(cc)) {
+  33| 		ret = crypt_ctr_auth_cipher(cc, cipher_api);
+  34| 		if (ret < 0) {
+  35| 			ti->error = "Invalid AEAD cipher spec";
+  36| 			return ret;
+  37| 		}
+  38| 	}
+  39| 
+  40| 	if (*ivmode && !strcmp(*ivmode, "lmk"))
+  41| 		cc->tfms_count = 64;
+  42| 
+  43| 	if (*ivmode && !strcmp(*ivmode, "essiv")) {
+  44| 		if (!*ivopts) {
+  45| 			ti->error = "Digest algorithm missing for ESSIV mode";
+  46| 			return -EINVAL;
+  47| 		}
+  48| 		ret = snprintf(buf, CRYPTO_MAX_ALG_NAME, "essiv(%s,%s)",
+  49| 			       cipher_api, *ivopts);
+  50| 		if (ret < 0 || ret >= CRYPTO_MAX_ALG_NAME) {
+  51| 			ti->error = "Cannot allocate cipher string";
+  52| 			return -ENOMEM;
+  53| 		}
+  54| 		cipher_api = buf;
+  55| 	}
+  56| 
+  57| 	cc->key_parts = cc->tfms_count;
+  58| 
+  59| 	/* Allocate cipher */
+  60| 	ret = crypt_alloc_tfms(cc, cipher_api);
+  61| 	if (ret < 0) {
+  62| 		ti->error = "Error allocating crypto tfm";
+  63| 		return ret;
+  64| 	}
+  65| 
+  66| 	if (crypt_integrity_aead(cc))
+  67| 		cc->iv_size = crypto_aead_ivsize(any_tfm_aead(cc));
+  68| 	else
+  69| 		cc->iv_size = crypto_skcipher_ivsize(any_tfm(cc));
+  70| 
+  71| 	return 0;
+  72| }
+===== END OF A8262 =====
+
+===== FUNCTION A6973 =====
+   1| static u16 nvmet_pr_preempt(struct nvmet_req *req,
+   2| 			    struct nvmet_pr_registrant *reg,
+   3| 			    u8 rtype,
+   4| 			    struct nvmet_pr_acquire_data *d,
+   5| 			    bool abort)
+   6| {
+   7| 	struct nvmet_ctrl *ctrl = req->sq->ctrl;
+   8| 	struct nvmet_pr *pr = &req->ns->pr;
+   9| 	struct nvmet_pr_registrant *holder;
+  10| 	enum nvme_pr_type original_rtype;
+  11| 	u64 prkey = le64_to_cpu(d->prkey);
+  12| 	u16 status;
+  13| 
+  14| 	holder = rcu_dereference_protected(pr->holder, 1);
+  15| 	if (!holder)
+  16| 		return nvmet_pr_unreg_all_host_by_prkey(req, prkey,
+  17| 					&ctrl->hostid, abort);
+  18| 
+  19| 	original_rtype = holder->rtype;
+  20| 	if (original_rtype == NVME_PR_WRITE_EXCLUSIVE_ALL_REGS ||
+  21| 	    original_rtype == NVME_PR_EXCLUSIVE_ACCESS_ALL_REGS) {
+  22| 		if (!prkey) {
+  23| 			/*
+  24| 			 * To prevent possible access from other hosts, and
+  25| 			 * avoid terminate the holder, set the new holder
+  26| 			 * first before unregistering.
+  27| 			 */
+  28| 			nvmet_pr_set_new_holder(pr, rtype, reg);
+  29| 			nvmet_pr_unreg_all_others(req, &ctrl->hostid, abort);
+  30| 			return NVME_SC_SUCCESS;
+  31| 		}
+  32| 		return nvmet_pr_unreg_all_host_by_prkey(req, prkey,
+  33| 				&ctrl->hostid, abort);
+  34| 	}
+  35| 
+  36| 	if (holder == reg) {
+  37| 		status = nvmet_pr_update_reg_attr(pr, holder,
+  38| 				nvmet_pr_update_holder_rtype, &rtype);
+  39| 		if (!status && original_rtype != rtype)
+  40| 			nvmet_pr_resv_released(pr, &reg->hostid);
+  41| 		return status;
+  42| 	}
+  43| 
+  44| 	if (prkey == holder->rkey) {
+  45| 		/*
+  46| 		 * Same as before, set the new holder first.
+  47| 		 */
+  48| 		nvmet_pr_set_new_holder(pr, rtype, reg);
+  49| 		nvmet_pr_unreg_all_others_by_prkey(req, prkey, &ctrl->hostid,
+  50| 						abort);
+  51| 		if (original_rtype != rtype)
+  52| 			nvmet_pr_resv_released(pr, &reg->hostid);
+  53| 		return NVME_SC_SUCCESS;
+  54| 	}
+  55| 
+  56| 	if (prkey)
+  57| 		return nvmet_pr_unreg_all_host_by_prkey(req, prkey,
+  58| 					&ctrl->hostid, abort);
+  59| 	return NVME_SC_INVALID_FIELD | NVME_STATUS_DNR;
+  60| }
+===== END OF A6973 =====
+
+===== FUNCTION A3978 =====
+   1| static int snd_usx2y_hwdep_dsp_load(struct snd_hwdep *hw,
+   2| 				    struct snd_hwdep_dsp_image *dsp)
+   3| {
+   4| 	struct usx2ydev *priv = hw->private_data;
+   5| 	struct usb_device *dev = priv->dev;
+   6| 	int lret, err;
+   7| 	char *buf;
+   8| 
+   9| 	if (priv->chip_status & USX2Y_STAT_CHIP_HUP)
+  10| 		return -ENODEV;
+  11| 
+  12| 	buf = memdup_user(dsp->image, dsp->length);
+  13| 	if (IS_ERR(buf))
+  14| 		return PTR_ERR(buf);
+  15| 
+  16| 	err = usb_set_interface(dev, 0, 1);
+  17| 	if (err)
+  18| 		dev_err(&dev->dev, "usb_set_interface error\n");
+  19| 	else
+  20| 		err = usb_bulk_msg(dev, usb_sndbulkpipe(dev, 2), buf, dsp->length, &lret, 6000);
+  21| 	kfree(buf);
+  22| 	if (err)
+  23| 		return err;
+  24| 	if (dsp->index == 1) {
+  25| 		msleep(250);				// give the device some time
+  26| 		err = usx2y_async_seq04_init(priv);
+  27| 		if (err) {
+  28| 			dev_err(&dev->dev, "usx2y_async_seq04_init error\n");
+  29| 			return err;
+  30| 		}
+  31| 		err = usx2y_in04_init(priv);
+  32| 		if (err) {
+  33| 			dev_err(&dev->dev, "usx2y_in04_init error\n");
+  34| 			priv->chip_status |= USX2Y_STAT_CHIP_HUP;
+  35| 			return err;
+  36| 		}
+  37| 		err = usx2y_create_alsa_devices(hw->card);
+  38| 		if (err) {
+  39| 			dev_err(&dev->dev, "usx2y_create_alsa_devices error %i\n", err);
+  40| 			priv->chip_status |= USX2Y_STAT_CHIP_HUP;
+  41| 			return err;
+  42| 		}
+  43| 		priv->chip_status |= USX2Y_STAT_CHIP_INIT;
+  44| 	}
+  45| 	return err;
+  46| }
+===== END OF A3978 =====
+
+===== FUNCTION A2684 =====
+   1| static noinline_for_stack void
+   2| clean_demultiplex_info(struct TCP_Server_Info *server)
+   3| {
+   4| 	int length;
+   5| 
+   6| 	/* take it off the list, if it's not already */
+   7| 	spin_lock(&server->srv_lock);
+   8| 	list_del_init(&server->tcp_ses_list);
+   9| 	spin_unlock(&server->srv_lock);
+  10| 
+  11| 	cancel_delayed_work_sync(&server->echo);
+  12| 
+  13| 	spin_lock(&server->srv_lock);
+  14| 	server->tcpStatus = CifsExiting;
+  15| 	spin_unlock(&server->srv_lock);
+  16| 	wake_up_all(&server->response_q);
+  17| 
+  18| 	/* check if we have blocked requests that need to free */
+  19| 	spin_lock(&server->req_lock);
+  20| 	if (server->credits <= 0)
+  21| 		server->credits = 1;
+  22| 	spin_unlock(&server->req_lock);
+  23| 	/*
+  24| 	 * Although there should not be any requests blocked on this queue it
+  25| 	 * can not hurt to be paranoid and try to wake up requests that may
+  26| 	 * haven been blocked when more than 50 at time were on the wire to the
+  27| 	 * same server - they now will see the session is in exit state and get
+  28| 	 * out of SendReceive.
+  29| 	 */
+  30| 	wake_up_all(&server->request_q);
+  31| 	/* give those requests time to exit */
+  32| 	msleep(125);
+  33| 	if (cifs_rdma_enabled(server))
+  34| 		smbd_destroy(server);
+  35| 	if (server->ssocket) {
+  36| 		sock_release(server->ssocket);
+  37| 		server->ssocket = NULL;
+  38| 	}
+  39| 
+  40| 	if (!list_empty(&server->pending_mid_q)) {
+  41| 		struct mid_q_entry *mid_entry;
+  42| 		struct list_head *tmp, *tmp2;
+  43| 		LIST_HEAD(dispose_list);
+  44| 
+  45| 		spin_lock(&server->mid_queue_lock);
+  46| 		list_for_each_safe(tmp, tmp2, &server->pending_mid_q) {
+  47| 			mid_entry = list_entry(tmp, struct mid_q_entry, qhead);
+  48| 			cifs_dbg(FYI, "Clearing mid %llu\n", mid_entry->mid);
+  49| 			smb_get_mid(mid_entry);
+  50| 			mid_entry->mid_state = MID_SHUTDOWN;
+  51| 			list_move(&mid_entry->qhead, &dispose_list);
+  52| 			mid_entry->deleted_from_q = true;
+  53| 		}
+  54| 		spin_unlock(&server->mid_queue_lock);
+  55| 
+  56| 		/* now walk dispose list and issue callbacks */
+  57| 		list_for_each_safe(tmp, tmp2, &dispose_list) {
+  58| 			mid_entry = list_entry(tmp, struct mid_q_entry, qhead);
+  59| 			cifs_dbg(FYI, "Callback mid %llu\n", mid_entry->mid);
+  60| 			list_del_init(&mid_entry->qhead);
+  61| 			mid_execute_callback(server, mid_entry);
+  62| 			release_mid(server, mid_entry);
+  63| 		}
+  64| 		/* 1/8th of sec is more than enough time for them to exit */
+  65| 		msleep(125);
+  66| 	}
+  67| 
+  68| 	if (!list_empty(&server->pending_mid_q)) {
+  69| 		/*
+  70| 		 * mpx threads have not exited yet give them at least the smb
+  71| 		 * send timeout time for long ops.
+  72| 		 *
+  73| 		 * Due to delays on oplock break requests, we need to wait at
+  74| 		 * least 45 seconds before giving up on a request getting a
+  75| 		 * response and going ahead and killing cifsd.
+  76| 		 */
+  77| 		cifs_dbg(FYI, "Wait for exit from demultiplex thread\n");
+  78| 		msleep(46000);
+  79| 		/*
+  80| 		 * If threads still have not exited they are probably never
+  81| 		 * coming home not much else we can do but free the memory.
+  82| 		 */
+  83| 	}
+  84| 
+  85| 	put_net(cifs_net_ns(server));
+  86| 	kfree(server->leaf_fullpath);
+  87| 	kfree(server->hostname);
+  88| 	kfree_sensitive(server);
+  89| 
+  90| 	length = atomic_dec_return(&tcpSesAllocCount);
+  91| 	if (length > 0)
+  92| 		mempool_resize(cifs_req_poolp, length + cifs_min_rcv);
+  93| }
+===== END OF A2684 =====
+
+===== FUNCTION A7155 =====
+    1| static int smb3_simple_fallocate_range(unsigned int xid,
+    2| 				       struct cifs_tcon *tcon,
+    3| 				       struct cifsFileInfo *cfile,
+    4| 				       loff_t off, loff_t len)
+    5| {
+    6| 	struct file_allocated_range_buffer in_data, *out_data = NULL, *tmp_data;
+    7| 	struct inode *inode = d_inode(cfile->dentry);
+    8| 	u32 out_data_len;
+    9| 	char *buf = NULL;
+   10| 	u64 range_start, range_len, range_end;
+   11| 	loff_t l;
+   12| 	int rc;
+   13| 
+   14| 	buf = kvzalloc(min_t(loff_t, len, SMB2_MAX_BUFFER_SIZE), GFP_KERNEL);
+   15| 	if (!buf) {
+   16| 		rc = -ENOMEM;
+   17| 		goto out;
+   18| 	}
+   19| 
+   20| 	if (off >= i_size_read(inode)) {
+   21| 		rc = smb3_simple_fallocate_write_range(xid, tcon, cfile,
+   22| 						       off, len, buf);
+   23| 		goto out;
+   24| 	}
+   25| 
+   26| 	in_data.file_offset = cpu_to_le64(off);
+   27| 	in_data.length = cpu_to_le64(len);
+   28| 	rc = SMB2_ioctl(xid, tcon, cfile->fid.persistent_fid,
+   29| 			cfile->fid.volatile_fid,
+   30| 			FSCTL_QUERY_ALLOCATED_RANGES,
+   31| 			(char *)&in_data, sizeof(in_data),
+   32| 			1024 * sizeof(struct file_allocated_range_buffer),
+   33| 			(char **)&out_data, &out_data_len);
+   34| 	if (rc)
+   35| 		goto out;
+   36| 
+   37| 	tmp_data = out_data;
+   38| 	while (len) {
+   39| 		/*
+   40| 		 * The rest of the region is unmapped so write it all.
+   41| 		 */
+   42| 		if (out_data_len == 0) {
+   43| 			rc = smb3_simple_fallocate_write_range(xid, tcon,
+   44| 					       cfile, off, len, buf);
+   45| 			goto out;
+   46| 		}
+   47| 
+   48| 		if (out_data_len < sizeof(struct file_allocated_range_buffer)) {
+   49| 			rc = -EINVAL;
+   50| 			goto out;
+   51| 		}
+   52| 
+   53| 		range_start = le64_to_cpu(tmp_data->file_offset);
+   54| 		range_len = le64_to_cpu(tmp_data->length);
+   55| 		if (check_add_overflow(range_start, range_len, &range_end) ||
+   56| 		    range_end > S64_MAX) {
+   57| 			rc = -EINVAL;
+   58| 			goto out;
+   59| 		}
+   60| 
+   61| 		if (off < range_start) {
+   62| 			/*
+   63| 			 * We are at a hole. Write until the end of the region
+   64| 			 * or until the next allocated data,
+   65| 			 * whichever comes next.
+   66| 			 */
+   67| 			l = range_start - off;
+   68| 			if (len < l)
+   69| 				l = len;
+   70| 			rc = smb3_simple_fallocate_write_range(xid, tcon,
+   71| 					       cfile, off, l, buf);
+   72| 			if (rc)
+   73| 				goto out;
+   74| 			off = off + l;
+   75| 			len = len - l;
+   76| 			if (len == 0)
+   77| 				goto out;
+   78| 		}
+   79| 		/*
+   80| 		 * We are at a section of allocated data, just skip forward
+   81| 		 * until the end of the data or the end of the region
+   82| 		 * we are supposed to fallocate, whichever comes first.
+   83| 		 */
+   84| 		if (off < range_end) {
+   85| 			l = range_end - off;
+   86| 			if (len < l)
+   87| 				l = len;
+   88| 			off += l;
+   89| 			len -= l;
+   90| 		}
+   91| 
+   92| 		tmp_data = &tmp_data[1];
+   93| 		out_data_len -= sizeof(struct file_allocated_range_buffer);
+   94| 	}
+   95| 
+   96|  out:
+   97| 	kfree(out_data);
+   98| 	kvfree(buf);
+   99| 	return rc;
+  100| }
+===== END OF A7155 =====
+
+END OF BATCH e5_post_code_B04
