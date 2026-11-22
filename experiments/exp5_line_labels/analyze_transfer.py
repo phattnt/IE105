@@ -1,13 +1,13 @@
 """Audit whether Exp5 improvements transfer from SecVulEval to PrimeVul.
 
 This analysis is intentionally CPU-only and uses only result artifacts already
-committed under ``results/<run>/``.  It does not retrain a model or read the
+committed under ``thu_nghiem/5a_modernbert_dinh_vi_dong/results/<run>/``.  It does not retrain a model or read the
 original datasets.  Run from the repository root:
 
     python experiments/exp5_line_labels/analyze_transfer.py
 
 Outputs:
-    experiments/exp5_line_labels/results/transfer_analysis.json
+    experiments/exp5_line_labels/thu_nghiem/5a_modernbert_dinh_vi_dong/results/transfer_analysis.json
     experiments/exp5_line_labels/TRANSFER_ANALYSIS.md
 """
 from __future__ import annotations
@@ -15,14 +15,18 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import sys
 from pathlib import Path
 from typing import Iterable
 
 
 HERE = Path(__file__).resolve().parent
-DEFAULT_RESULTS = HERE / "results"
+sys.path.insert(0, str(HERE))
+import paths  # noqa: E402
+
+DEFAULT_RESULTS = paths.results_root(paths.A_MODERNBERT)
 DEFAULT_JSON = DEFAULT_RESULTS / "transfer_analysis.json"
-DEFAULT_MD = HERE / "TRANSFER_ANALYSIS.md"
+DEFAULT_MD = paths.THU_NGHIEM / paths.A_MODERNBERT / "TRANSFER_ANALYSIS.md"
 
 BASELINE_RUN = "slide_ModernBERT-base_2048_s0_conv"
 

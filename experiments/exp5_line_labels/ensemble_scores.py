@@ -7,7 +7,7 @@ reported raw and after the length correction of debias_length.py (residual to E[
 project-level bootstrap of ensemble minus best single member on Top-10 and on the debiased pair accuracy.
 
     python ensemble_scores.py --data ../../data/secvul_lines --primevul ../../data/primevul \
-        --runs results/<run> ... --combos "name=run1+run2" ... [--out ...]
+        --runs thu_nghiem/<thu_nghiem>/results/<run> ... --combos "name=run1+run2" ... [--out ...]
 """
 import argparse
 import json
@@ -108,7 +108,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", required=True)
     ap.add_argument("--primevul", required=True)
-    ap.add_argument("--runs", nargs="+", required=True, help="results/<run> dirs; name = basename")
+    ap.add_argument("--runs", nargs="+", required=True, help="thu_nghiem/<thu_nghiem>/results/<run> dirs; name = basename")
     ap.add_argument("--combos", nargs="+", required=True, help="label=runA+runB (basenames or unique substrings)")
     ap.add_argument("--out", default=None)
     a = ap.parse_args()

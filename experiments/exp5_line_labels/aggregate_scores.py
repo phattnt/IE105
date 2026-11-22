@@ -6,7 +6,7 @@ the function score is recomputed with several aggregators and each is scored raw
 of debias_length.py (residual to E[score | log chars]): ROC-AUC / AUPRC on all 2,606 test functions and the
 vulnerable-vs-fixed pair accuracy. `random` and `length_only` baselines come from debias_length.evaluate_set.
 
-    python aggregate_scores.py --data ../../data/secvul_lines --runs results/<run> ... [--out ...]
+    python aggregate_scores.py --data ../../data/secvul_lines --runs thu_nghiem/<thu_nghiem>/results/<run> ... [--out ...]
 """
 import argparse
 import json

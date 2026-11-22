@@ -24,7 +24,7 @@ Per pair (vulnerable v, fixed f), from a line diff with comments and whitespace 
 Writes <out>/patch_taxonomy.json (counts per split and per project group) and <out>/patch_taxonomy_examples.md
 (random examples per class, for a manual precision check).
 
-    python patch_taxonomy.py --primevul ../../data/primevul --out results/patch_taxonomy
+    python patch_taxonomy.py --primevul ../../data/primevul --out thu_nghiem/5e_qwen7b_tang1_probe/results/patch_taxonomy
 """
 import argparse
 import difflib

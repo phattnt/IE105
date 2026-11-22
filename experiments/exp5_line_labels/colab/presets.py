@@ -3,8 +3,8 @@ synced repo clone (set -eo pipefail: the first failing step ends the job). Data 
 needs it and is skipped when the output already exists, so a preset can simply be started again after a VM reset;
 train_lines.py resumes from <run>/ckpt_last.pt by itself.
 
-A training preset has `run` = its output directory under /content/exp5 (= results/<run> locally), used by `mirror`.
-Run names follow the old scheme slide_{model}_{max_len}_s{seed}{tag} so they line up with results/.
+A training preset has `run` = its output directory under /content/exp5 (= thu_nghiem/<thu_nghiem>/results/<run> locally), used by `mirror`.
+Run names follow the old scheme slide_{model}_{max_len}_s{seed}{tag} so they line up with the run folders under thu_nghiem/*/results/.
 """
 ROOT = "/content/exp5"
 PV = f"{ROOT}/primevul"
@@ -73,7 +73,7 @@ PRESETS = {}
 def preset(name, steps, run=None, note="", takes_args=False, service=False, pull=()):
     """takes_args: `colabctl start NAME -- ARGS` appends ARGS to the last step. service: a server that runs until killed
     (vllm); keep/watch/mirror do not count it as work, so a VM with only a service left is reported idle. pull: output
-    dirs under /content/exp5 that `mirror` copies to results/ when the job ends (training runs are found by itself)."""
+    dirs under /content/exp5 that `mirror` copies to thu_nghiem/<thu_nghiem>/results/ (paths.py) when the job ends (training runs are found by itself)."""
     PRESETS[name] = {"steps": steps, "run": run, "note": note, "takes_args": takes_args, "service": service,
                      "pull": list(pull)}
 
@@ -89,7 +89,7 @@ preset("smoke", prep(PV_B80K) + [
     f"--out {ROOT}/smoke --eval_every 0.5 --log_every 5",
 ], run="smoke", note="tiny end-to-end training check (~5 min incl. data)")
 
-# seed replication of the two main line-localisation results (roadmap phase 1). Recipes copied from results/*/results.json:
+# seed replication of the two main line-localisation results (roadmap phase 1). Recipes copied from thu_nghiem/<thu_nghiem>/results/*/results.json:
 # s0_conv used lr 3e-5 and the default epoch selection; synth1 -> s13_conv used lr 2e-5 and top5_pair_debias.
 for s in (1, 2):
     preset(f"conv_s{s}", prep(SECVUL) + train(s, "_conv", SECVUL, f"{PLAIN} --lr 3e-5"),
@@ -111,7 +111,7 @@ preset("base", prep(SECVUL) + train(0, "_base2", SECVUL, BASE, epochs=2, patienc
        + train(1, "_base2", SECVUL, BASE, epochs=2, patience=0),
        run=run_name(0, "_base2"), note="new baseline, seeds 0 then 1 (~4 h L4); mirror seed 1 with --run")
 
-# 25/10 listwise loss (Notion task "Thử loss xếp hạng theo hàm..."): the base2 recipe with only the loss changed, one seed
+# 25/10 listwise loss (task "Thử loss xếp hạng theo hàm"): the base2 recipe with only the loss changed, one seed
 # (compare with both base2 seeds). smoke_lw checks the new code path end to end on 40 SecVulEval functions.
 # --mask_contradict was dropped after the pre-run debate: 41% of the lines it masks are trivial ({, }, break;), ~40% match
 # a clean line by accident, and the fixed version's 0 is the correct label; it would also confound the loss change.
@@ -146,7 +146,7 @@ preset("conv_clean", prep(SECVUL, SECVUL_CLEAN) + [f"cmp {SECVUL}/test.jsonl {SE
 # PrimeVul runs
 preset("pv1", prep(PV_B80K) + train(0, "_pv1", PV_B80K, f"{PLAIN} --select top5_top10 --eval_every 0.5 --log_every 50",
                                     epochs=10, patience=3),
-       run=run_name(0, "_pv1"), note="PrimeVul-only line BCE (exists: results/slide_..._s0_pv1)")
+       run=run_name(0, "_pv1"), note="PrimeVul-only line BCE (exists: thu_nghiem/5a_modernbert_dinh_vi_dong/results/slide_..._s0_pv1)")
 # Tier 1 theoretically grounded presets: clean diff labels + collar_radius=2 + norm_maxmean + listwise
 LW_CLEAN = f"{PLAIN} --lr 3e-5 --loss listwise --lam_bce 0.3 --collar_radius 2 --arch norm_maxmean --select top5_top10 --eval_every 0.25"
 preset("pv_lw_clean", prep(PV_CLEAN) + train(0, "_pv_lw_clean", PV_CLEAN, LW_CLEAN, epochs=4, patience=2),

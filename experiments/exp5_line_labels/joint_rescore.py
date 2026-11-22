@@ -8,7 +8,11 @@ import argparse
 import json
 import os
 import random
+import sys
 import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import paths  # noqa: E402  (run name -> thu_nghiem/<experiment>/results)
 
 
 def load_primevul_meta(primevul_dir, leak_audit_path):
@@ -128,12 +132,12 @@ def score_pairs(pairs, subset_filter, n_bootstrap=1000):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--llm_dir", default="experiments/exp5_line_labels/results/llm_full_a100")
-    ap.add_argument("--ctx_dir", default="experiments/exp5_line_labels/results/llm_ctx_test")
+    ap.add_argument("--llm_dir", default=paths.run_path("llm_full_a100"))
+    ap.add_argument("--ctx_dir", default=paths.run_path("llm_ctx_test"))
     ap.add_argument("--primevul_dir", default="data")
-    ap.add_argument("--leak_audit", default="experiments/exp5_line_labels/results/leak_audit_openvul.json")
-    ap.add_argument("--out", default="experiments/exp5_line_labels/results/joint_rescore_summary.json")
-    ap.add_argument("--md_out", default="experiments/exp5_line_labels/results/joint_rescore_summary.md")
+    ap.add_argument("--leak_audit", default=paths.run_path("leak_audit_openvul.json"))
+    ap.add_argument("--out", default=paths.run_path("joint_rescore_summary.json"))
+    ap.add_argument("--md_out", default=paths.run_path("joint_rescore_summary.md"))
     args = ap.parse_args()
 
     changed_map, len_matched, clean_vuls, leaked_vuls = load_primevul_meta(args.primevul_dir, args.leak_audit)

@@ -13,6 +13,7 @@ EXP5 = os.path.dirname(os.path.abspath(__file__))
 if EXP5 not in sys.path:
     sys.path.insert(0, EXP5)
 
+import paths  # noqa: E402
 import train_lora_t2 as t2  # noqa: E402
 
 
@@ -92,8 +93,8 @@ class PlanV3T2Test(unittest.TestCase):
             self.assertEqual([r["idx"] for r in got], [23])
 
     def test_build_manual40_and_taxonomy_masks_real_files_exact_40_match(self):
-        tax_path = os.path.join(EXP5, "results", "patch_taxonomy", "test_pairs.jsonl")
-        man40_path = os.path.join(EXP5, "results", "patch_taxonomy", "manual_labels_test40.json")
+        tax_path = paths.run_path("patch_taxonomy", "test_pairs.jsonl")
+        man40_path = paths.run_path("patch_taxonomy", "manual_labels_test40.json")
         tax_rows = t2.load_jsonl(tax_path)
         fake_test_pairs = [{"v_idx": r["idx"], "project": r["project"]} for r in tax_rows]
 

@@ -13,7 +13,7 @@ Line level (from <run>/primevul_pair_lines.jsonl written by score_pairs_lines.py
   deletes/changes): Top-1/3/5/10, MFR (mean rank of the first flaw line, 1-based), N-MFR (that rank / #code lines),
   line ROC-AUC pooled over all code lines; bootstrap CI over functions; expected values of a random ranking.
 
-    python pair_protocol.py --primevul ../../data/primevul --runs results/<run> ... [--out results/pair_protocol.json]
+    python pair_protocol.py --primevul ../../data/primevul --runs thu_nghiem/<thu_nghiem>/results/<run> ... [--out thu_nghiem/5a_modernbert_dinh_vi_dong/results/pair_protocol.json]
 """
 import argparse
 import json

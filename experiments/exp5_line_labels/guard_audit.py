@@ -15,7 +15,7 @@ pair_protocol.py can score them exactly like a model:
 Also prints, for the pairs whose fix changes a line, how often the flaw line is unguarded in the vulnerable version but
 guarded in the fixed one (text-matched), which is the mechanism the audit relies on.
 
-  python guard_audit.py --scores results/eval_pv1_best/test_scores.jsonl --out results/guard_audit [--k 5]
+  python guard_audit.py --scores thu_nghiem/5a_modernbert_dinh_vi_dong/results/eval_pv1_best/test_scores.jsonl --out thu_nghiem/5a_modernbert_dinh_vi_dong/results/guard_audit [--k 5]
 """
 import argparse
 import json

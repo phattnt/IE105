@@ -10,7 +10,7 @@ and rescores, without retraining, each run on the test units that share no commi
   PrimeVul pairs    pair ranking accuracy from primevul_test_scores.jsonl
 
     python leak_audit.py --secvul ../../data/secvul_lines --primevul ../../data/primevul \
-        --runs results/slide_..._s0_conv results/slide_..._s0_base2 --out results/leak_audit.json
+        --runs thu_nghiem/5a_modernbert_dinh_vi_dong/results/slide_..._s0_conv thu_nghiem/5a_modernbert_dinh_vi_dong/results/slide_..._s0_base2 --out thu_nghiem/5a_modernbert_dinh_vi_dong/results/leak_audit.json
 A run trained on PrimeVul (args.data has "primevul" in it) is checked against primevul_train instead.
 """
 import argparse

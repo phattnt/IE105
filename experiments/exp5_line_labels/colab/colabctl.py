@@ -10,7 +10,7 @@ output live. Session: -s NAME or $env:COLAB_SESSION (default exp5); GPU for `new
   jobs                      job table, GPU, disk
   logs NAME [-f] [-n 40]    print a job's log; -f follows it until the job ends
   kill NAME --yes           stop one job (TERM, then KILL) and confirm it is gone
-  mirror PRESET [--down]    follow a job: log, curve, plots, results, ckpt_best of every run it trains -> results/RUN,
+  mirror PRESET [--down]    follow a job: log, curve, plots, results, ckpt_best of every run it trains -> thu_nghiem/<thu_nghiem>/results/RUN (paths.py),
                             data/colab_ckpt/RUN, its `pull` dirs when it ends; then any job still running on the VM;
                             keepalive cell every 5 min; --down releases the VM once nothing runs
   push LOCAL REMOTE         upload a file (40 MB chunks above 40 MB, hash checked on the VM)
@@ -55,6 +55,8 @@ ENV = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
 COLAB = shutil.which("colab") or str(Path(sys.executable).parent / "Scripts" / "colab.exe")
 S = "exp5"
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(E))
+import paths  # noqa: E402  (experiments/exp5_line_labels/paths.py: run name -> experiment folder)
 
 
 def say(*a):
@@ -421,10 +423,10 @@ def is_scratch(name):
 
 
 def local_dirs(run):
-    """results/RUN and data/colab_ckpt/RUN; smoke and selftest output goes under work/ so it never mixes with results"""
+    """thu_nghiem/<experiment>/results/RUN (see paths.py) and data/colab_ckpt/RUN; smoke and selftest output goes under work/ so it never mixes with results"""
     if is_scratch(run):
         return WORK / "smoke" / run, WORK / "smoke" / run / "ckpt"
-    return E / "results" / run, REPO / "data" / "colab_ckpt" / run
+    return paths.run_dir(run), REPO / "data" / "colab_ckpt" / run
 
 
 def job_targets(job):
@@ -498,7 +500,7 @@ def follow(job, runs, pulls, a):
         if ext is not None:
             final_pull(runs)
             for d in pulls:
-                local = (WORK / "smoke" if is_scratch(d) else E / "results") / d
+                local = WORK / "smoke" / d if is_scratch(d) else paths.run_dir(d)
                 say(f"pulled {pull_tree(f'{ROOT}/{d}', local)} files of {d} -> {local.relative_to(REPO)}")
             say(f"job {job} ended: {'ok' if ext == '0' else ext} - final pass done")
             return ext
