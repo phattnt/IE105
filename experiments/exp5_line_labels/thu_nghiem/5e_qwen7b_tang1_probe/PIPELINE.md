@@ -55,10 +55,13 @@ Cổng qua/dừng được đặt trước khi chạy, ghi ở mục 2 của [PL
 
 ## Chạy lại từ đầu
 
+> `python` trong các lệnh dưới là bản Python 3.12 có đủ thư viện. Trong PowerShell gọi bằng đường dẫn đầy đủ; lệnh `python` trần trong shell là bản msys, thiếu thư viện ([AGENTS.md](../../../../AGENTS.md), mục 7).
+
 ```
 python colab/colabctl.py new --gpu L4          # mở máy ảo
 python colab/colabctl.py sync                  # đẩy mã
 python colab/colabctl.py start gd3_0_audit
+python colab/colabctl.py mirror gd3_0_audit            # đợi lượt kiểm toán (CPU, ngắn) xong; `start` chạy nền, đừng phóng hai job liền nhau
 python colab/colabctl.py start gd3_1_probe_qwen25_7b
 python colab/colabctl.py mirror gd3_1_probe_qwen25_7b --down   # kéo kết quả rồi tắt máy
 ```

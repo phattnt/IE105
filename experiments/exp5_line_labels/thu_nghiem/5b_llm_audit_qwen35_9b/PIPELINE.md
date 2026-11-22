@@ -121,6 +121,8 @@ Lưu ý: `inputs/*.jsonl` bị `.gitignore`, chỉ có trên máy. File ở lầ
 
 ## Chạy lại từ đầu
 
+> `python` trong các lệnh dưới là bản Python 3.12 có đủ thư viện. Trong PowerShell gọi bằng đường dẫn đầy đủ; lệnh `python` trần trong shell là bản msys, thiếu thư viện ([AGENTS.md](../../../../AGENTS.md), mục 7).
+
 1. Cần có mô hình dòng của 5a đã chấm (`eval_pv1_best/test_scores.jsonl`) và `data/primevul/`.
 2. Làm lần lượt các bước 1 → 11. Bước 2–8 trên Colab, bước 1 và 9–11 trên máy.
 3. Để giống lần chạy gốc, phải ghi rõ `--k 5`: mặc định hiện tại là `--k 3`, còn file thô gốc có 5 dòng gợi ý mỗi hàm.

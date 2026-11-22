@@ -35,9 +35,13 @@ Nguồn của mọi số trong hai bảng: [results/gd3_1_probe_qwen25_7b/t1_rep
 
 | Phương pháp | ROC | ROC khử độ dài | VD-S (càng thấp càng tốt) |
 |---|---:|---:|---:|
+| Luật đếm ký tự `chars` (đối chứng, dài hơn = lỗi) | 0,8121 | – | 94,10% |
+| `length_only` (đối chứng, học trên cặp: ngắn hơn = lỗi) | 0,1952 | 0,5087 | 100,00% |
 | `probe_len_orth` | 0,4303 | 0,4548 | 98,42% |
 | `probe_mixed_benign` | 0,7811 | 0,5888 | 97,55% |
 | `mlp_len_orth` | 0,7477 | 0,5825 | 97,70% |
+
+Dòng `chars` lấy từ [e4_fulltest_trivial.out.txt](../5g_cham_mu_llm_manh/e4_fulltest_trivial.out.txt) (không có số khử độ dài). Độ dài đổi dấu giữa cặp và toàn tập test, nên đối chứng `length_only` học trên cặp cho ROC dưới 0,5 ở đây; xem [docs/BO_DO.md](../../../../docs/BO_DO.md). Không đầu dò nào vượt luật đếm ký tự ở ROC thô hay VD-S.
 
 **Dữ liệu sau kiểm toán** ([results/gd3_0_audit/primevul_audit.md](results/gd3_0_audit/primevul_audit.md)): 4.347 cặp train sạch (bỏ 7 cặp trùng test), 562 cặp valid, 564 cặp test; bản vá dài hơn ở 86,97% cặp test; ngay cả khi hai bản dài gần bằng nhau (chênh dưới 5%) thì "bản ngắn hơn là bản lỗi" vẫn đúng 83,83%; 455/564 cặp test thuộc dự án đã có trong train.
 

@@ -45,3 +45,9 @@ Chi phí của các thử nghiệm trước 20/11/2026 (exp1–exp4, 5a, 5b, 5c)
 ```
 | <ngày> | <phiên colabctl> | <mã thử nghiệm> – <việc> | <loại máy> | <số dư trước> | <số dư sau> | <chi phí> |
 ```
+
+Khi nạp thêm CU, ghi một dòng riêng, để sau này vẫn cộng được tổng CU đã tiêu của từng giai đoạn:
+
+```
+| <ngày> | – | nạp thêm +<X> CU | – | <số dư trước> | <số dư sau> | – |
+```

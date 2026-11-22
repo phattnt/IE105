@@ -104,6 +104,8 @@ Bước 1–2 cần GPU và **chỉ chạy trên Colab** qua `colab/colabctl.py`
 
 ## Chạy lại từ đầu
 
+> `python` trong các lệnh dưới là bản Python 3.12 có đủ thư viện. Trong PowerShell gọi bằng đường dẫn đầy đủ; lệnh `python` trần trong shell là bản msys, thiếu thư viện ([AGENTS.md](../../../../AGENTS.md), mục 7).
+
 1. Kiểm tra `thu_nghiem/5a_modernbert_dinh_vi_dong/results/eval_pv1_best/test_scores.jsonl` còn đó (nếu không, dựng lại ở 5a).
 2. Chạy bước 1–2 trên Colab bằng các lệnh `colabctl.py` ở trên. Theo dõi log trong một tab terminal; `mirror ... --down` sẽ kéo kết quả về và trả VM.
 3. Chạy bước 3, 4, 6 trên máy có `numpy` / `scikit-learn`. Máy local hiện không có `numpy`; khi đó chạy trên một phiên Colab CPU (`colabctl.py new --gpu none`, rồi `colabctl.py run <tên> -- <lệnh>`). Bước 5 không chạy lại được; giữ nguyên `results/leak_audit_openvul.json`.

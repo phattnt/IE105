@@ -59,6 +59,8 @@ Kiểm chứng đi kèm: nhánh `head_only` (phần nào là do LoRA), `LoRA sum
 
 ## Chạy lại từ đầu
 
+> `python` trong các lệnh dưới là bản Python 3.12 có đủ thư viện. Trong PowerShell gọi bằng đường dẫn đầy đủ; lệnh `python` trần trong shell là bản msys, thiếu thư viện ([AGENTS.md](../../../../AGENTS.md), mục 7).
+
 ```
 python colab/colabctl.py -s exp5llm new --gpu A100
 python colab/colabctl.py -s exp5llm sync

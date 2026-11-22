@@ -70,6 +70,8 @@ Ba lệnh này đã được chạy lại sau khi sắp xếp thư mục (22/11/
 
 ## Chạy lại từ đầu
 
+> `python` trong các lệnh dưới là bản Python 3.12 có đủ thư viện. Trong PowerShell gọi bằng đường dẫn đầy đủ; lệnh `python` trần trong shell là bản msys, thiếu thư viện ([AGENTS.md](../../../../AGENTS.md), mục 7).
+
 Phần A chạy lại được nguyên vẹn bằng ba lệnh ở trên. Phần B không tái lập được từng con số vì giám khảo là LLM không cố định; muốn kiểm thì chấm lại trên cùng file đề (đề của Chặng A còn trong `changa_batches/`, đề đợt 1 được dựng lại bằng `e*_make_batches.py` với cùng hạt giống).
 
 ## File code liên quan

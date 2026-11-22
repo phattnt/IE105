@@ -23,6 +23,8 @@
 
 **Bảng 1 – Toàn bộ 564 cặp.** Nguồn: [results/openvul_test/pair_protocol.json](results/openvul_test/pair_protocol.json).
 
+**Mốc độ dài trên cùng 564 cặp:** đối chứng `length_only` của 5e (chỉ có đặc trưng độ dài) đạt Net@t0 +2,1, Net@med +1,4, xếp hạng cặp thô 76,4 và khử độ dài 53,2 ([t1_report.md](../5e_qwen7b_tang1_probe/results/gd3_1_probe_qwen25_7b/t1_report.md)). Nó không đi qua LLM nên là mốc tham chiếu, không phải đối chứng cùng xử lý. Tên chỉ số theo [docs/BO_DO.md](../../../../docs/BO_DO.md).
+
 | Nhánh | flag_rate @t0 | P-C / P-V / P-B / P-R @t0 | Net @t0 [CI 95%] | Net @med [CI 95%] | rank_acc [CI 95%] |
 |---|---|---|---|---|---|
 | `plain` | 66.05 | 19.50 / 51.24 / 19.15 / 10.11 | **+9.40** [5.14; 13.83] | +4.43 [−0.36; 8.87] | 55.67 [52.39; 58.95] |

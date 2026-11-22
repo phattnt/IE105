@@ -42,7 +42,7 @@ Nguồn: đợt 1 – [e5_score.out.txt](e5_score.out.txt), [e7_score.out.txt](e
 | Chặng A, ngoài nhân Linux: ngữ cảnh thật so với ngữ cảnh giả | +11,1 [−6,7; +31,1] |
 | Chặng A, ngoài nhân Linux: ngữ cảnh giả so với không | +0,0 [−17,8; +20,0] |
 
-Ba dòng Chặng A lấy từ [changa_report.txt](changa_report.txt).
+Bốn dòng Chặng A lấy từ [changa_report.txt](changa_report.txt).
 
 ### Phân tích lại số liệu sẵn có (0 CU)
 

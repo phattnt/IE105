@@ -8,6 +8,7 @@ Quy ước của nhật ký này:
 - Số liệu lấy từ repo thì ghi đường dẫn file; số liệu lấy từ bài báo thì ghi nguồn trong các file `lit_*.md` cùng thư mục.
 - Phán đoán của người viết (Claude) được ghi rõ là phán đoán, tách khỏi số đo.
 - Giờ ghi theo giờ máy (SEAST).
+- (Thêm 22/11/2026 khi sắp xếp lại repo) Các mục bên dưới giữ nguyên văn lúc viết. Thư mục `research_2026-11/` nhắc trong đó nay là chính thư mục này; các file `lit_*.md` nay ở `docs/tai_lieu/`; Notion đã bỏ.
 
 Ticket Notion: **không tạo được** (workspace báo hết block miễn phí, lần thử 21/11 19:55). Nhật ký này thay cho ticket.
 

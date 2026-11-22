@@ -95,6 +95,7 @@ Trên đủ 50 cặp của tập thử, mốc sẵn có tốt nhất là OpenVul
 - **Hai file ghi token theo hai đơn vị.** [gd1_smoke50a_partial/scores/summary.json](results/gd1_smoke50a_partial/scores/summary.json) ghi trung bình 10525 token **mỗi hàm** (cộng 3 lượt); `partial_eval_vs_sft.json` ghi 3508,4 token **mỗi lượt**.
 - **Chỉ có trong tài liệu cũ, không có file kết quả:** chi phí CU, ngưỡng cổng GĐ 0 (ít nhất 280 cặp sạch), tốc độ ở lượt sanity, dòng log `SANITY_GATE_FAIL`, và lệnh gốc đã chạy GĐ 0 (không có preset `gd0_*`).
 - vLLM không cho kết quả giống hệt khi chạy lại, kể cả cùng seed (ghi trong docstring của [llm_audit.py](../../llm_audit.py)).
+- **Không có mốc độ dài cho các bảng 25 cặp và 396 cặp.** Chưa có file nào tính luật độ dài trên đúng các tập con này. Mốc trên cả 564 cặp (`length_only` của 5e: Net@med +1,4) nằm ở [t1_report.md](../5e_qwen7b_tang1_probe/results/gd3_1_probe_qwen25_7b/t1_report.md).
 
 ## Các lần chạy
 

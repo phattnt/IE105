@@ -42,6 +42,8 @@ Cách đọc chỉ số theo cặp (bản lỗi, bản đã vá):
 
 Nguồn mọi ô: [pair_protocol.json][pp-full]. Khoảng trong ngoặc là CI bootstrap 95%.
 
+**Mốc độ dài trên cùng 564 cặp:** đối chứng `length_only` của 5e (chỉ có đặc trưng độ dài) đạt Net@t0 +2,1, Net@med +1,4, xếp hạng cặp thô 76,4 và khử độ dài 53,2 ([t1_report.md](../5e_qwen7b_tang1_probe/results/gd3_1_probe_qwen25_7b/t1_report.md)). Nó không đi qua LLM nên là mốc tham chiếu, không phải đối chứng cùng xử lý. Tên chỉ số theo [docs/BO_DO.md](../../../../docs/BO_DO.md).
+
 | Nhánh | Báo lỗi @t0 | P-C / P-V / P-B / P-R @t0 | Net @t0 | Net @med | rank_acc |
 |---|---|---|---|---|---|
 | `plain` | 73.49 | 12.94 / 62.77 / 15.78 / 8.51 | +4.43 [0.71; 8.16] | +6.38 [1.95; 10.82] | 54.43 [50.89; 58.16] |

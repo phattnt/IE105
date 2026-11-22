@@ -17,7 +17,7 @@ C_OPENVUL = "5c_openvul_4b"
 D_PLAN_V2 = "5d_plan_v2_openvul_grpo"
 E_TIER1 = "5e_qwen7b_tang1_probe"
 F_TIER2 = "5f_qwen7b_tang2_lora"
-G_BLIND = "5g_cham_mu_llm_manh"
+G_BLIND = "5g_cham_mu_llm_manh"    # no rule on purpose: 5g keeps its scripts and outputs flat in its own folder
 SHARED = "_so_sanh_chung"          # tables that compare runs of several experiments
 UNSORTED = "_chua_phan_loai"
 

@@ -98,6 +98,8 @@ Lưu ý: quyết định dừng tay GĐ 1A còn dựa trên `flag_rate` 86,27% v
 
 ## Chạy lại từ đầu
 
+> `python` trong các lệnh dưới là bản Python 3.12 có đủ thư viện. Trong PowerShell gọi bằng đường dẫn đầy đủ; lệnh `python` trần trong shell là bản msys, thiếu thư viện ([AGENTS.md](../../../../AGENTS.md), mục 7).
+
 1. Tạo phiên CPU, chạy bước 1, kéo 4 file JSON về `results/gd0_audit/` (dùng `colabctl pull`), rồi `down --yes`.
 2. Chạy `python -m unittest test_llm_audit_v2 -v` sau mỗi lần sửa `llm_audit.py`.
 3. Tạo phiên GPU, `push` các file ở bảng "Dữ liệu vào", khởi động `vllm_openvul_grpo`, rồi `start gd1_smoke50a` (bỏ qua `gd1_smoke50` nếu không cần thử lại debate).

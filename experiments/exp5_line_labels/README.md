@@ -106,4 +106,4 @@ $py = 'C:\Users\kakushi\AppData\Local\Programs\Python\Python312\python.exe'
 python -m unittest discover -s experiments/exp5_line_labels -p "test_*.py"
 ```
 
-Chạy từ gốc repo. Hiện có 46 test; 2 test cần `torch` tự bỏ qua trên máy không có.
+Chạy từ gốc repo. Hiện có 54 test; 2 test cần `torch` tự bỏ qua trên máy không có. `test_paths.py` kiểm luật của `paths.py` và bố cục repo: mỗi run nằm đúng thư mục thử nghiệm, `_chua_phan_loai` rỗng, mỗi thử nghiệm đủ `README.md` + `PIPELINE.md`, liên kết trong tài liệu chính không hỏng.

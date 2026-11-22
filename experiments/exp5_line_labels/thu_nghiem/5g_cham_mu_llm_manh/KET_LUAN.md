@@ -1,5 +1,7 @@
 # Kết luận nghiên cứu 21–22/11/2026: có đột phá được ở mức hàm không, và bế tắc nằm ở đâu
 
+> **Đọc trước:** file này là bản chốt **trước Chặng A** và được giữ nguyên làm hồ sơ. Chặng A (chấm lại, chỉ cặp sau mốc) cho số khác ở ba chỗ: nhân Linux sau mốc +20,0 thay vì +6,7; chênh "trước / sau mốc" nằm trong khoảng +56 đến +69 thay vì +68,9; tác dụng của ngữ cảnh cùng file +6,7 đến +11,1 với khoảng tin cậy chứa 0 thay vì +31,1. Số hiện hành ở [README.md](README.md); bước tiếp theo và cổng ở [docs/DINH_HUONG.md](../../../../docs/DINH_HUONG.md).
+
 Tài liệu này tự đứng được. Chi tiết từng bước ở `NHAT_KY.md`; số liệu gốc ở các file `e*_out/`, `*.out.txt` cùng thư mục. Toàn bộ nghiên cứu tốn 0 CU Colab.
 
 ## 1. Trả lời ngắn

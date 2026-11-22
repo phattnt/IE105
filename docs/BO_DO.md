@@ -19,7 +19,7 @@ PrimeVul có một lối tắt lớn: **bản vá thường dài hơn bản lỗ
 |---|---|---|
 | Cặp test PrimeVul | 564 cặp (bản lỗi, bản vá) = 1.128 hàm | 357 cặp "changed" (bản vá sửa/xoá dòng), 207 cặp "add-only" (bản vá chỉ thêm dòng) |
 | Toàn tập test PrimeVul | 25.911 hàm, 695 hàm lỗi (2,68%) | mô hình lớn chỉ chấm mẫu có trọng số: 1.126 hàm trong cặp + 131 hàm lỗi lẻ + 2.000 hàm lành lấy mẫu (trọng số 12,327), khai báo ở `inputs/fulltest_manifest.json` |
-| 148 cặp sau mốc | 45 + 45 cặp nhân Linux (trước / sau 06/2026), 13 + 45 cặp dự án khác | `inputs/post_cutoff_148_pairs.jsonl`, xem [5g](../experiments/exp5_line_labels/thu_nghiem/5g_cham_mu_llm_manh/README.md) |
+| 148 cặp vá mới (hay gọi "148 cặp sau mốc") | nhân Linux: 45 cặp `e5_pre` + 45 cặp `e5_post`; dự án khác: 13 cặp `e7_pre` + 45 cặp `e7_post` | "pre / post" tính theo mốc kiến thức 06/2026 của **giám khảo ở 5g**: 58 cặp trước mốc (đối chứng), **90 cặp sau mốc**. File `inputs/post_cutoff_148_pairs.jsonl`, xem [5g](../experiments/exp5_line_labels/thu_nghiem/5g_cham_mu_llm_manh/README.md) và lớp 3 bên dưới |
 | SecVulEval test | 1.037 hàm có nhãn dòng | chỉ dùng cho định vị dòng ở [5a](../experiments/exp5_line_labels/thu_nghiem/5a_modernbert_dinh_vi_dong/README.md) |
 
 ## Lớp 1 – Chỉ số chuẩn của PrimeVul
@@ -53,13 +53,19 @@ Script: `pair_protocol.py` (cặp), `fulltest_metrics.py` và `fulltest_f1.py` (
 | **Seen / Unseen** | tách theo dự án có / không có trong train (455 / 109 cặp) | chênh lớn nghĩa là học thuộc dự án |
 | **Spearman với độ dài** | tương quan hạng giữa điểm và log số ký tự | trị tuyệt đối trên 0,25 là điểm dính độ dài |
 | **ROC khử độ dài, Strat20 ROC** | ROC toàn tập test sau khi khử độ dài, hoặc tính trong 20 tầng độ dài rồi lấy trung bình | cổng của dự án: ≥ 0,65 |
-| **Đối chứng `length_only`** | mô hình chỉ có đặc trưng độ dài | **luôn in cùng bảng**. Trên toàn tập test nó đạt ROC 0,8121 và VD-S 94,10% ([nguồn](../experiments/exp5_line_labels/thu_nghiem/5g_cham_mu_llm_manh/e4_fulltest_trivial.out.txt)) |
+| **Đối chứng `length_only`** (học trên cặp) | hồi quy chỉ có đặc trưng độ dài, huấn luyện trên cặp nên học "**ngắn hơn = lỗi**" | mốc cho mọi bảng **theo cặp**: Net@med +1,4, xếp hạng thô 76,4, PatchRemoves 20,0. Đem sang toàn tập test thì **ngược chiều**: ROC 0,1952, VD-S 100,00% ([t1_report.md](../experiments/exp5_line_labels/thu_nghiem/5e_qwen7b_tang1_probe/results/gd3_1_probe_qwen25_7b/t1_report.md)) |
+| **Đối chứng `chars`** (luật đếm ký tự) | xếp hàm theo số ký tự, "**dài hơn = lỗi**", không huấn luyện | mốc cho mọi bảng **toàn tập test**: ROC 0,8121, VD-S 94,10% ([e4](../experiments/exp5_line_labels/thu_nghiem/5g_cham_mu_llm_manh/e4_fulltest_trivial.out.txt)); F1 ở mức báo nhầm 0,5% là 9,5 ([fulltest_f1.md](../experiments/exp5_line_labels/thu_nghiem/_so_sanh_chung/results/fulltest_f1.md)) |
+
+**Độ dài đổi dấu giữa hai tập.** Trong cặp, bản vá dài hơn bản lỗi (86,97% cặp test) nên "ngắn hơn = lỗi". Trên toàn tập test, hàm lỗi dài hơn hàm lành (trung vị 2.398 so với 471 ký tự, nguồn e4) nên "dài hơn = lỗi". Vì vậy có **hai** đối chứng độ dài, mỗi cái cho một loại bảng; đừng lấy số của cái này đặt cạnh bảng của cái kia. Một mô hình có Spearman với độ dài âm thường đẹp ở cặp và xấu ở toàn tập, và ngược lại.
 
 Script: `pair_protocol.py`, `debias_length.py`, phần chấm trong `probe_llm_t1.py` và `train_lora_t2.py`.
 
 ## Lớp 3 – Sau mốc kiến thức
 
-LLM có thể đã thấy bản vá của một CVE cũ khi tiền huấn luyện. Để tách "đọc ra" khỏi "nhớ ra", chấm thêm trên các cặp được vá **sau** mốc kiến thức của mô hình, và so với nhóm trước mốc lấy từ cùng nguồn, cùng luật chọn. Báo Net@med và xếp hạng cho từng nhóm (`e5_pre`, `e5_post`, `e7_pre`, `e7_post`).
+LLM có thể đã thấy bản vá của một CVE cũ khi tiền huấn luyện. Để tách "đọc ra" khỏi "nhớ ra", chấm thêm trên các cặp được vá **sau** mốc kiến thức của mô hình, và so với nhóm trước mốc lấy từ cùng nguồn, cùng luật chọn. Báo Net@med và xếp hạng cho **từng nhóm** (`e5_pre`, `e5_post`, `e7_pre`, `e7_post`), không chỉ số gộp.
+
+- **Mốc là của từng mô hình.** Nhãn pre / post trong bộ 148 cặp tính theo mốc 06/2026 của giám khảo ở 5g. Bộ này gồm các bản vá từ 11/2024 đến 11/2026 (tiêu đề mục 5 của `t2_report.md` ở 5f). Mốc kiến thức của các mô hình nhỏ mà dự án dùng (Qwen2.5-Coder-7B, Qwen3.5-9B, OpenVul-Qwen3-4B) **chưa được ghi trong repo**; khi báo số của một mô hình trên bộ này, ghi mốc của mô hình đó kèm nguồn, hoặc ghi "chưa kiểm được".
+- **So cùng nhóm, cùng số cặp.** Số gộp `all_148` hay `all_post_90` của mô hình nhỏ không so được với số 45 cặp của giám khảo; so `e7_post` với `e7_post`, `e5_post` với `e5_post`.
 
 Script: `train_lora_t2.py --extra_pair_eval inputs/post_cutoff_148_pairs.jsonl`; với giám khảo LLM xem [5g/PIPELINE.md](../experiments/exp5_line_labels/thu_nghiem/5g_cham_mu_llm_manh/PIPELINE.md).
 

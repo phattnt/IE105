@@ -56,7 +56,7 @@ experiments/
 Quy tắc cứng:
 
 1. **Kết quả chỉ được ghi vào `thu_nghiem/<thử nghiệm>/results/<run>`.** Trong mã, luôn lấy đường dẫn qua `paths.run_dir(<tên run>)` hoặc `paths.run_path(...)`. Không viết cứng chuỗi `results/...`.
-2. **Mỗi thử nghiệm có đúng hai tài liệu:** `README.md` (câu hỏi, cách làm, kết quả, kết luận, hạn chế, danh sách run) và `PIPELINE.md` (sơ đồ, dữ liệu vào, các bước, kiểm chứng, cách chạy lại). Dùng đúng các đề mục của những thử nghiệm đã có.
+2. **Mỗi thử nghiệm có đúng hai tài liệu:** `README.md` (câu hỏi, cách làm, kết quả, kết luận, hạn chế, danh sách run) và `PIPELINE.md` (sơ đồ, dữ liệu vào, các bước, kiểm chứng, cách chạy lại). Dùng đúng các đề mục của những thử nghiệm đã có. Mẫu để chép: `5f_qwen7b_tang2_lora`. **Ngoại lệ đã có:** `5g_cham_mu_llm_manh` để script và kết quả ngay trong thư mục của nó (không có `results/`, không có luật trong `paths.py`) và giữ thêm `KET_LUAN.md`, `NHAT_KY.md` làm hồ sơ gốc. Thử nghiệm mới không làm theo kiểu này.
 3. **Không tạo file tài liệu rời** ở gốc repo hay gốc `exp5_line_labels` (kiểu `PLAN_*.md`, `REPORT_*.md`, `HANDOFF.md`). Kế hoạch và nhật ký của một thử nghiệm nằm trong thư mục của thử nghiệm đó.
 4. **`docs/lich_su/` là đóng băng.** Không sửa nội dung, không thêm file mới. Cần dẫn lại thì liên kết tới.
 5. **Mọi kết quả kiểm tra phải có file lưu trong repo.** Một con số chỉ nằm trong khung chat, trong thư mục tạm, hay trong log của một phiên AI thì coi như chưa có. Muốn dùng thì viết script tính lại và lưu đầu ra.
@@ -126,7 +126,7 @@ Công cụ duy nhất là `experiments/exp5_line_labels/colab/colabctl.py`; hư�
 
 ## 10. Mã nguồn và git
 
-- Chạy bộ test trước khi commit: `python -m unittest discover -s experiments/exp5_line_labels -p "test_*.py"` (hiện 46 test; 2 test cần `torch` sẽ tự bỏ qua trên máy không có).
+- Chạy bộ test trước khi commit: `python -m unittest discover -s experiments/exp5_line_labels -p "test_*.py"` (hiện 54 test; 2 test cần `torch` sẽ tự bỏ qua trên máy không có). `test_paths.py` kiểm luôn bố cục: run nằm đúng thư mục theo `paths.py`, không có gì trong `_chua_phan_loai`, mỗi thử nghiệm đủ README + PIPELINE, liên kết trong tài liệu chính không hỏng.
 - Script chấm điểm chỉ dùng thư viện chuẩn khi có thể, để chạy được trên máy cá nhân.
 - Làm việc trên nhánh, không commit thẳng vào `main`. Chỉ commit hoặc push khi người dùng yêu cầu.
 - Việc nào tốn CU, xoá dữ liệu, hay dừng một lượt đang chạy đều hỏi người dùng trước.
