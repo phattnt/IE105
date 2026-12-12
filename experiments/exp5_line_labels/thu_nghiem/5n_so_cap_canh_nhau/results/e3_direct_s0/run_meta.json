@@ -1,0 +1,21 @@
+{
+ "branch": "direct",
+ "model": "RedHatAI/Qwen3.8-27B-INT4",
+ "vllm": "0.35.0",
+ "prompts": 470,
+ "seed": 0,
+ "smoke_pairs": null,
+ "effort": null,
+ "think_budget": 2048,
+ "max_model_len": 16384,
+ "load_seconds": 47.6,
+ "gen_seconds_this_pass": 1145.0,
+ "prompts_this_pass": 470,
+ "valid_prob_share": 100.0,
+ "top1_tokens": [
+  "A",
+  "B"
+ ],
+ "seconds_per_prompt": 2.436,
+ "cu_per_100_prompts_L4": 0.1847
+}

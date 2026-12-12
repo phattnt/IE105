@@ -4,7 +4,7 @@
 # removing a cubic fit on log(chars) over all scored functions (pair_protocol.debias).
 # Differences between arms are paired bootstrap CIs over the same pairs (B resamples).
 # Subsets: all, changed (the vulnerable function has >= 1 flaw line), add_only (the fix only adds lines), length_matched (<5%).
-# usage: python compare_arms.py --primevul <dir> --line ../results/eval_pv1_best --llm ../results/llm_full_a100 --out <json>
+# usage: python compare_arms.py --primevul <dir> --line thu_nghiem/5a_modernbert_dinh_vi_dong/results/eval_pv1_best --llm thu_nghiem/5b_llm_audit_qwen35_9b/results/llm_full_a100 --out <json>
 import argparse, json, os
 import numpy as np
 from pair_protocol import load_jsonl, debias

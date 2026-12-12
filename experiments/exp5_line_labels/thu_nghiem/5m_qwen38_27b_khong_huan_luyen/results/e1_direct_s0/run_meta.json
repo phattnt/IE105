@@ -1,0 +1,30 @@
+{
+ "branch": "direct",
+ "model": "RedHatAI/Qwen3.8-27B-INT4",
+ "vllm": "0.35.0",
+ "functions": 586,
+ "smoke_pairs": null,
+ "sets": null,
+ "cot_sets": [
+  "main148"
+ ],
+ "seed": 0,
+ "think_budget": 2048,
+ "effort": null,
+ "lm_only": true,
+ "kv_cache_bytes": 2000000000.0,
+ "max_num_batched_tokens": 4096,
+ "max_num_seqs": 16,
+ "load_seconds": 49.2,
+ "gen_seconds_this_pass": 703.4,
+ "functions_this_pass": 586,
+ "valid_prob_share": 100.0,
+ "yes_missing": 0,
+ "no_missing": 0,
+ "top1_tokens": [
+  "NO",
+  "YES"
+ ],
+ "seconds_per_function": 1.2,
+ "cu_per_100_functions_L4": 0.091
+}

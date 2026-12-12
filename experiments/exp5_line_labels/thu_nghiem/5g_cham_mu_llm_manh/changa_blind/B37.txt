@@ -1,0 +1,1000 @@
+BATCH B37: 9 functions. IDs in order: D7835, D3464, D2349, D7738, D2975, D6394, D4394, D3057, D4059
+
+===== FUNCTION D7835 =====
+   1| ADAPT_CLASS_STRUCT *ReadAdaptedClass(TFile *fp) {
+   2|   int NumTempProtos = 0;
+   3|   int NumConfigs = 0;
+   4|   int i;
+   5|   ADAPT_CLASS_STRUCT *Class;
+   6| 
+   7|   // first read high level adapted class structure
+   8|   Class = new ADAPT_CLASS_STRUCT;
+   9|   fp->FRead(Class, sizeof(ADAPT_CLASS_STRUCT), 1);
+  10| 
+  11|   // then read in the definitions of the permanent protos and configs
+  12|   Class->PermProtos = NewBitVector(MAX_NUM_PROTOS);
+  13|   Class->PermConfigs = NewBitVector(MAX_NUM_CONFIGS);
+  14|   fp->FRead(Class->PermProtos, sizeof(uint32_t), WordsInVectorOfSize(MAX_NUM_PROTOS));
+  15|   fp->FRead(Class->PermConfigs, sizeof(uint32_t), WordsInVectorOfSize(MAX_NUM_CONFIGS));
+  16| 
+  17|   // then read in the list of temporary protos
+  18|   fp->FRead(&NumTempProtos, sizeof(int), 1);
+  19|   if (NumTempProtos < 0 || NumTempProtos > MAX_NUM_PROTOS) {
+  20|     tprintf("Bad read of adapted class!\n");
+  21|     // Reset file-sourced pointers so the destructor does not delete them.
+  22|     for (i = 0; i < MAX_NUM_CONFIGS; i++) {
+  23|       Class->Config[i].Temp = nullptr;
+  24|     }
+  25|     delete Class;
+  26|     return nullptr;
+  27|   }
+  28|   Class->TempProtos = NIL_LIST;
+  29|   for (i = 0; i < NumTempProtos; i++) {
+  30|     auto TempProto = new TEMP_PROTO_STRUCT;
+  31|     fp->FRead(TempProto, sizeof(TEMP_PROTO_STRUCT), 1);
+  32|     Class->TempProtos = push_last(Class->TempProtos, TempProto);
+  33|   }
+  34| 
+  35|   // then read in the adapted configs
+  36|   fp->FRead(&NumConfigs, sizeof(int), 1);
+  37|   // NumConfigs is used as a loop bound that writes into the fixed-size
+  38|   // Config[] array, so reject a corrupt or malicious file instead of
+  39|   // writing out of bounds.
+  40|   if (NumConfigs < 0 || NumConfigs > MAX_NUM_CONFIGS) {
+  41|     tprintf("Bad read of adapted class!\n");
+  42|     // Reset file-sourced pointers so the destructor does not delete them.
+  43|     for (i = 0; i < MAX_NUM_CONFIGS; i++) {
+  44|       Class->Config[i].Temp = nullptr;
+  45|     }
+  46|     delete Class;
+  47|     return nullptr;
+  48|   }
+  49|   for (i = 0; i < NumConfigs; i++) {
+  50|     if (test_bit(Class->PermConfigs, i)) {
+  51|       Class->Config[i].Perm = ReadPermConfig(fp);
+  52|     } else {
+  53|       Class->Config[i].Temp = ReadTempConfig(fp);
+  54|     }
+  55|   }
+  56| 
+  57|   return (Class);
+  58| 
+  59| } /* ReadAdaptedClass */
+===== END OF D7835 =====
+
+===== FUNCTION D3464 =====
+   1| bool WeightMatrix::DeSerializeOld([[maybe_unused]] bool training,
+   2|                                   [[maybe_unused]] TFile *fp) {
+   3| #ifdef FAST_FLOAT
+   4|   // Not implemented.
+   5|   ASSERT_HOST(!"not implemented");
+   6|   return false;
+   7| #else
+   8|   if (int_mode_) {
+   9|     if (!wi_.DeSerialize(fp)) {
+  10|       return false;
+  11|     }
+  12|     std::vector<float> old_scales;
+  13|     if (!fp->DeSerialize(old_scales)) {
+  14|       return false;
+  15|     }
+  16|     scales_.reserve(old_scales.size());
+  17|     for (float old_scale : old_scales) {
+  18|       scales_.push_back(old_scale);
+  19|     }
+  20|   } else {
+  21|     GENERIC_2D_ARRAY<float> float_array;
+  22|     if (!float_array.DeSerialize(fp)) {
+  23|       return false;
+  24|     }
+  25|     FloatToDouble(float_array, wf_);
+  26|   }
+  27|   if (training) {
+  28|     InitBackward();
+  29|     GENERIC_2D_ARRAY<float> float_array;
+  30|     if (!float_array.DeSerialize(fp)) {
+  31|       return false;
+  32|     }
+  33|     FloatToDouble(float_array, updates_);
+  34|     // Errs was only used in int training, which is now dead.
+  35|     if (!float_array.DeSerialize(fp)) {
+  36|       return false;
+  37|     }
+  38|   }
+  39|   return true;
+  40| #endif
+  41| }
+===== END OF D3464 =====
+
+===== FUNCTION D2349 =====
+    1| static inline int do_receive(serviced_peer_t *sp)
+    2| {
+    3| 	int cnt, n, version;
+    4| 	char *dst;
+    5| 	AAAMessage *dmsg;
+    6| 
+    7| 	switch(sp->state) {
+    8| 		case Receiver_Waiting:
+    9| 			n = 1; /* wait for version */
+   10| 			dst = sp->buf;
+   11| 			break;
+   12| 
+   13| 		case Receiver_Header:
+   14| 			n = DIAMETER_HEADER_LEN
+   15| 				- sp->buf_len; /* waiting for rest of header */
+   16| 			dst = sp->buf + sp->buf_len;
+   17| 			break;
+   18| 
+   19| 		case Receiver_Rest_of_Message:
+   20| 			n = sp->length
+   21| 				- sp->msg_len; /* waiting for the rest of the message */
+   22| 			dst = sp->msg + sp->msg_len;
+   23| 			break;
+   24| 
+   25| 		default:
+   26| 			LM_ERR("[%.*s] Unknown state %d\n", sp->p ? sp->p->fqdn.len : 0,
+   27| 					sp->p ? sp->p->fqdn.s : 0, sp->state);
+   28| 			goto error_and_reset;
+   29| 	}
+   30| 
+   31| 	cnt = do_read(sp, dst, n);
+   32| 
+   33| 	if(cnt <= 0)
+   34| 		goto error_and_reset;
+   35| 
+   36| 	switch(sp->state) {
+   37| 		case Receiver_Waiting:
+   38| 			version = (unsigned char)(sp->buf[0]);
+   39| 			if(version != 1) {
+   40| 				LM_ERR("[%.*s] Received Unknown version [%d]\n",
+   41| 						sp->p ? sp->p->fqdn.len : 0, sp->p ? sp->p->fqdn.s : 0,
+   42| 						(unsigned char)sp->buf[0]);
+   43| 				goto error_and_reset;
+   44| 			} else {
+   45| 				sp->state = Receiver_Header;
+   46| 				sp->buf_len = 1;
+   47| 			}
+   48| 			break;
+   49| 
+   50| 		case Receiver_Header:
+   51| 			sp->buf_len += cnt;
+   52| 			if(sp->buf_len == DIAMETER_HEADER_LEN) {
+   53| 				sp->length = get_3bytes(sp->buf + 1);
+   54| 				if(sp->length < DIAMETER_HEADER_LEN) {
+   55| 					LM_ERR("[%.*s] Msg too short [%d] bytes\n",
+   56| 							sp->p ? sp->p->fqdn.len : 0,
+   57| 							sp->p ? sp->p->fqdn.s : 0, sp->length);
+   58| 					goto error_and_reset;
+   59| 				}
+   60| 				if(sp->length > DP_MAX_MSG_LENGTH) {
+   61| 					LM_ERR("[%.*s] Msg too big [%d] bytes\n",
+   62| 							sp->p ? sp->p->fqdn.len : 0,
+   63| 							sp->p ? sp->p->fqdn.s : 0, sp->length);
+   64| 					goto error_and_reset;
+   65| 				}
+   66| 				LM_DBG("receive_loop(): [%.*s] Recv Version %d Length %d\n",
+   67| 						sp->p ? sp->p->fqdn.len : 0, sp->p ? sp->p->fqdn.s : 0,
+   68| 						(unsigned char)(sp->buf[0]), sp->length);
+   69| 				sp->msg = shm_malloc(sp->length);
+   70| 				if(!sp->msg) {
+   71| 					LOG_NO_MEM("shm", sp->length);
+   72| 					goto error_and_reset;
+   73| 				}
+   74| 
+   75| 				memcpy(sp->msg, sp->buf, sp->buf_len);
+   76| 				sp->msg_len = sp->buf_len;
+   77| 				sp->state = Receiver_Rest_of_Message;
+   78| 			}
+   79| 			break;
+   80| 
+   81| 		case Receiver_Rest_of_Message:
+   82| 			sp->msg_len += cnt;
+   83| 			if(sp->msg_len == sp->length) {
+   84| 				dmsg = AAATranslateMessage(
+   85| 						(unsigned char *)sp->msg, (unsigned int)sp->msg_len, 1);
+   86| 				if(dmsg) {
+   87| 					sp->msg = 0;
+   88| 					receive_message(dmsg, sp);
+   89| 				} else {
+   90| 					shm_free(sp->msg);
+   91| 					sp->msg = 0;
+   92| 				}
+   93| 				sp->msg_len = 0;
+   94| 				sp->buf_len = 0;
+   95| 				sp->state = Receiver_Waiting;
+   96| 			}
+   97| 			break;
+   98| 
+   99| 		default:
+  100| 			LM_ERR("[%.*s] Unknown state %d\n", sp->p ? sp->p->fqdn.len : 0,
+  101| 					sp->p ? sp->p->fqdn.s : 0, sp->state);
+  102| 			goto error_and_reset;
+  103| 	}
+  104| 
+  105| 	if(sp->tls_conn) {
+  106| 		int pending_bytes = SSL_pending(sp->tls_conn);
+  107| 		if(pending_bytes > 0) {
+  108| 			// Read the pending data using SSL_read instead of waiting for select to reactivate
+  109| 			return 2;
+  110| 		} else if(pending_bytes == 0) {
+  111| 			return 1;
+  112| 		} else {
+  113| 			LM_ERR("Error in executing SSL_pending");
+  114| 			goto error_and_reset;
+  115| 		}
+  116| 	}
+  117| 	return 1;
+  118| error_and_reset:
+  119| 	if(sp->msg) {
+  120| 		shm_free(sp->msg);
+  121| 		sp->msg = 0;
+  122| 		sp->msg_len = 0;
+  123| 		sp->buf_len = 0;
+  124| 		sp->state = Receiver_Waiting;
+  125| 	}
+  126| 	return 0;
+  127| }
+===== END OF D2349 =====
+
+===== FUNCTION D7738 =====
+   1| static int FetchXLaw(WAV_TrackData *tdata, Uint8 *buffer, int buflen, const float *lut)
+   2| {
+   3|     int length = buflen;
+   4|     length = (int) SDL_ReadIO(tdata->io, buffer, (size_t)(length / 4));
+   5|     if (length % tdata->adata->framesize != 0) {
+   6|         length -= length % tdata->adata->framesize;
+   7|     }
+   8|     float *out = (float *) &buffer[(length - 1) * 4];
+   9|     for (int i = length - 1; i >= 0; i--) {
+  10|         out[i] = lut[buffer[i]];
+  11|     }
+  12|     return length * 4;
+  13| }
+===== END OF D7738 =====
+
+===== FUNCTION D2975 =====
+    1| static void ReadPSInfo(const ImageInfo *image_info,Image *image,PSInfo *ps_info,
+    2|   ExceptionInfo *exception)
+    3| {
+    4| #define BeginDocument  "BeginDocument:"
+    5| #define EndDocument  "EndDocument:"
+    6| #define PostscriptLevel  "PS-"
+    7| #define ImageData  "ImageData:"
+    8| #define DocumentProcessColors  "DocumentProcessColors:"
+    9| #define CMYKCustomColor  "CMYKCustomColor:"
+   10| #define CMYKProcessColor  "CMYKProcessColor:"
+   11| #define DocumentCustomColors  "DocumentCustomColors:"
+   12| #define SpotColor  "+ "
+   13| #define BoundingBox  "BoundingBox:"
+   14| #define DocumentMedia  "DocumentMedia:"
+   15| #define HiResBoundingBox  "HiResBoundingBox:"
+   16| #define PageBoundingBox  "PageBoundingBox:"
+   17| #define PageMedia  "PageMedia:"
+   18| #define ICCProfile "BeginICCProfile:"
+   19| #define PhotoshopProfile  "BeginPhotoshop:"
+   20| 
+   21|   char
+   22|     version[MagickPathExtent];
+   23| 
+   24|   int
+   25|     c;
+   26| 
+   27|   MagickBooleanType
+   28|     new_line,
+   29|     skip,
+   30|     spot_color;
+   31| 
+   32|   MagickByteBuffer
+   33|     buffer;
+   34| 
+   35|   char
+   36|     *p;
+   37| 
+   38|   ssize_t
+   39|     i;
+   40| 
+   41|   SegmentInfo
+   42|     bounds;
+   43| 
+   44|   size_t
+   45|     length;
+   46| 
+   47|   ssize_t
+   48|     count,
+   49|     priority;
+   50| 
+   51|   short int
+   52|     hex_digits[256];
+   53| 
+   54|   unsigned long
+   55|     spotcolor;
+   56| 
+   57|   (void) memset(&bounds,0,sizeof(bounds));
+   58|   (void) memset(ps_info,0,sizeof(*ps_info));
+   59|   ps_info->cmyk=image_info->colorspace == CMYKColorspace ? MagickTrue :
+   60|     MagickFalse;
+   61|   /*
+   62|     Initialize hex values.
+   63|   */
+   64|   (void) memset(hex_digits,0,sizeof(hex_digits));
+   65|   hex_digits[(int) '0']=0;
+   66|   hex_digits[(int) '1']=1;
+   67|   hex_digits[(int) '2']=2;
+   68|   hex_digits[(int) '3']=3;
+   69|   hex_digits[(int) '4']=4;
+   70|   hex_digits[(int) '5']=5;
+   71|   hex_digits[(int) '6']=6;
+   72|   hex_digits[(int) '7']=7;
+   73|   hex_digits[(int) '8']=8;
+   74|   hex_digits[(int) '9']=9;
+   75|   hex_digits[(int) 'a']=10;
+   76|   hex_digits[(int) 'b']=11;
+   77|   hex_digits[(int) 'c']=12;
+   78|   hex_digits[(int) 'd']=13;
+   79|   hex_digits[(int) 'e']=14;
+   80|   hex_digits[(int) 'f']=15;
+   81|   hex_digits[(int) 'A']=10;
+   82|   hex_digits[(int) 'B']=11;
+   83|   hex_digits[(int) 'C']=12;
+   84|   hex_digits[(int) 'D']=13;
+   85|   hex_digits[(int) 'E']=14;
+   86|   hex_digits[(int) 'F']=15;
+   87|   priority=0;
+   88|   *version='\0';
+   89|   spotcolor=0;
+   90|   skip=MagickFalse;
+   91|   new_line=MagickTrue;
+   92|   (void) memset(&buffer,0,sizeof(buffer));
+   93|   buffer.image=image;
+   94|   for (c=ReadMagickByteBuffer(&buffer); c != EOF; c=ReadMagickByteBuffer(&buffer))
+   95|   {
+   96|     switch(c)
+   97|     {
+   98|       case '<':
+   99|       {
+  100|         ReadGhostScriptXMPProfile(&buffer,&ps_info->xmp_profile,exception);
+  101|         continue;
+  102|       }
+  103|       case '\n':
+  104|       case '\r':
+  105|         new_line=MagickTrue;
+  106|         continue;
+  107|       case '%':
+  108|       {
+  109|         if (new_line == MagickFalse)
+  110|           continue;
+  111|         new_line=MagickFalse;
+  112|         c=ReadMagickByteBuffer(&buffer);
+  113|         if ((c == '%') || (c == '!'))
+  114|           break;
+  115|         if (c == 'B')
+  116|           {
+  117|             buffer.offset--;
+  118|             break;
+  119|           }
+  120|         continue;
+  121|       }
+  122|       default:
+  123|         continue;
+  124|     }
+  125|     /*
+  126|       Skip %%BeginDocument thru %%EndDocument.
+  127|     */
+  128|     if (CompareMagickByteBuffer(&buffer,BeginDocument,strlen(BeginDocument)) != MagickFalse)
+  129|       skip=MagickTrue;
+  130|     if (CompareMagickByteBuffer(&buffer,EndDocument,strlen(EndDocument)) != MagickFalse)
+  131|       skip=MagickFalse;
+  132|     if (skip != MagickFalse)
+  133|       continue;
+  134|     if ((*version == '\0') &&
+  135|         (CompareMagickByteBuffer(&buffer,PostscriptLevel,strlen(PostscriptLevel)) != MagickFalse))
+  136|       {
+  137|         i=0;
+  138|         for (c=ReadMagickByteBuffer(&buffer); c != EOF; c=ReadMagickByteBuffer(&buffer))
+  139|         {
+  140|           if ((c == '\r') || (c == '\n') ||
+  141|               ((i+1) == (ssize_t) sizeof(version)))
+  142|             {
+  143|               new_line=MagickTrue;
+  144|               break;
+  145|             }
+  146|           version[i++]=(char) c;
+  147|         }
+  148|         version[i]='\0';
+  149|       }
+  150|     if (CompareMagickByteBuffer(&buffer,ImageData,strlen(ImageData)) != MagickFalse)
+  151|       {
+  152|         p=GetMagickByteBufferDatum(&buffer);
+  153|         (void) MagickSscanf(p,ImageData " %lu %lu",&ps_info->columns,&ps_info->rows);
+  154|       }
+  155|     /*
+  156|       Is this a CMYK document?
+  157|     */
+  158|     length=strlen(DocumentProcessColors);
+  159|     if (CompareMagickByteBuffer(&buffer,DocumentProcessColors,length) != MagickFalse)
+  160|       {
+  161|         p=GetMagickByteBufferDatum(&buffer);
+  162|         if ((StringLocateSubstring(p,"Cyan") != (char *) NULL) ||
+  163|             (StringLocateSubstring(p,"Magenta") != (char *) NULL) ||
+  164|             (StringLocateSubstring(p,"Yellow") != (char *) NULL))
+  165|           ps_info->cmyk=MagickTrue;
+  166|       }
+  167|     if (CompareMagickByteBuffer(&buffer,CMYKCustomColor,strlen(CMYKCustomColor)) != MagickFalse)
+  168|       ps_info->cmyk=MagickTrue;
+  169|     if (CompareMagickByteBuffer(&buffer,CMYKProcessColor,strlen(CMYKProcessColor)) != MagickFalse)
+  170|       ps_info->cmyk=MagickTrue;
+  171|     spot_color=MagickFalse;
+  172|     length=strlen(DocumentCustomColors);
+  173|     if (CompareMagickByteBuffer(&buffer,DocumentCustomColors,length) != MagickFalse)
+  174|       {
+  175|         spot_color=MagickTrue;
+  176|         SkipMagickByteBuffer(&buffer,length+1);
+  177|       }
+  178|     if (spot_color == MagickFalse)
+  179|       {
+  180|         length=strlen(CMYKCustomColor);
+  181|         if (CompareMagickByteBuffer(&buffer,CMYKCustomColor,length) != MagickFalse)
+  182|           {
+  183|             spot_color=MagickTrue;
+  184|             SkipMagickByteBuffer(&buffer,length+1);
+  185|           }
+  186|       }
+  187|     if (spot_color == MagickFalse)
+  188|       {
+  189|         length=strlen(SpotColor);
+  190|         if (CompareMagickByteBuffer(&buffer,SpotColor,length) != MagickFalse)
+  191|           {
+  192|             spot_color=MagickTrue;
+  193|             SkipMagickByteBuffer(&buffer,length+1);
+  194|           }
+  195|       }
+  196|     if (spot_color != MagickFalse)
+  197|       {
+  198|         char
+  199|           name[MagickPathExtent],
+  200|           property[MagickPathExtent],
+  201|           *value;
+  202| 
+  203|         /*
+  204|           Note spot names.
+  205|         */
+  206|         (void) FormatLocaleString(property,MagickPathExtent,
+  207|           "pdf:SpotColor-%.17g",(double) spotcolor++);
+  208|         i=0;
+  209|         for (c=PeekMagickByteBuffer(&buffer); c != EOF; c=PeekMagickByteBuffer(&buffer))
+  210|         {
+  211|           if ((c == '\r') || (c == '\n') || ((i+1) == MagickPathExtent))
+  212|             {
+  213|               new_line=MagickTrue;
+  214|               break;
+  215|             }
+  216|           name[i++]=(char) ReadMagickByteBuffer(&buffer);
+  217|         }
+  218|         name[i]='\0';
+  219|         value=ConstantString(name);
+  220|         (void) StripMagickString(value);
+  221|         if (*value != '\0')
+  222|           (void) SetImageProperty(image,property,value,exception);
+  223|         value=DestroyString(value);
+  224|         continue;
+  225|       }
+  226|     if ((ps_info->icc_profile == (StringInfo *) NULL) &&
+  227|         (CompareMagickByteBuffer(&buffer,ICCProfile,strlen(ICCProfile)) != MagickFalse))
+  228|       {
+  229|         unsigned char
+  230|           *datum;
+  231| 
+  232|         /*
+  233|           Read ICC profile.
+  234|         */
+  235|         if (SkipMagickByteBufferUntilNewline(&buffer) != MagickFalse)
+  236|           {
+  237|             ps_info->icc_profile=AcquireProfileStringInfo("icc",
+  238|               MagickPathExtent,exception);
+  239|             if (ps_info->icc_profile != (StringInfo*) NULL)
+  240|               {
+  241|                 datum=GetStringInfoDatum(ps_info->icc_profile);
+  242|                 for (i=0; (c=ProfileInteger(&buffer,hex_digits)) != EOF; i++)
+  243|                 {
+  244|                   if (i >= (ssize_t) GetStringInfoLength(ps_info->icc_profile))
+  245|                     {
+  246|                       SetStringInfoLength(ps_info->icc_profile,(size_t) i << 1);
+  247|                       datum=GetStringInfoDatum(ps_info->icc_profile);
+  248|                     }
+  249|                   datum[i]=(unsigned char) c;
+  250|                 }
+  251|                 SetStringInfoLength(ps_info->icc_profile,(size_t) i);
+  252|               }
+  253|           }
+  254|         continue;
+  255|       }
+  256|     if ((ps_info->photoshop_profile == (StringInfo *) NULL) &&
+  257|         (CompareMagickByteBuffer(&buffer,PhotoshopProfile,strlen(PhotoshopProfile)) != MagickFalse))
+  258|       {
+  259|         unsigned long
+  260|           extent;
+  261| 
+  262|         unsigned char
+  263|           *q;
+  264| 
+  265|         /*
+  266|           Read Photoshop profile.
+  267|         */
+  268|         p=GetMagickByteBufferDatum(&buffer);
+  269|         extent=0;
+  270|         count=(ssize_t) MagickSscanf(p,PhotoshopProfile " %lu",&extent);
+  271|         if ((count != 1) || (extent == 0))
+  272|           continue;
+  273|         if ((MagickSizeType) extent > GetBlobSize(image))
+  274|           continue;
+  275|         length=(size_t) extent;
+  276|         if (SkipMagickByteBufferUntilNewline(&buffer) != MagickFalse)
+  277|           {
+  278|             ps_info->photoshop_profile=AcquireProfileStringInfo("8bim",
+  279|               length+1U,exception);
+  280|             if (ps_info->icc_profile != (StringInfo*) NULL)
+  281|               {
+  282|                 q=GetStringInfoDatum(ps_info->photoshop_profile);
+  283|                 while (extent > 0)
+  284|                 {
+  285|                   c=ProfileInteger(&buffer,hex_digits);
+  286|                   if (c == EOF)
+  287|                     break;
+  288|                   *q++=(unsigned char) c;
+  289|                   extent-=MagickMin(extent,1);
+  290|                 }
+  291|                 SetStringInfoLength(ps_info->photoshop_profile,length);
+  292|               }
+  293|           }
+  294|         continue;
+  295|       }
+  296|     if (image_info->page != (char *) NULL)
+  297|       continue;
+  298|     /*
+  299|       Note region defined by bounding box.
+  300|     */
+  301|     count=0;
+  302|     i=0;
+  303|     if (CompareMagickByteBuffer(&buffer,BoundingBox,strlen(BoundingBox)) != MagickFalse)
+  304|       {
+  305|         p=GetMagickByteBufferDatum(&buffer);
+  306|         count=(ssize_t) MagickSscanf(p,BoundingBox " %lf %lf %lf %lf",
+  307|           &bounds.x1,&bounds.y1,&bounds.x2,&bounds.y2);
+  308|         i=2;
+  309|       }
+  310|     if (CompareMagickByteBuffer(&buffer,DocumentMedia,strlen(DocumentMedia)) != MagickFalse)
+  311|       {
+  312|         p=GetMagickByteBufferDatum(&buffer);
+  313|         count=(ssize_t) MagickSscanf(p,DocumentMedia " %lf %lf %lf %lf",
+  314|           &bounds.x1,&bounds.y1,&bounds.x2,&bounds.y2);
+  315|         i=1;
+  316|       }
+  317|     if (CompareMagickByteBuffer(&buffer,HiResBoundingBox,strlen(HiResBoundingBox)) != MagickFalse)
+  318|       {
+  319|         p=GetMagickByteBufferDatum(&buffer);
+  320|         count=(ssize_t) MagickSscanf(p,HiResBoundingBox " %lf %lf %lf %lf",
+  321|           &bounds.x1,&bounds.y1,&bounds.x2,&bounds.y2);
+  322|         i=3;
+  323|       }
+  324|     if (CompareMagickByteBuffer(&buffer,PageBoundingBox,strlen(PageBoundingBox)) != MagickFalse)
+  325|       {
+  326|         p=GetMagickByteBufferDatum(&buffer);
+  327|         count=(ssize_t) MagickSscanf(p,PageBoundingBox " %lf %lf %lf %lf",
+  328|           &bounds.x1,&bounds.y1,&bounds.x2,&bounds.y2);
+  329|         i=1;
+  330|       }
+  331|     if (CompareMagickByteBuffer(&buffer,PageMedia,strlen(PageMedia)) != MagickFalse)
+  332|       {
+  333|         p=GetMagickByteBufferDatum(&buffer);
+  334|         count=(ssize_t) MagickSscanf(p,PageMedia " %lf %lf %lf %lf",
+  335|           &bounds.x1,&bounds.y1,&bounds.x2,&bounds.y2);
+  336|         i=1;
+  337|       }
+  338|     if ((count != 4) || (i < (ssize_t) priority))
+  339|       continue;
+  340|     if ((fabs(bounds.x2-bounds.x1) <= fabs(ps_info->bounds.x2-ps_info->bounds.x1)) ||
+  341|         (fabs(bounds.y2-bounds.y1) <= fabs(ps_info->bounds.y2-ps_info->bounds.y1)))
+  342|       if (i ==  (ssize_t) priority)
+  343|         continue;
+  344|     ps_info->bounds=bounds;
+  345|     priority=i;
+  346|   }
+  347|   if (version[0] != '\0')
+  348|     (void) SetImageProperty(image,"ps:Level",version,exception);
+  349| }
+===== END OF D2975 =====
+
+===== FUNCTION D6394 =====
+    1| static int qc_info_fill_table(THD *thd, TABLE_LIST *tables,
+    2|                                               COND *cond)
+    3| {
+    4|   int status= 1;
+    5|   CHARSET_INFO *scs= system_charset_info;
+    6|   TABLE *table= tables->table;
+    7|   HASH *queries = qc->get_queries();
+    8| 
+    9|   /* one must have PROCESS privilege to see others' queries */
+   10|   if (check_global_access(thd, PROCESS_ACL, true))
+   11|     return 0;
+   12| 
+   13|   if (qc->try_lock(thd))
+   14|     return 0; // QC is or is being disabled
+   15| 
+   16|   /* loop through all queries in the query cache */
+   17|   for (uint i= 0; i < queries->records; i++)
+   18|   {
+   19|     const uchar *query_cache_block_raw;
+   20|     Query_cache_block* query_cache_block;
+   21|     Query_cache_query* query_cache_query;
+   22|     Query_cache_query_flags flags;
+   23|     uint result_blocks_count;
+   24|     ulonglong result_blocks_size;
+   25|     ulonglong result_blocks_size_used;
+   26|     Query_cache_block *first_result_block;
+   27|     Query_cache_block *result_block;
+   28|     const char *statement_text;
+   29|     size_t statement_text_length;
+   30|     size_t flags_length;
+   31|     const char *key, *db;
+   32|     size_t key_length, db_length;
+   33|     LEX_CSTRING sql_mode_str;
+   34|     const String *tz;
+   35|     CHARSET_INFO *cs_client;
+   36|     CHARSET_INFO *cs_result;
+   37|     CHARSET_INFO *collation;
+   38| 
+   39|     query_cache_block_raw = my_hash_element(queries, i);
+   40|     query_cache_block = (Query_cache_block*)query_cache_block_raw;
+   41|     if (unlikely(!query_cache_block ||
+   42|                  query_cache_block->type != Query_cache_block::QUERY))
+   43|       continue;
+   44| 
+   45|     query_cache_query = query_cache_block->query();
+   46| 
+   47|     /* Get the actual SQL statement for this query cache query */
+   48|     statement_text = (const char*)query_cache_query->query();
+   49|     statement_text_length = strlen(statement_text);
+   50|     /* We truncate SQL statements up to MAX_STATEMENT_TEXT_LENGTH in our I_S table */
+   51|     table->field[COLUMN_STATEMENT_TEXT]->store((char*)statement_text,
+   52|            MY_MIN(statement_text_length, MAX_STATEMENT_TEXT_LENGTH), scs);
+   53| 
+   54|     /* get the entire key that identifies this query cache query */
+   55|     key = (const char*)query_cache_query_get_key(query_cache_block_raw,
+   56|                                                  &key_length, 0);
+   57|     /* get and store the flags */
+   58|     flags_length= key_length - QUERY_CACHE_FLAGS_SIZE;
+   59|     memcpy(&flags, key+flags_length, QUERY_CACHE_FLAGS_SIZE);
+   60|     table->field[COLUMN_LIMIT]->store(flags.limit, 0);
+   61|     table->field[COLUMN_MAX_SORT_LENGTH]->store(flags.max_sort_length, 0);
+   62|     table->field[COLUMN_GROUP_CONCAT_MAX_LENGTH]->store(flags.group_concat_max_len, 0);
+   63| 
+   64|     cs_client= get_charset(flags.character_set_client_num, MYF(MY_WME));
+   65|     if (likely(cs_client))
+   66|       table->field[COLUMN_CHARACTER_SET_CLIENT]->
+   67|         store(&cs_client->cs_name, scs);
+   68|     else
+   69|       table->field[COLUMN_CHARACTER_SET_CLIENT]->
+   70|         store(STRING_WITH_LEN(unknown), scs);
+   71| 
+   72|     cs_result= get_charset(flags.character_set_results_num, MYF(MY_WME));
+   73|     if (likely(cs_result))
+   74|       table->field[COLUMN_CHARACTER_SET_RESULT]->store(&cs_result->cs_name, scs);
+   75|     else
+   76|       table->field[COLUMN_CHARACTER_SET_RESULT]->
+   77|         store(STRING_WITH_LEN(unknown), scs);
+   78| 
+   79|     collation= get_charset(flags.collation_connection_num, MYF(MY_WME));
+   80|     if (likely(collation))
+   81|       table->field[COLUMN_COLLATION]-> store(&collation->coll_name, scs);
+   82|     else
+   83|       table->field[COLUMN_COLLATION]-> store(STRING_WITH_LEN(unknown), scs);
+   84| 
+   85|     tz= flags.time_zone->get_name();
+   86|     if (likely(tz))
+   87|       table->field[COLUMN_TIMEZONE]->store(tz->ptr(), tz->length(), scs);
+   88|     else
+   89|       table->field[COLUMN_TIMEZONE]-> store(STRING_WITH_LEN(unknown), scs);
+   90|     table->field[COLUMN_DEFAULT_WEEK_FORMAT]->store(flags.default_week_format, 0);
+   91|     table->field[COLUMN_DIV_PRECISION_INCREMENT]->store(flags.div_precision_increment, 0);
+   92| 
+   93|     sql_mode_string_representation(thd, flags.sql_mode, &sql_mode_str);
+   94|     table->field[COLUMN_SQL_MODE]->store(sql_mode_str.str, sql_mode_str.length, scs);
+   95| 
+   96|     table->field[COLUMN_LC_TIME_NAMES]->store(flags.lc_time_names->name,strlen(flags.lc_time_names->name), scs);
+   97| 
+   98|     table->field[COLUMN_CLIENT_LONG_FLAG]->store(flags.client_long_flag, 0);
+   99|     table->field[COLUMN_CLIENT_PROTOCOL_41]->store(flags.client_protocol_41, 0);
+  100|     table->field[COLUMN_CLIENT_EXTENDED_METADATA]->
+  101|       store(flags.client_extended_metadata, 0);
+  102|     table->field[COLUMN_PROTOCOL_TYPE]->store(flags.protocol_type, 0);
+  103|     table->field[COLUMN_MORE_RESULTS_EXISTS]->store(flags.more_results_exists, 0);
+  104|     table->field[COLUMN_IN_TRANS]->store(flags.in_trans, 0);
+  105|     table->field[COLUMN_AUTOCOMMIT]->store(flags.autocommit, 0);
+  106|     table->field[COLUMN_PKT_NR]->store(flags.pkt_nr, 0);
+  107|     table->field[COLUMN_HITS]->store(query_cache_query->hits(), 0);
+  108| 
+  109|     /* The database against which the statement is executed is part of the
+  110|        query cache query key
+  111|      */
+  112|     compile_time_assert(QUERY_CACHE_DB_LENGTH_SIZE == 2); 
+  113|     db= key + statement_text_length + 1 + QUERY_CACHE_DB_LENGTH_SIZE;
+  114|     db_length= uint2korr(db - QUERY_CACHE_DB_LENGTH_SIZE);
+  115| 
+  116|     table->field[COLUMN_STATEMENT_SCHEMA]->store(db, db_length, scs);
+  117| 
+  118|     /* If we have result blocks, process them */
+  119|     first_result_block= query_cache_query->result();
+  120|     if(query_cache_query->is_results_ready() &&
+  121|        first_result_block)
+  122|     {
+  123|       /* initialize so we can loop over the result blocks*/
+  124|       result_block= first_result_block;
+  125|       result_blocks_count = 1;
+  126|       result_blocks_size = result_block->length;
+  127|       result_blocks_size_used = result_block->used;
+  128| 
+  129|       /* loop over the result blocks*/
+  130|       while((result_block= result_block->next)!=first_result_block)
+  131|       {
+  132|         /* calculate total number of result blocks */
+  133|         result_blocks_count++;
+  134|         /* calculate total size of result blocks */
+  135|         result_blocks_size += result_block->length;
+  136|         /* calculate total of used size of result blocks */
+  137|         result_blocks_size_used += result_block->used;
+  138|       }
+  139|     }
+  140|     else
+  141|     {
+  142|       result_blocks_count = 0;
+  143|       result_blocks_size = 0;
+  144|       result_blocks_size_used = 0;
+  145|     }
+  146|     table->field[COLUMN_RESULT_BLOCKS_COUNT]->store(result_blocks_count, 0);
+  147|     table->field[COLUMN_RESULT_BLOCKS_SIZE]->store(result_blocks_size, 0);
+  148|     table->field[COLUMN_RESULT_BLOCKS_SIZE_USED]->
+  149|       store(result_blocks_size_used, 0);
+  150| 
+  151|     if (schema_table_store_record(thd, table))
+  152|       goto cleanup;
+  153|   }
+  154|   status = 0;
+  155| 
+  156| cleanup:
+  157|   qc->unlock();
+  158|   return status;
+  159| }
+===== END OF D6394 =====
+
+===== FUNCTION D4394 =====
+   1| void
+   2| ipmgmt_handler(void *cookie, char *argp, size_t argsz, door_desc_t *dp,
+   3|     uint_t n_desc)
+   4| {
+   5| 	ipmgmt_door_info_t	*infop = NULL;
+   6| 	ipmgmt_retval_t		retval;
+   7| 	int			i;
+   8| 	uint_t			err;
+   9| 	ucred_t			*cred = NULL;
+  10| 
+  11| 	for (i = 0; i_ipmgmt_door_info_tbl[i].idi_cmd != 0; i++) {
+  12| 		if (i_ipmgmt_door_info_tbl[i].idi_cmd ==
+  13| 		    ((ipmgmt_arg_t *)(void *)argp)->ia_cmd) {
+  14| 			infop = &i_ipmgmt_door_info_tbl[i];
+  15| 			break;
+  16| 		}
+  17| 	}
+  18| 
+  19| 	if (infop == NULL) {
+  20| 		ipmgmt_log(LOG_ERR, "Invalid door command specified");
+  21| 		err = EINVAL;
+  22| 		goto fail;
+  23| 	}
+  24| 
+  25| 	/*
+  26| 	 * if not root, check for solaris.network.interface.config authorization
+  27| 	 */
+  28| 	if (infop->idi_set) {
+  29| 		uid_t		uid;
+  30| 		struct passwd	pwd;
+  31| 		char		buf[1024];
+  32| 
+  33| 		if (door_ucred(&cred) != 0) {
+  34| 			err = errno;
+  35| 			ipmgmt_log(LOG_ERR, "Could not get user credentials.");
+  36| 			goto fail;
+  37| 		}
+  38| 		uid = ucred_getruid(cred);
+  39| 		ucred_free(cred);
+  40| 		if ((int)uid < 0) {
+  41| 			err = errno;
+  42| 			ipmgmt_log(LOG_ERR, "Could not get user id.");
+  43| 			goto fail;
+  44| 		}
+  45| 
+  46| 		/*
+  47| 		 * Branded zones may have different auth, but root always
+  48| 		 * allowed.
+  49| 		 */
+  50| 		if (uid != 0) {
+  51| 			if (getpwuid_r(uid, &pwd, buf, sizeof (buf)) == NULL) {
+  52| 				err = errno;
+  53| 				ipmgmt_log(LOG_ERR,
+  54| 				    "Could not get password entry.");
+  55| 				goto fail;
+  56| 			}
+  57| 			if (chkauthattr(NETWORK_INTERFACE_CONFIG_AUTH,
+  58| 			    pwd.pw_name) != 1) {
+  59| 				err = EPERM;
+  60| 				ipmgmt_log(LOG_ERR,
+  61| 				    "Not authorized for operation.");
+  62| 				goto fail;
+  63| 			}
+  64| 		}
+  65| 	}
+  66| 
+  67| 	/* individual handlers take care of calling door_return */
+  68| 	infop->idi_handler((void *)argp);
+  69| 	return;
+  70| fail:
+  71| 	ucred_free(cred);
+  72| 	retval.ir_err = err;
+  73| 	(void) door_return((char *)&retval, sizeof (retval), NULL, 0);
+  74| }
+===== END OF D4394 =====
+
+===== FUNCTION D3057 =====
+   1| void Lz4Decoder::decompress() {
+   2|     // The message is never on buffer boundaries.
+   3|     if (m_decompressed.size() - m_decompressed_pos < m_decompressed_size) {
+   4|         m_decompressed_pos = 0;
+   5|     }
+   6| 
+   7|     int res = LZ4_decompress_safe_continue(
+   8|         m_decoder.get(),
+   9|         reinterpret_cast<char *>(m_compressed.data()),
+  10|         reinterpret_cast<char *>(m_decompressed.data()) + m_decompressed_pos,
+  11|         m_compressed_size,
+  12|         m_decompressed_size
+  13|     );
+  14| 
+  15|     if (res < 0) {
+  16|         throw std::runtime_error("LZ4 Decoder: decompression failed");
+  17|     }
+  18| 
+  19|     if (static_cast<size_t>(res) != m_decompressed_size) {
+  20|         // this shouldn't happen, but it is not error
+  21|         m_decompressed_size = res;
+  22|     }
+  23| 
+  24|     // Copy the decompressed data into the decode buffer
+  25|     m_decoded.read_from(
+  26|         m_decompressed.data(),
+  27|         m_decompressed.size(),
+  28|         m_decompressed_size,
+  29|         m_decompressed_pos
+  30|     );
+  31| 
+  32|     m_decompressed_pos += m_decompressed_size;
+  33|     if (m_decompressed_pos >= m_decompressed.size()) {
+  34|         m_decompressed_pos -= m_decompressed.size();
+  35|     }
+  36| 
+  37|     m_compressed.clear();
+  38|     m_compressed_size = 0;
+  39| }
+===== END OF D3057 =====
+
+===== FUNCTION D4059 =====
+    1| static void gf_rtp_parse_ttxt(GF_RTPDepacketizer *rtp, GF_RTPHeader *hdr, u8 *payload, u32 size)
+    2| {
+    3| 	Bool is_utf_16;
+    4| 	u32 type, ttu_len, duration, ts, sidx, txt_size;
+    5| 	u32 nb_frag, cur_frag;
+    6| 	u64 pay_start;
+    7| 	GF_BitStream *bs;
+    8| 
+    9| 	ts = hdr->TimeStamp;
+   10| 
+   11| 	bs = gf_bs_new(payload, size, GF_BITSTREAM_READ);
+   12| 	while (gf_bs_available(bs)) {
+   13| 		pay_start = gf_bs_get_position(bs);
+   14| 		is_utf_16 = (Bool)gf_bs_read_int(bs, 1);
+   15| 		gf_bs_read_int(bs, 4);
+   16| 		type = gf_bs_read_int(bs, 3);
+   17| 		ttu_len = gf_bs_read_u16(bs);
+   18| 		if (ttu_len<2) break;
+   19| 
+   20| 		if (type==1) {
+   21| 			/*flush any existing packet*/
+   22| 			gf_rtp_ttxt_flush(rtp, (u32) rtp->sl_hdr.compositionTimeStamp);
+   23| 
+   24| 			/*bad ttu(1)*/
+   25| 			if (ttu_len<8) break;
+   26| 			rtp->sl_hdr.compositionTimeStamp = ts;
+   27| 			rtp->sl_hdr.compositionTimeStampFlag = 1;
+   28| 			rtp->sl_hdr.accessUnitStartFlag = 1;
+   29| 			rtp->sl_hdr.accessUnitEndFlag = 1;
+   30| 			rtp->sl_hdr.randomAccessPointFlag = 1;
+   31| 			gf_bs_read_u8(bs);
+   32| 			rtp->sl_hdr.au_duration = gf_bs_read_u24(bs);
+   33| 			rtp->on_sl_packet(rtp->udta, payload + pay_start, ttu_len + 1, &rtp->sl_hdr, GF_OK);
+   34| 			gf_bs_skip_bytes(bs, ttu_len - 6);
+   35| 			ts += rtp->sl_hdr.au_duration;
+   36| 		}
+   37| 		/*text segment*/
+   38| 		else if (type==2) {
+   39| 			/*TS changed, flush packet*/
+   40| 			if (rtp->sl_hdr.compositionTimeStamp < ts) {
+   41| 				gf_rtp_ttxt_flush(rtp, (u32) rtp->sl_hdr.compositionTimeStamp);
+   42| 			}
+   43| 			if (ttu_len<9) break;
+   44| 			rtp->sl_hdr.compositionTimeStamp = ts;
+   45| 			rtp->sl_hdr.idleFlag = is_utf_16;
+   46| 			nb_frag = gf_bs_read_int(bs, 4);
+   47| 			cur_frag = gf_bs_read_int(bs, 4);
+   48| 			duration = gf_bs_read_u24(bs);
+   49| 			sidx = gf_bs_read_u8(bs);
+   50| 			gf_bs_read_u16(bs);/*complete text sample size, ignored*/
+   51| 			txt_size = size - 10;
+   52| 
+   53| 			/*init - 3GPP/MPEG-4 splitting is IMHO stupid:
+   54| 				- nb frag & cur frags are not needed: rtp reordering insures packet are in order, and
+   55| 			!!!we assume fragments are sent in order!!!
+   56| 				- any other TTU suffices to indicate end of text string (modifiers or != RTP TS)
+   57| 				- replacing these 8bits field with a 16 bit absolute character offset would add error recovery
+   58| 			*/
+   59| 			if (!rtp->nb_txt_frag) {
+   60| 				rtp->nb_txt_frag = nb_frag;
+   61| 				rtp->cur_txt_frag = 0;
+   62| 				rtp->sidx = sidx;
+   63| 			}
+   64| 			/*flush prev if any mismatch*/
+   65| 			if ((nb_frag != rtp->nb_txt_frag) || (rtp->cur_txt_frag > cur_frag)) {
+   66| 				gf_rtp_ttxt_flush(rtp, (u32) rtp->sl_hdr.compositionTimeStamp);
+   67| 				rtp->nb_txt_frag = nb_frag;
+   68| 				rtp->sidx = sidx;
+   69| 			}
+   70| 			if (!rtp->inter_bs) rtp->inter_bs = gf_bs_new(NULL, 0, GF_BITSTREAM_WRITE);
+   71| 
+   72| 			/*we don't reorder - RTP reordering is done at lower level, if this is out of order too bad*/
+   73| 			rtp->cur_txt_frag = cur_frag;
+   74| 			gf_bs_write_data(rtp->inter_bs, payload+10, txt_size);
+   75| 			gf_bs_skip_bytes(bs, txt_size);
+   76| 
+   77| 			rtp->sl_hdr.au_duration = duration;
+   78| 			/*done*/
+   79| 			if (hdr->Marker) {
+   80| 				gf_assert(gf_bs_get_position(rtp->inter_bs) < 1<<7);
+   81| 				rtp->txt_len = (u8) gf_bs_get_position(rtp->inter_bs);
+   82| 				gf_rtp_ttxt_flush(rtp, ts);
+   83| 			}
+   84| 		} else if ((type==3) || (type==4)) {
+   85| 			if (!rtp->inter_bs) rtp->inter_bs = gf_bs_new(NULL, 0, GF_BITSTREAM_WRITE);
+   86| 			/*first modifier, store effective written text*/
+   87| 			if (type==3) {
+   88| 				gf_assert(gf_bs_get_position(rtp->inter_bs) < 1<<7);
+   89| 				rtp->txt_len = (u8) gf_bs_get_position(rtp->inter_bs);
+   90| 			}
+   91| 			if (ttu_len<6) break;
+   92| 
+   93| 			nb_frag = gf_bs_read_int(bs, 4);
+   94| 			if (!rtp->nb_mod_frag) rtp->nb_mod_frag = nb_frag;
+   95| 			else if (rtp->nb_mod_frag != nb_frag) {
+   96| 				gf_rtp_ttxt_flush(rtp, (u32) rtp->sl_hdr.compositionTimeStamp);
+   97| 				rtp->nb_mod_frag = nb_frag;
+   98| 			}
+   99| 			gf_bs_read_int(bs, 4);  /*cur_frag, ignore*/
+  100| 			rtp->sl_hdr.au_duration = gf_bs_read_u24(bs);
+  101| 			gf_bs_write_data(rtp->inter_bs, payload+7, ttu_len-6);
+  102| 			gf_bs_skip_bytes(bs, ttu_len-6);
+  103| 
+  104| 			/*done*/
+  105| 			if (hdr->Marker) gf_rtp_ttxt_flush(rtp, ts);
+  106| 		}
+  107| 	}
+  108| 	gf_bs_del(bs);
+  109| }
+===== END OF D4059 =====
+
+END OF BATCH e7_post_code_B08

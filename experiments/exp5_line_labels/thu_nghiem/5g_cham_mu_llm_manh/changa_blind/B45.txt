@@ -1,0 +1,1915 @@
+BATCH B45: 9 functions. IDs in order: F6215, F5259, F8049, F7406, F3673, F4598, F8733, F1310, F7843
+
+===== FUNCTION F6215 =====
+   1| 
+   2| /*
+   3|   Include declarations.
+   4| 
+   5|   NOTE: Do not include if being compiled into the "test/script-token-test.c"
+   6|   module, for low level token testing.
+   7| */
+   8| #ifndef SCRIPT_TOKEN_TESTING
+   9| #  include "MagickWand/studio.h"
+  10| #  include "MagickWand/MagickWand.h"
+  11| #  include "MagickWand/script-token.h"
+  12| #  include "MagickCore/exception-private.h"
+  13| #  include "MagickCore/policy.h"
+  14| #  include "MagickCore/policy-private.h"
+  15| #  include "MagickCore/string-private.h"
+  16| #  include "MagickCore/utility-private.h"
+  17| #endif
+  18| 
+  19| /*
+  20| %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+  21| %                                                                             %
+  22| %                                                                             %
+  23| %                                                                             %
+  24| %   A c q u i r e S c r i p t T o k e n I n f o                               %
+  25| %                                                                             %
+  26| %                                                                             %
+  27| %                                                                             %
+  28| %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+  29| %
+  30| %  AcquireScriptTokenInfo() allocated, initializes and opens the given
+  31| %  file stream from which tokens are to be extracted.
+  32| %
+  33| %  The format of the AcquireScriptTokenInfo method is:
+  34| %
+  35| %     ScriptTokenInfo *AcquireScriptTokenInfo(char *filename)
+  36| %
+  37| %  A description of each parameter follows:
+  38| %
+  39| %    o filename   the filename to open  ("-" means stdin)
+  40| %
+  41| */
+  42| WandExport ScriptTokenInfo *AcquireScriptTokenInfo(const char *filename)
+  43| {
+  44|   ScriptTokenInfo
+  45|     *token_info;
+  46| 
+  47|   if (IsPathAuthorized(ReadPolicyRights,filename) == MagickFalse)
+  48|     return((ScriptTokenInfo *) NULL);
+  49|   token_info=(ScriptTokenInfo *) AcquireMagickMemory(sizeof(*token_info));
+  50|   if (token_info == (ScriptTokenInfo *) NULL)
+  51|     return(token_info);
+  52|   (void) memset(token_info,0,sizeof(*token_info));
+  53| 
+  54|   token_info->opened=MagickFalse;
+  55|   if ( LocaleCompare(filename,"-") == 0 ) {
+  56|     token_info->stream=stdin;
+  57|     token_info->opened=MagickFalse;
+  58|   }
+  59|   else if (LocaleNCompare(filename,"fd:",3) == 0 ) {
+  60|     token_info->stream=fdopen(StringToLong(filename+3),"r");
+  61|     token_info->opened=MagickFalse;
+  62|   }
+  63|   else {
+  64|     token_info->stream=fopen_utf8(filename, "r");
+  65|   }
+  66|   if ( token_info->stream != (FILE *) NULL )
+  67|     token_info->opened=MagickTrue;
+  68|   else
+  69|     {
+  70|       token_info=(ScriptTokenInfo *) RelinquishMagickMemory(token_info);
+  71|       return(token_info);
+  72|     }
+  73| 
+  74|   token_info->curr_line=1;
+  75|   token_info->length=INITAL_TOKEN_LENGTH;
+  76|   token_info->token=(char *) AcquireQuantumMemory(1,token_info->length);
+  77| 
+  78|   token_info->status=(token_info->token != (char *) NULL)
+  79|                       ? TokenStatusOK : TokenStatusMemoryFailed;
+  80|   token_info->signature=MagickWandSignature;
+  81| 
+  82|   return token_info;
+  83| }
+===== END OF F6215 =====
+===== CONTEXT FOR F6215 (other code from the same source file; reference only, no verdict on it) =====
+/* no related code was found in the same file */
+===== END OF CONTEXT FOR F6215 =====
+
+===== FUNCTION F5259 =====
+   1| static int pcx_rle_decode(GetByteContext *gb,
+   2|                            uint8_t *dst,
+   3|                            unsigned int bytes_per_scanline,
+   4|                            int compressed)
+   5| {
+   6|     unsigned int i = 0;
+   7|     unsigned char run, value;
+   8| 
+   9|     if (bytestream2_get_bytes_left(gb) < 1)
+  10|         return AVERROR_INVALIDDATA;
+  11| 
+  12|     if (compressed) {
+  13|         while (i < bytes_per_scanline && bytestream2_get_bytes_left(gb)>0) {
+  14|             run   = 1;
+  15|             value = bytestream2_get_byte(gb);
+  16|             if (value >= 0xc0 && bytestream2_get_bytes_left(gb)>0) {
+  17|                 run   = value & 0x3f;
+  18|                 value = bytestream2_get_byte(gb);
+  19|             }
+  20|             while (i < bytes_per_scanline && run--)
+  21|                 dst[i++] = value;
+  22|         }
+  23|     } else {
+  24|         bytestream2_get_buffer(gb, dst, bytes_per_scanline);
+  25|     }
+  26|     return 0;
+  27| }
+===== END OF F5259 =====
+===== CONTEXT FOR F5259 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function rtmp_read_video_frame() (it references the target function) ---- */
+switch_status_t rtmp_read_video_frame(switch_core_session_t *session, switch_frame_t **frame, switch_io_flag_t flags, int stream_id)
+{
+	switch_channel_t *channel = NULL;
+	rtmp_private_t *tech_pvt = NULL;
+	uint16_t len;
+
+	channel = switch_core_session_get_channel(session);
+	assert(channel != NULL);
+
+	tech_pvt = switch_core_session_get_private(session);
+	assert(tech_pvt != NULL);
+
+	if (tech_pvt->rtmp_session->state >= RS_DESTROY) {
+		return SWITCH_STATUS_FALSE;
+	}
+
+	if (switch_test_flag(tech_pvt, TFLAG_DETACHED)) {
+		switch_yield(20000);
+		goto cng;
+	}
+
+	tech_pvt->video_read_frame.flags = SFF_RAW_RTP;
+	tech_pvt->video_read_frame.codec = &tech_pvt->video_read_codec;
+
+	if (amf0_array_size(tech_pvt->video_read_helper.nal_list) > 0) {
+		goto wr_frame;
+	}
+
+	if (switch_buffer_inuse(tech_pvt->video_readbuf) < 2) {
+		switch_yield(20000);
+		switch_cond_next();
+	}
+
+	if (switch_buffer_inuse(tech_pvt->video_readbuf) < 2) {
+		switch_yield(20000);
+		goto cng;
+	} else {
+		switch_mutex_lock(tech_pvt->video_readbuf_mutex);
+		switch_buffer_peek(tech_pvt->video_readbuf, &len, 2);
+		if (switch_buffer_inuse(tech_pvt->video_readbuf) >= len) {
+			if (len == 0) {
+				switch_mutex_unlock(tech_pvt->video_readbuf_mutex);
+				switch_yield(20000);
+				goto cng;
+			} else {
+				const void *data = NULL;
+				switch_buffer_toss(tech_pvt->video_readbuf, 2);
+				switch_buffer_read(tech_pvt->video_readbuf, &tech_pvt->video_read_ts, 4);
+				tech_pvt->video_read_ts *= 90;
+				switch_buffer_peek_zerocopy(tech_pvt->video_readbuf, &data);
+				rtmp_rtmp2rtpH264(&tech_pvt->video_read_helper, (uint8_t *)data, len);
+				switch_buffer_toss(tech_pvt->video_readbuf, len);
+
+				if (amf0_array_size(tech_pvt->video_read_helper.nal_list) == 0) {
+					switch_mutex_unlock(tech_pvt->video_readbuf_mutex);
+					switch_yield(20000);
+					goto cng;
+				}
+			}
+		}
+	/* ... rest of this item omitted for length ... */
+
+===== END OF CONTEXT FOR F5259 =====
+
+===== FUNCTION F8049 =====
+    1| OFCondition DJCodecEncoder::encodeTrueLossless(
+    2|   const DcmRepresentationParameter * toRepParam,
+    3|   DcmPixelSequence * & pixSeq,
+    4|   const DcmCodecParameter *cp,
+    5|   DcmStack & objStack) const
+    6| {
+    7|   OFCondition result = EC_Normal;
+    8|   // assume we can cast the codec parameter to what we need
+    9|   DJCodecParameter *djcp = OFreinterpret_cast(DJCodecParameter*, OFconst_cast(DcmCodecParameter*, cp));
+   10|   // get dataset from stack
+   11|   DcmStack localStack(objStack);
+   12|   (void)localStack.pop();
+   13|   DcmObject *dataset = localStack.pop();
+   14| 
+   15|   // check whether dataset was on top of the stack
+   16|   if ((!dataset)||((dataset->ident()!= EVR_dataset) && (dataset->ident()!= EVR_item)))
+   17|     return EC_InvalidTag;
+   18|   else
+   19|   {
+   20|     DcmItem *datsetItem = OFreinterpret_cast(DcmItem*, dataset);
+   21|     double compressionRatio = 0.0;
+   22|     const Uint16* pixelData = NULL;
+   23|     size_t length = 0;
+   24|     Uint16 bitsAllocated = 0;
+   25|     Uint16 bitsStored = 0;
+   26|     Uint16 bytesAllocated = 0;
+   27|     Uint16 samplesPerPixel = 0;
+   28|     Uint16 planarConfiguration = 0;
+   29|     Uint16 columns = 0;
+   30|     Uint16 rows = 0;
+   31|     Sint32 numberOfFrames = 1;
+   32|     EP_Interpretation interpr = EPI_Unknown;
+   33|     Uint8 *jpegData = NULL;
+   34|     Uint32 jpegLen  = 0;
+   35|     OFBool byteSwapped = OFFalse;      // true if we have byte-swapped the original pixel data
+   36|     OFBool planConfSwitched = OFFalse; // true if planar configuration was toggled
+   37|     DcmOffsetList offsetList;
+   38|     OFString photometricInterpretation;
+   39|     DcmElement *dummyElem = NULL;
+   40| 
+   41|     // get relevant attributes for encoding from dataset
+   42|     result = datsetItem->findAndGetUint16(DCM_BitsStored, bitsStored);
+   43|     if (result.good()) result = datsetItem->findAndGetUint16(DCM_BitsAllocated, bitsAllocated);
+   44|     if (result.good()) result = datsetItem->findAndGetUint16(DCM_SamplesPerPixel, samplesPerPixel);
+   45|     if (result.good()) result = datsetItem->findAndGetUint16(DCM_Columns, columns);
+   46|     if (result.good()) result = datsetItem->findAndGetUint16(DCM_Rows, rows);
+   47|     if (result.good()) result = datsetItem->findAndGetOFString(DCM_PhotometricInterpretation, photometricInterpretation);
+   48|     if (result.good()) result = datsetItem->findAndGetUint16Array(DCM_PixelData, pixelData, NULL, OFFalse);
+   49|     if (result.good()) result = datsetItem->findAndGetElement(DCM_PixelData, dummyElem);
+   50|     if (result.good()) length = dummyElem->getLength();
+   51|     if (result.good())
+   52|     {
+   53|       result = datsetItem->findAndGetSint32(DCM_NumberOfFrames, numberOfFrames);
+   54|       if (result.bad() || numberOfFrames < 1)
+   55|         numberOfFrames = 1;
+   56|       result = EC_Normal;
+   57|     }
+   58|     if (result.bad())
+   59|     {
+   60|       DCMJPEG_ERROR("True lossless encoder: Unable to get relevant attributes from dataset");
+   61|       return result;
+   62|     }
+   63| 
+   64|     // check, whether bit depth is supported
+   65|     if (bitsAllocated == 8)
+   66|       bytesAllocated = 1;
+   67|     else if (bitsAllocated == 16)
+   68|       bytesAllocated = 2;
+   69|     else
+   70|     {
+   71|       DCMJPEG_ERROR("True lossless encoder: Only 8 or 16 bits allocated supported");
+   72|       return EC_IllegalParameter;
+   73|     }
+   74| 
+   75|     // make sure that all the descriptive attributes have sensible values
+   76|     if ((columns < 1) || (rows < 1) || (samplesPerPixel < 1))
+   77|     {
+   78|       DCMJPEG_ERROR("True lossless encoder: Invalid attribute values in pixel module");
+   79|       return EC_CannotChangeRepresentation;
+   80|     }
+   81| 
+   82|     /* Set and check photometric interpretation (up to now: EPI_RGB)
+   83|      * Only photometric interpretations, that are explicitly "supported" by the
+   84|      * IJG lib are set. For all others "unknown" is set. Some are even rejected here.
+   85|      */
+   86|     if (photometricInterpretation == "MONOCHROME1")
+   87|       interpr = EPI_Monochrome1;
+   88|     else if (photometricInterpretation == "MONOCHROME2")
+   89|       interpr = EPI_Monochrome2;
+   90|     else if (photometricInterpretation == "YBR_FULL")
+   91|       interpr = EPI_YBR_Full;
+   92|     // some photometric interpretations are not supported:
+   93|     else if ( (photometricInterpretation == "YBR_FULL_422")    ||
+   94|               (photometricInterpretation == "YBR_PARTIAL_422") ||
+   95|               (photometricInterpretation == "YBR_PARTIAL_420") ||
+   96|               (photometricInterpretation == "YBR_ICT")         ||
+   97|               (photometricInterpretation == "YBR_RCT") )
+   98|     {
+   99|       DCMJPEG_ERROR("True lossless encoder: Photometric interpretation not supported: " << photometricInterpretation);
+  100|       return EC_IllegalParameter;
+  101|     }
+  102|     else    // Palette, HSV, ARGB, CMYK
+  103|       interpr = EPI_Unknown;
+  104| 
+  105|     // IJG libs need "color by pixel", transform if required
+  106|     if (result.good() && (samplesPerPixel > 1))
+  107|     {
+  108|       result = datsetItem->findAndGetUint16(DCM_PlanarConfiguration, planarConfiguration);
+  109|     }
+  110| 
+  111|     if (result.bad())
+  112|     {
+  113|         DCMJPEG_ERROR("True lossless encoder: Unable to change Planar Configuration from 'by plane' to 'by pixel' for encoding");
+  114|         return result;
+  115|     }
+  116| 
+  117|     // check whether enough raw data is available for encoding
+  118|     if (OFstatic_cast(Uint64, bytesAllocated) * samplesPerPixel * columns * rows * OFstatic_cast(Uint64, numberOfFrames) > length)
+  119|     {
+  120|       DCMJPEG_ERROR("True lossless encoder: Cannot change representation, not enough data");
+  121|       return EC_CannotChangeRepresentation;
+  122|     }
+  123| 
+  124|     // byte swap pixel data to little endian if bits allocated is 8
+  125|     if ((gLocalByteOrder == EBO_BigEndian) && (bitsAllocated == 8))
+  126|     {
+  127|       result = swapIfNecessary(EBO_LittleEndian, gLocalByteOrder, OFconst_cast(Uint16*, pixelData), OFstatic_cast(Uint32, length), sizeof(Uint16));
+  128|       if (result.bad())
+  129|       {
+  130|         DCMJPEG_ERROR("True lossless encoder: Unable to swap bytes to respect local byte ordering");
+  131|         return EC_CannotChangeRepresentation;
+  132|       }
+  133|       byteSwapped = OFTrue;
+  134|     }
+  135| 
+  136|     // adjust planar configuration to color-by-pixel
+  137|     if (result.good() && (planarConfiguration == 1))
+  138|     {
+  139|       if (bytesAllocated == 1)
+  140|         result = togglePlanarConfiguration8(OFreinterpret_cast(Uint8*, OFconst_cast(Uint16*, pixelData)), length, OFstatic_cast(size_t, numberOfFrames), columns, rows, samplesPerPixel, OFstatic_cast(Uint16, 1) /* switch to "by pixel"*/);
+  141|       else
+  142|         result = togglePlanarConfiguration16(OFconst_cast(Uint16*, pixelData), length/2 /*16 bit*/, OFstatic_cast(size_t, numberOfFrames), columns, rows, samplesPerPixel, OFstatic_cast(Uint16, 1) /* switch to "by pixel"*/);
+  143|       planConfSwitched = OFTrue;
+  144|     }
+  145| 
+  146|     // create initial pixel sequence with empty offset table
+  147|     DcmPixelSequence *pixelSequence = NULL;
+  148|     DcmPixelItem *offsetTable = NULL;
+  149|     if (result.good())
+  150|     {
+  151|       pixelSequence = new DcmPixelSequence(DCM_PixelSequenceTag);
+  152|       if (pixelSequence == NULL)
+  153|         result = EC_MemoryExhausted;
+  154|       else
+  155|       {
+  156|         // create empty offset table
+  157|         offsetTable = new DcmPixelItem(DCM_PixelItemTag);
+  158|         if (offsetTable == NULL)
+  159|           result = EC_MemoryExhausted;
+  160|         else
+  161|           pixelSequence->insert(offsetTable);
+  162|       }
+  163|     }
+  164| 
+  165|     // prepare some variables for encoding
+  166|     size_t frameCount = OFstatic_cast(size_t, numberOfFrames);
+  167|     size_t frameSize = OFstatic_cast(size_t, columns) * rows * samplesPerPixel * bytesAllocated;
+  168|     const Uint8 *framePointer = OFreinterpret_cast(const Uint8 *, pixelData);
+  169|     size_t compressedSize = 0;
+  170| 
+  171|     // create encoder corresponding to bit depth (8 or 16 bit)
+  172|     DJEncoder *jpeg = createEncoderInstance(toRepParam, djcp, OFstatic_cast(Uint8, bitsAllocated));
+  173|     if (jpeg)
+  174|     {
+  175|       // main loop for compression: compress each frame
+  176|       for (unsigned int i = 0; i < frameCount && result.good(); i++)
+  177|       {
+  178|         if (bitsAllocated == 8)
+  179|         {
+  180|           jpeg->encode(columns, rows, interpr, samplesPerPixel, OFconst_cast(Uint8*, framePointer), jpegData, jpegLen);
+  181|         }
+  182|         else if (bitsAllocated == 16)
+  183|         {
+  184|           jpeg->encode(columns, rows, interpr, samplesPerPixel, OFreinterpret_cast(Uint16*, OFconst_cast(Uint8*, framePointer)), jpegData, jpegLen);
+  185|         }
+  186|         // update variables
+  187|         compressedSize += jpegLen;
+  188|         framePointer += frameSize;
+  189|         if (jpegLen == 0)
+  190|         {
+  191|           DCMJPEG_ERROR("True lossless encoder: Error encoding frame");
+  192|           result = EC_CannotChangeRepresentation;
+  193|         }
+  194|         else
+  195|         {
+  196|           result = pixelSequence->storeCompressedFrame(offsetList, jpegData, jpegLen, djcp->getFragmentSize());
+  197|         }
+  198|         // free memory
+  199|         delete[] jpegData;
+  200|       }
+  201|     }
+  202|     else
+  203|     {
+  204|       DCMJPEG_ERROR("True lossless encoder: Cannot allocate encoder instance");
+  205|       result = EC_IllegalCall;
+  206|     }
+  207|     if (result.good())
+  208|     {
+  209|       compressionRatio = OFstatic_cast(double, bytesAllocated * samplesPerPixel * columns * rows * numberOfFrames) / OFstatic_cast(double, compressedSize);
+  210|       pixSeq = pixelSequence;
+  211|     }
+  212|     else
+  213|       delete pixelSequence;
+  214|     delete jpeg; // encoder no longer in use
+  215| 
+  216|     if (result.good() && djcp->getCreateOffsetTable())
+  217|     {
+  218|       // create offset table
+  219|       result = offsetTable->createOffsetTable(offsetList);
+  220|     }
+  221| 
+  222|     // the following operations do not affect the Image Pixel Module
+  223|     // but other modules such as SOP Common.  We only perform these
+  224|     // changes if we're on the main level of the datsetItem,
+  225|     // which should always identify itself as datsetItem, not as item.
+  226|     if (datsetItem->ident() == EVR_dataset)
+  227|     {
+  228|       if (result.good())
+  229|       {
+  230|         // update derivation description reflecting the JPEG compression applied
+  231|         result = updateDerivationDescription(datsetItem, toRepParam, djcp, OFstatic_cast(Uint8, bitsAllocated), compressionRatio);
+  232|       }
+  233|       if (result.good())
+  234|       {
+  235|         // convert to Secondary Capture if requested by user.
+  236|         // This method creates a new SOP class UID, so it should be executed
+  237|         // after the call to newInstance() which creates a Source Image Sequence.
+  238|         if (djcp->getConvertToSC() || (djcp->getUIDCreation() == EUC_always))
+  239|         {
+  240|           if (djcp->getConvertToSC())
+  241|           {
+  242|             result = DcmCodec::convertToSecondaryCapture(datsetItem);
+  243|           }
+  244|           // update image type (set to DERIVED)
+  245|           if (result.good())
+  246|             result = DcmCodec::updateImageType(datsetItem);
+  247|           if (result.good())
+  248|             result = DcmCodec::newInstance(OFreinterpret_cast(DcmItem*, datsetItem), "DCM", "121320", "Uncompressed predecessor");
+  249|         }
+  250|       }
+  251|     }
+  252|     // switch _original_ pixel data back to "color by plane", if required
+  253|     if (result.good() && planConfSwitched)
+  254|     {
+  255|       if (bytesAllocated == 1)
+  256|         result = togglePlanarConfiguration8(OFreinterpret_cast(Uint8*, OFconst_cast(Uint16*, pixelData)), length, OFstatic_cast(size_t, numberOfFrames), columns, rows, samplesPerPixel, OFstatic_cast(Uint16, 0) /* switch to "by plane" */);
+  257|       else
+  258|         result = togglePlanarConfiguration16(OFconst_cast(Uint16*, pixelData), length/2, OFstatic_cast(size_t, numberOfFrames), columns, rows, samplesPerPixel, OFstatic_cast(Uint16, 0) /*switch to "by plane"*/);
+  259|       if (result.good())
+  260|       {
+  261|         // update Planar Configuration in dataset
+  262|         result = updatePlanarConfiguration(datsetItem, 0 /* update to "by pixel" */);
+  263|       }
+  264|       else
+  265|       {
+  266|         DCMJPEG_ERROR("True lossless encoder: Cannot switch back to original planar configuration of the pixel data");
+  267|         result = EC_CannotChangeRepresentation;
+  268|       }
+  269|     }
+  270|     // byte swap pixel data back to local endian if necessary
+  271|     if (byteSwapped)
+  272|       swapIfNecessary(gLocalByteOrder, EBO_LittleEndian, OFconst_cast(Uint16*, pixelData), OFstatic_cast(Uint32, length), sizeof(Uint16));
+  273|   }
+  274|   return result;
+  275| }
+===== END OF F8049 =====
+===== CONTEXT FOR F8049 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function HuffDicDecompressor::HuffDicDecompressor() (referenced by the target function) ---- */
+HuffDicDecompressor::HuffDicDecompressor() {}
+
+/* ---- same file: function IsValidCompression() (referenced by the target function) ---- */
+static bool IsValidCompression(int comprType) {
+    return (kCompressionNone == comprType) || (kCompressionPalm == comprType) || (kCompressionHuff == comprType);
+}
+
+/* ---- same file: function MobiDoc::MobiDoc() (referenced by the target function) ---- */
+MobiDoc::MobiDoc(Str filePath) {
+    docTocIndex = -1;
+    str::ReplaceWithCopy(&fileName, filePath);
+}
+
+/* ---- same file: function DecodePalmDocHeader() (referenced by the target function) ---- */
+static void DecodePalmDocHeader(const u8* buf, PalmDocHeader* hdr) {
+    ByteReader d(buf, kPalmDocHeaderLen);
+    hdr->compressionType = d.UInt16BE();
+    hdr->reserved1 = d.UInt16BE();
+    hdr->uncompressedDocSize = d.UInt32BE();
+    hdr->recordsCount = d.UInt16BE();
+    hdr->maxRecSize = d.UInt16BE();
+    hdr->currPos = d.UInt32BE();
+
+    ReportIf(kPalmDocHeaderLen != d.Offset());
+}
+
+/* ---- same file: function MobiDoc::LoadImages() (referenced by the target function) ---- */
+void MobiDoc::LoadImages() {
+    if (0 == imagesCount) {
+        return;
+    }
+    images = AllocArray<Str>(imagesCount);
+
+    for (int i = 0; i < imagesCount; i++) {
+        if (!LoadImage(i)) {
+            return;
+        }
+    }
+}
+
+/* ---- same file: function HuffDicDecompressor::AddCdicData() (referenced by the target function) ---- */
+bool HuffDicDecompressor::AddCdicData(u8* cdicData, u32 cdicDataLen) {
+    if (dictsCount >= kCdicsMax) {
+        return false;
+    }
+    if (cdicDataLen < kCdicHeaderLen) {
+        return false;
+    }
+    if (!str::EqN(StrL("CDIC"), Str((char*)cdicData, 4), 4)) {
+        return false;
+    }
+    u32 hdrLen = UInt32BE(cdicData + 4);
+    u32 codeLen = UInt32BE(cdicData + 12);
+    if (codeLen == 0 || codeLen > 16) {
+        return false;
+    }
+    if (0 == codeLength) {
+        codeLength = codeLen;
+    } else {
+        ReportIf(codeLen != codeLength);
+        codeLength = std::min(codeLength, codeLen);
+    }
+    ReportIf(hdrLen != kCdicHeaderLen);
+    if (hdrLen != kCdicHeaderLen) {
+        return false;
+    }
+    u32 size = cdicDataLen - hdrLen;
+
+    u32 maxSize = 2u * (1u << codeLength);
+    if (maxSize > size) {
+        return false;
+    }
+    dicts[dictsCount] = cdicData + hdrLen;
+    dictSize[dictsCount] = size;
+    ++dictsCount;
+    return true;
+}
+
+/* ---- same file: function HuffDicDecompressor::SetHuffData() (referenced by the target function) ---- */
+bool HuffDicDecompressor::SetHuffData(u8* huffData, int huffDataLen) {
+    // for now catch cases where we don't have both big endian and little endian
+    // versions of the data
+    // ReportIf(kHuffRecordLen != huffDataLen);
+    // but conservatively assume we only need big endian version
+    if (huffDataLen < kHuffRecordMinLen) {
+        return false;
+    }
+
+    ByteReader d(huffData, huffDataLen);
+    HuffHeader huffHdr;
+    ReadHuffReader(huffHdr, d);
+
+    if (!str::EqN(Str(huffHdr.id, 4), StrL("HUFF"), 4)) {
+        return false;
+    }
+
+    ReportIf(huffHdr.hdrLen != kHuffHeaderLen);
+    if (huffHdr.hdrLen != kHuffHeaderLen) {
+        return false;
+    }
+    if (huffHdr.cacheOffset != kHuffHeaderLen) {
+        return false;
+    }
+    if (huffHdr.baseTableOffset != huffHdr.cacheOffset + kCacheDataLen) {
+        return false;
+    }
+    // we conservatively use the big-endian version of the data,
+    for (u32& v : cacheTable) {
+        v = d.UInt32BE();
+    }
+    for (u32& v : baseTable) {
+        v = d.UInt32BE();
+    }
+    ReportIf(d.Offset() != kHuffRecordMinLen);
+    return true;
+}
+
+/* ---- same file: function DecodeMobiDocHeader() (referenced by the target function) ---- */
+static void DecodeMobiDocHeader(const u8* buf, int bufLen, MobiHeader* hdr) {
+    memset(hdr, 0, sizeof(MobiHeader));
+    hdr->drmEntriesCount = (u32)-1;
+
+    int decLen = std::min(bufLen, kMobiHeaderLen);
+    ByteReader d(buf, decLen);
+    d.Bytes(hdr->id, 4);
+    hdr->hdrLen = d.UInt32BE();
+    hdr->type = d.UInt32BE();
+    hdr->textEncoding = d.UInt32BE();
+    hdr->uniqueId = d.UInt32BE();
+    hdr->mobiFormatVersion = d.UInt32BE();
+    hdr->ortographicIdxRec = d.UInt32BE();
+    hdr->inflectionIdxRec = d.UInt32BE();
+    hdr->namesIdxRec = d.UInt32BE();
+    hdr->keysIdxRec = d.UInt32BE();
+    hdr->extraIdx0Rec = d.UInt32BE();
+    hdr->extraIdx1Rec = d.UInt32BE();
+    hdr->extraIdx2Rec = d.UInt32BE();
+    hdr->extraIdx3Rec = d.UInt32BE();
+    hdr->extraIdx4Rec = d.UInt32BE();
+    hdr->extraIdx5Rec = d.UInt32BE();
+    hdr->firstNonBookRec = d.UInt32BE();
+    hdr->fullNameOffset = d.UInt32BE();
+    hdr->fullNameLen = d.UInt32BE();
+    hdr->locale = d.UInt32BE();
+    hdr->inputDictLanguage = d.UInt32BE();
+    hdr->outputDictLanguage = d.UInt32BE();
+    hdr->minRequiredMobiFormatVersion = d.UInt32BE();
+    hdr->imageFirstRec = d.UInt32BE();
+    hdr->huffmanFirstRec = d.UInt32BE();
+    hdr->huffmanRecCount = d.UInt32BE();
+    hdr->huffmanTableOffset = d.UInt32BE();
+    hdr->huffmanTableLen = d.UInt32BE();
+    hdr->exthFlags = d.UInt32BE();
+    ReportIf(kMobiHeaderMinLen != d.Offset());
+
+    if (hdr->hdrLen < kMobiHeaderMinLen + 48) {
+        return;
+    }
+
+    d.Bytes(hdr->reserved1, 32);
+    hdr->drmOffset = d.UInt32BE();
+    hdr->drmEntriesCount = d.UInt32BE();
+    hdr->drmSize = d.UInt32BE();
+    hdr->drmFlags = d.UInt32BE();
+
+    if (hdr->hdrLen < 228) { // magic number at which extraDataFlags becomes valid
+        return;
+    }
+
+    d.Bytes(hdr->reserved2, 62);
+    hdr->extraDataFlags = d.UInt16BE();
+    if (hdr->hdrLen >= 232) {
+        hdr->indxRec = (i32)d.UInt32BE();
+    }
+}
+
+/* ---- same file: function MobiDoc::DecodeExthHeader() (referenced by the target function) ---- */
+bool MobiDoc::DecodeExthHeader(const u8* data, int dataLen) {
+    if (dataLen < 12 || !MemEq(data, "EXTH", 4)) {
+        return false;
+    }
+
+    ByteReader d(data, dataLen);
+    d.Skip(4);
+    u32 hdrLen = d.UInt32BE();
+    u32 count = d.UInt32BE();
+    if (hdrLen > (u32)dataLen) {
+        return false;
+    }
+
+    for (u32 i = 0; i < count; i++) {
+        if (d.Offset() > dataLen - 8) {
+            return false;
+        }
+        u32 type = d.UInt32BE();
+        u32 length = d.UInt32BE();
+        int recLen = (int)length;
+        if (recLen < 8 || recLen > dataLen - d.Offset() + 8) {
+            return false;
+        }
+        d.Skip(recLen - 8);
+
+        DocProp prop = DocProp::None;
+        switch (type) {
+            case 100:
+                prop = DocProp::Author;
+                break;
+            case 105:
+                prop = DocProp::Subject;
+                break;
+            case 106:
+                prop = DocProp::CreationDate;
+                break;
+            case 108:
+                prop = DocProp::CreatorApp;
+                break;
+            case 109:
+                prop = DocProp::Copyright;
+                break;
+            case 201:
+                if (length == 12 && imageFirstRec) {
+                    d.Unskip(4);
+                    coverImageRec = imageFirstRec + (int)d.UInt32BE();
+                }
+                continue;
+            case 503:
+                prop = DocProp::Title;
+                break;
+            default:
+                continue;
+        }
+        TempStr value = str::DupTemp(Str((char*)(data + d.Offset() - length + 8), (int)length - 8));
+        if (len(value) > 0) {
+            AddPropOwned(props, prop, value);
+        }
+    }
+
+    return true;
+}
+
+/* ---- same file: definition referenced by the target function ---- */
+constexpr int kCdicsMax = 32;
+
+/* ---- same file: definition referenced by the target function ---- */
+constexpr int kEncryptionNone = 0;
+constexpr int kEncryptionOld = 1;
+constexpr int kEncryptionNew = 2;
+
+/* ---- same file: definition referenced by the target function ---- */
+struct HuffDicDecompressor {
+    u32 cacheTable[kCacheItemCount]{};
+    u32 baseTable[kBaseTableItemCount]{};
+
+/* ---- same file: definition referenced by the target function ---- */
+struct PalmDocHeader {
+    u16 compressionType = 0;
+    u16 reserved1 = 0;
+    u32 uncompressedDocSize = 0;
+    u16 recordsCount = 0;
+    u16 maxRecSize = 0; // usually (always?) 4096
+    // if it's palmdoc, we have currPos, if mobi, encrType/reserved2
+    union {
+        u32 currPos = 0;
+        struct {
+            u16 encrType;
+            u16 reserved2;
+        } mobi;
+    };
+};
+constexpr int kPalmDocHeaderLen = 16;
+
+===== END OF CONTEXT FOR F8049 =====
+
+===== FUNCTION F7406 =====
+   1| bool WeightMatrix::DeSerializeOld([[maybe_unused]] bool training,
+   2|                                   [[maybe_unused]] TFile *fp) {
+   3| #ifdef FAST_FLOAT
+   4|   // Not implemented.
+   5|   // Return false, like the other error paths of DeSerialize, instead of
+   6|   // aborting the process: a corrupt or malicious model file with a weight
+   7|   // matrix in the old (float) format must simply fail to load. Aborting
+   8|   // (via ASSERT_HOST) would take down the whole host application, e.g. a
+   9|   // long-running service embedding Tesseract, on a single bad input.
+  10|   tprintf("Error: old format weight matrix not supported, "
+  11|           "cannot load model\n");
+  12|   return false;
+  13| #else
+  14|   if (int_mode_) {
+  15|     if (!wi_.DeSerialize(fp)) {
+  16|       return false;
+  17|     }
+  18|     std::vector<float> old_scales;
+  19|     if (!fp->DeSerialize(old_scales)) {
+  20|       return false;
+  21|     }
+  22|     scales_.reserve(old_scales.size());
+  23|     for (float old_scale : old_scales) {
+  24|       scales_.push_back(old_scale);
+  25|     }
+  26|   } else {
+  27|     GENERIC_2D_ARRAY<float> float_array;
+  28|     if (!float_array.DeSerialize(fp)) {
+  29|       return false;
+  30|     }
+  31|     FloatToDouble(float_array, wf_);
+  32|   }
+  33|   if (training) {
+  34|     InitBackward();
+  35|     GENERIC_2D_ARRAY<float> float_array;
+  36|     if (!float_array.DeSerialize(fp)) {
+  37|       return false;
+  38|     }
+  39|     FloatToDouble(float_array, updates_);
+  40|     // Errs was only used in int training, which is now dead.
+  41|     if (!float_array.DeSerialize(fp)) {
+  42|       return false;
+  43|     }
+  44|   }
+  45|   return true;
+  46| #endif
+  47| }
+===== END OF F7406 =====
+===== CONTEXT FOR F7406 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function ws_close() (referenced by the target function) ---- */
+issize_t ws_close(wsh_t *wsh, int16_t reason)
+{
+
+	if (wsh->down) {
+		return -1;
+	}
+
+	wsh->down = 1;
+
+	return reason * -1;
+}
+
+/* ---- same file: function ws_write_frame() (referenced by the target function) ---- */
+issize_t ws_write_frame(wsh_t *wsh, ws_opcode_t oc, void *data, size_t bytes)
+{
+	uint8_t hdr[14] = { 0 };
+	size_t hlen = 2;
+
+	if (wsh->down) {
+		return -1;
+	}
+
+	//printf("WRITE[%ld]-----------------------------:\n[%s]\n-----------------------------------\n", bytes, (char *) data);
+
+	hdr[0] = (uint8_t)(oc | 0x80);
+
+	if (bytes < 126) {
+		hdr[1] = (uint8_t)bytes;
+	} else if (bytes < 0x10000) {
+		uint16_t *u16;
+
+		hdr[1] = 126;
+		hlen += 2;
+
+		u16 = (uint16_t *) &hdr[2];
+		*u16 = htons((uint16_t) bytes);
+
+	} else {
+		uint64_t *u64;
+
+		hdr[1] = 127;
+		hlen += 8;
+
+		u64 = (uint64_t *) &hdr[2];
+		*u64 = htonl((unsigned long)bytes);
+	}
+
+	if (ws_raw_write(wsh, (void *) &hdr[0], hlen) != (issize_t)hlen) {
+		return -1;
+	}
+
+	if (ws_raw_write(wsh, data, bytes) != (issize_t)bytes) {
+		return -2;
+	}
+
+	return (issize_t)bytes;
+}
+
+/* ---- same file: function ws_raw_read() (referenced by the target function) ---- */
+issize_t ws_raw_read(wsh_t *wsh, void *data, size_t bytes)
+{
+	issize_t r;
+	TConn *conn = wsh->tsession->connP;
+
+	if (!wsh->handshake) {
+		r = wsh->tsession->connP->buffersize;
+		memcpy(data, conn->buffer.b, r);
+		printf("%s\n", conn->buffer.t);
+		ConnReadInit(conn);
+		return r;
+	} else {
+		const char *readError = NULL;
+
+		// printf("    pos=%d size=%d need=%d\n", conn->bufferpos, conn->buffersize, bytes);
+
+		r = conn->buffersize - conn->bufferpos;
+
+		if (r < 0) {
+			printf("286 Read Error %d!\n", r);
+			return 0;
+		} else if (r == 0) {
+			ConnRead(conn, 2, NULL, NULL, &readError);
+
+			if (readError) {
+				// printf("292 Read Error %s\n", readError);
+				free((void *)readError);
+				return 0;
+			}
+
+			r = conn->buffersize - conn->bufferpos;
+		}
+
+		if (r <= (issize_t)bytes) {
+			memcpy(data, conn->buffer.b + conn->bufferpos, r);
+			// ConnReadInit(conn);
+			conn->bufferpos = conn->buffersize;
+			ConnReadInit(conn);
+			return r;
+		} else {
+			memcpy(data, conn->buffer.b + conn->bufferpos, bytes);
+			conn->bufferpos += (uint32_t)bytes;
+			return (issize_t)bytes;
+		}
+
+	}
+
+}
+
+===== END OF CONTEXT FOR F7406 =====
+
+===== FUNCTION F3673 =====
+    1| static void gf_rtp_parse_ttxt(GF_RTPDepacketizer *rtp, GF_RTPHeader *hdr, u8 *payload, u32 size)
+    2| {
+    3| 	Bool is_utf_16;
+    4| 	u32 type, ttu_len, duration, ts, sidx, txt_size;
+    5| 	u32 nb_frag, cur_frag;
+    6| 	u64 pay_start;
+    7| 	GF_BitStream *bs;
+    8| 
+    9| 	ts = hdr->TimeStamp;
+   10| 
+   11| 	bs = gf_bs_new(payload, size, GF_BITSTREAM_READ);
+   12| 	while (gf_bs_available(bs)) {
+   13| 		pay_start = gf_bs_get_position(bs);
+   14| 		is_utf_16 = (Bool)gf_bs_read_int(bs, 1);
+   15| 		gf_bs_read_int(bs, 4);
+   16| 		type = gf_bs_read_int(bs, 3);
+   17| 		ttu_len = gf_bs_read_u16(bs);
+   18| 		if (ttu_len<2) break;
+   19| 
+   20| 		if (type==1) {
+   21| 			/*flush any existing packet*/
+   22| 			gf_rtp_ttxt_flush(rtp, (u32) rtp->sl_hdr.compositionTimeStamp);
+   23| 
+   24| 			/*bad ttu(1)*/
+   25| 			if (ttu_len<8) break;
+   26| 			rtp->sl_hdr.compositionTimeStamp = ts;
+   27| 			rtp->sl_hdr.compositionTimeStampFlag = 1;
+   28| 			rtp->sl_hdr.accessUnitStartFlag = 1;
+   29| 			rtp->sl_hdr.accessUnitEndFlag = 1;
+   30| 			rtp->sl_hdr.randomAccessPointFlag = 1;
+   31| 			gf_bs_read_u8(bs);
+   32| 			rtp->sl_hdr.au_duration = gf_bs_read_u24(bs);
+   33| 			rtp->on_sl_packet(rtp->udta, payload + pay_start, ttu_len + 1, &rtp->sl_hdr, GF_OK);
+   34| 			gf_bs_skip_bytes(bs, ttu_len - 6);
+   35| 			ts += rtp->sl_hdr.au_duration;
+   36| 		}
+   37| 		/*text segment*/
+   38| 		else if (type==2) {
+   39| 			/*TS changed, flush packet*/
+   40| 			if (rtp->sl_hdr.compositionTimeStamp < ts) {
+   41| 				gf_rtp_ttxt_flush(rtp, (u32) rtp->sl_hdr.compositionTimeStamp);
+   42| 			}
+   43| 			if (ttu_len<9) break;
+   44| 			rtp->sl_hdr.compositionTimeStamp = ts;
+   45| 			rtp->sl_hdr.idleFlag = is_utf_16;
+   46| 			nb_frag = gf_bs_read_int(bs, 4);
+   47| 			cur_frag = gf_bs_read_int(bs, 4);
+   48| 			duration = gf_bs_read_u24(bs);
+   49| 			sidx = gf_bs_read_u8(bs);
+   50| 			gf_bs_read_u16(bs);/*complete text sample size, ignored*/
+   51| 			txt_size = size - 10;
+   52| 
+   53| 			/*init - 3GPP/MPEG-4 splitting is IMHO stupid:
+   54| 				- nb frag & cur frags are not needed: rtp reordering insures packet are in order, and
+   55| 			!!!we assume fragments are sent in order!!!
+   56| 				- any other TTU suffices to indicate end of text string (modifiers or != RTP TS)
+   57| 				- replacing these 8bits field with a 16 bit absolute character offset would add error recovery
+   58| 			*/
+   59| 			if (!rtp->nb_txt_frag) {
+   60| 				rtp->nb_txt_frag = nb_frag;
+   61| 				rtp->cur_txt_frag = 0;
+   62| 				rtp->sidx = sidx;
+   63| 			}
+   64| 			/*flush prev if any mismatch*/
+   65| 			if ((nb_frag != rtp->nb_txt_frag) || (rtp->cur_txt_frag > cur_frag)) {
+   66| 				gf_rtp_ttxt_flush(rtp, (u32) rtp->sl_hdr.compositionTimeStamp);
+   67| 				rtp->nb_txt_frag = nb_frag;
+   68| 				rtp->sidx = sidx;
+   69| 			}
+   70| 			if (!rtp->inter_bs) rtp->inter_bs = gf_bs_new(NULL, 0, GF_BITSTREAM_WRITE);
+   71| 
+   72| 			/*we don't reorder - RTP reordering is done at lower level, if this is out of order too bad*/
+   73| 			rtp->cur_txt_frag = cur_frag;
+   74| 			gf_bs_write_data(rtp->inter_bs, payload+10, txt_size);
+   75| 			gf_bs_skip_bytes(bs, txt_size);
+   76| 
+   77| 			rtp->sl_hdr.au_duration = duration;
+   78| 			/*done*/
+   79| 			if (hdr->Marker) {
+   80| 				gf_assert(gf_bs_get_position(rtp->inter_bs) < 1<<7);
+   81| 				rtp->txt_len = (u8) gf_bs_get_position(rtp->inter_bs);
+   82| 				gf_rtp_ttxt_flush(rtp, ts);
+   83| 			}
+   84| 		} else if ((type==3) || (type==4)) {
+   85| 			if (!rtp->inter_bs) rtp->inter_bs = gf_bs_new(NULL, 0, GF_BITSTREAM_WRITE);
+   86| 			/*first modifier, store effective written text*/
+   87| 			if (type==3) {
+   88| 				gf_assert(gf_bs_get_position(rtp->inter_bs) < 1<<7);
+   89| 				rtp->txt_len = (u8) gf_bs_get_position(rtp->inter_bs);
+   90| 			}
+   91| 			if (ttu_len<6) break;
+   92| 
+   93| 			nb_frag = gf_bs_read_int(bs, 4);
+   94| 			if (!rtp->nb_mod_frag) rtp->nb_mod_frag = nb_frag;
+   95| 			else if (rtp->nb_mod_frag != nb_frag) {
+   96| 				gf_rtp_ttxt_flush(rtp, (u32) rtp->sl_hdr.compositionTimeStamp);
+   97| 				rtp->nb_mod_frag = nb_frag;
+   98| 			}
+   99| 			gf_bs_read_int(bs, 4);  /*cur_frag, ignore*/
+  100| 			rtp->sl_hdr.au_duration = gf_bs_read_u24(bs);
+  101| 			gf_bs_write_data(rtp->inter_bs, payload+7, ttu_len-6);
+  102| 			gf_bs_skip_bytes(bs, ttu_len-6);
+  103| 
+  104| 			/*done*/
+  105| 			if (hdr->Marker) gf_rtp_ttxt_flush(rtp, ts);
+  106| 		}
+  107| 	}
+  108| 	gf_bs_del(bs);
+  109| }
+===== END OF F3673 =====
+===== CONTEXT FOR F3673 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function ws_close() (referenced by the target function) ---- */
+issize_t ws_close(wsh_t *wsh, int16_t reason)
+{
+
+	if (wsh->down) {
+		return -1;
+	}
+
+	wsh->down = 1;
+
+	return reason * -1;
+}
+
+/* ---- same file: function ws_write_frame() (referenced by the target function) ---- */
+issize_t ws_write_frame(wsh_t *wsh, ws_opcode_t oc, void *data, size_t bytes)
+{
+	uint8_t hdr[14] = { 0 };
+	size_t hlen = 2;
+
+	if (wsh->down) {
+		return -1;
+	}
+
+	//printf("WRITE[%ld]-----------------------------:\n[%s]\n-----------------------------------\n", bytes, (char *) data);
+
+	hdr[0] = (uint8_t)(oc | 0x80);
+
+	if (bytes < 126) {
+		hdr[1] = (uint8_t)bytes;
+	} else if (bytes < 0x10000) {
+		uint16_t *u16;
+
+		hdr[1] = 126;
+		hlen += 2;
+
+		u16 = (uint16_t *) &hdr[2];
+		*u16 = htons((uint16_t) bytes);
+
+	} else {
+		uint64_t *u64;
+
+		hdr[1] = 127;
+		hlen += 8;
+
+		u64 = (uint64_t *) &hdr[2];
+		*u64 = htonl((unsigned long)bytes);
+	}
+
+	if (ws_raw_write(wsh, (void *) &hdr[0], hlen) != (issize_t)hlen) {
+		return -1;
+	}
+
+	if (ws_raw_write(wsh, data, bytes) != (issize_t)bytes) {
+		return -2;
+	}
+
+	return (issize_t)bytes;
+}
+
+/* ---- same file: function ws_raw_read() (referenced by the target function) ---- */
+issize_t ws_raw_read(wsh_t *wsh, void *data, size_t bytes)
+{
+	issize_t r;
+	TConn *conn = wsh->tsession->connP;
+
+	if (!wsh->handshake) {
+		r = wsh->tsession->connP->buffersize;
+		memcpy(data, conn->buffer.b, r);
+		printf("%s\n", conn->buffer.t);
+		ConnReadInit(conn);
+		return r;
+	} else {
+		const char *readError = NULL;
+
+		// printf("    pos=%d size=%d need=%d\n", conn->bufferpos, conn->buffersize, bytes);
+
+		r = conn->buffersize - conn->bufferpos;
+
+		if (r < 0) {
+			printf("286 Read Error %d!\n", r);
+			return 0;
+		} else if (r == 0) {
+			ConnRead(conn, 2, NULL, NULL, &readError);
+
+			if (readError) {
+				// printf("292 Read Error %s\n", readError);
+				free((void *)readError);
+				return 0;
+			}
+
+			r = conn->buffersize - conn->bufferpos;
+		}
+
+		if (r <= (issize_t)bytes) {
+			memcpy(data, conn->buffer.b + conn->bufferpos, r);
+			// ConnReadInit(conn);
+			conn->bufferpos = conn->buffersize;
+			ConnReadInit(conn);
+			return r;
+		} else {
+			memcpy(data, conn->buffer.b + conn->bufferpos, bytes);
+			conn->bufferpos += (uint32_t)bytes;
+			return (issize_t)bytes;
+		}
+
+	}
+
+}
+
+===== END OF CONTEXT FOR F3673 =====
+
+===== FUNCTION F4598 =====
+   1| void SnappyFile::flushReadCache(size_t skipLength)
+   2| {
+   3|     //assert(m_cachePtr == m_cache + m_cacheSize);
+   4|     m_currentChunkOffset = m_stream.tellg();
+   5|     size_t compressedLength;
+   6|     compressedLength = readCompressedLength();
+   7|     if (!compressedLength) {
+   8|         // Reached end of file
+   9|         createCache(0);
+  10|         return;
+  11|     }
+  12| 
+  13|     m_stream.read((char*)m_compressedCache, compressedLength);
+  14|     if (m_stream.fail()) {
+  15|         std::cerr << "warning: unexpected end of file while reading trace\n";
+  16| 
+  17|         compressedLength = m_stream.gcount();
+  18|         if (!snappy::GetUncompressedLength(m_compressedCache, compressedLength,
+  19|                                            &m_cacheSize)) {
+  20|             createCache(0);
+  21|             return;
+  22|         }
+  23| 
+  24|         createCache(m_cacheSize);
+  25|         snappy::ByteArraySource source(m_compressedCache, compressedLength);
+  26| 
+  27|         snappy::UncheckedByteArraySink sink(m_cache);
+  28|         m_cacheSize = snappy::UncompressAsMuchAsPossible(&source, &sink);
+  29| 
+  30|         return;
+  31|     }
+  32| 
+  33|     if (!snappy::GetUncompressedLength(m_compressedCache, compressedLength,
+  34|                                        &m_cacheSize)) {
+  35|         createCache(0);
+  36|         return;
+  37|     }
+  38| 
+  39|     createCache(m_cacheSize);
+  40|     if (skipLength < m_cacheSize) {
+  41|         snappy::RawUncompress(m_compressedCache, compressedLength,
+  42|                               m_cache);
+  43|     }
+  44| }
+===== END OF F4598 =====
+===== CONTEXT FOR F4598 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function decode_rle() (referenced by the target function) ---- */
+static int decode_rle(PSDContext * s){
+    unsigned int scanline_count;
+    unsigned int sl, count;
+    unsigned long target_index = 0;
+    unsigned int p;
+    int8_t rle_char;
+    unsigned int repeat_count;
+    uint8_t v;
+
+    scanline_count = s->height * s->channel_count;
+
+    /* scanline table */
+    if (bytestream2_get_bytes_left(&s->gb) < scanline_count * 2) {
+        av_log(s->avctx, AV_LOG_ERROR, "Not enough data for rle scanline table.\n");
+        return AVERROR_INVALIDDATA;
+    }
+    bytestream2_skip(&s->gb, scanline_count * 2);/* size of each scanline */
+
+    /* decode rle data scanline by scanline */
+    for (sl = 0; sl < scanline_count; sl++) {
+        count = 0;
+
+        while (count < s->line_size) {
+            rle_char = bytestream2_get_byte(&s->gb);
+
+            if (rle_char <= 0) {/* byte repeat */
+                repeat_count = rle_char * -1;
+
+                if (bytestream2_get_bytes_left(&s->gb) < 1) {
+                    av_log(s->avctx, AV_LOG_ERROR, "Not enough data for rle scanline.\n");
+                    return AVERROR_INVALIDDATA;
+                }
+
+                if (target_index + repeat_count >= s->uncompressed_size) {
+                    av_log(s->avctx, AV_LOG_ERROR, "Invalid rle char.\n");
+                    return AVERROR_INVALIDDATA;
+                }
+
+                v = bytestream2_get_byte(&s->gb);
+                for (p = 0; p <= repeat_count; p++) {
+                    s->tmp[target_index++] = v;
+                }
+                count += repeat_count + 1;
+            } else {
+                if (bytestream2_get_bytes_left(&s->gb) < rle_char) {
+                    av_log(s->avctx, AV_LOG_ERROR, "Not enough data for rle scanline.\n");
+                    return AVERROR_INVALIDDATA;
+                }
+
+                if (target_index + rle_char >= s->uncompressed_size) {
+                    av_log(s->avctx, AV_LOG_ERROR, "Invalid rle char.\n");
+                    return AVERROR_INVALIDDATA;
+                }
+
+                for (p = 0; p <= rle_char; p++) {
+                    v = bytestream2_get_byte(&s->gb);
+                    s->tmp[target_index++] = v;
+                }
+                count += rle_char + 1;
+            }
+        }
+    }
+
+    return 0;
+}
+
+/* ---- same file: function decode_header() (referenced by the target function) ---- */
+static int decode_header(PSDContext * s)
+{
+    int signature, version, color_mode;
+    int64_t len_section;
+    int ret = 0;
+
+    if (bytestream2_get_bytes_left(&s->gb) < 30) {/* File header section + color map data section length */
+        av_log(s->avctx, AV_LOG_ERROR, "Header too short to parse.\n");
+        return AVERROR_INVALIDDATA;
+    }
+
+    signature = bytestream2_get_le32(&s->gb);
+    if (signature != MKTAG('8','B','P','S')) {
+        av_log(s->avctx, AV_LOG_ERROR, "Wrong signature %d.\n", signature);
+        return AVERROR_INVALIDDATA;
+    }
+
+    version = bytestream2_get_be16(&s->gb);
+    if (version != 1) {
+        av_log(s->avctx, AV_LOG_ERROR, "Wrong version %d.\n", version);
+        return AVERROR_INVALIDDATA;
+    }
+
+    bytestream2_skip(&s->gb, 6);/* reserved */
+
+    s->channel_count = bytestream2_get_be16(&s->gb);
+    if ((s->channel_count < 1) || (s->channel_count > 56)) {
+        av_log(s->avctx, AV_LOG_ERROR, "Invalid channel count %d.\n", s->channel_count);
+        return AVERROR_INVALIDDATA;
+    }
+
+    s->height = bytestream2_get_be32(&s->gb);
+
+    if ((s->height > 30000) && (s->avctx->strict_std_compliance > FF_COMPLIANCE_EXPERIMENTAL)) {
+        av_log(s->avctx, AV_LOG_ERROR,
+               "Height > 30000 is experimental, add "
+               "'-strict %d' if you want to try to decode the picture.\n",
+               FF_COMPLIANCE_EXPERIMENTAL);
+        return AVERROR_EXPERIMENTAL;
+    }
+
+    s->width = bytestream2_get_be32(&s->gb);
+    if ((s->width > 30000) && (s->avctx->strict_std_compliance > FF_COMPLIANCE_EXPERIMENTAL)) {
+        av_log(s->avctx, AV_LOG_ERROR,
+               "Width > 30000 is experimental, add "
+               "'-strict %d' if you want to try to decode the picture.\n",
+               FF_COMPLIANCE_EXPERIMENTAL);
+        return AVERROR_EXPERIMENTAL;
+    }
+
+    if ((ret = ff_set_dimensions(s->avctx, s->width, s->height)) < 0)
+        return ret;
+
+    s->channel_depth = bytestream2_get_be16(&s->gb);
+
+    color_mode = bytestream2_get_be16(&s->gb);
+    switch (color_mode) {
+    case 0:
+        s->color_mode = PSD_BITMAP;
+        break;
+    case 1:
+        s->color_mode = PSD_GRAYSCALE;
+        break;
+    case 2:
+        s->color_mode = PSD_INDEXED;
+        break;
+    case 3:
+        s->color_mode = PSD_RGB;
+        break;
+    case 4:
+        s->color_mode = PSD_CMYK;
+        break;
+    case 7:
+        s->color_mode = PSD_MULTICHANNEL;
+        break;
+    case 8:
+        s->color_mode = PSD_DUOTONE;
+        break;
+    case 9:
+        s->color_mode = PSD_LAB;
+	/* ... rest of this item omitted for length ... */
+
+/* ---- same file: definition referenced by the target function ---- */
+typedef struct PSDContext {
+    AVClass *class;
+    AVFrame *picture;
+    AVCodecContext *avctx;
+    GetByteContext gb;
+
+/* ---- same file: definition referenced by the target function ---- */
+enum PsdCompr {
+    PSD_RAW,
+    PSD_RLE,
+    PSD_ZIP_WITHOUT_P,
+    PSD_ZIP_WITH_P,
+};
+
+/* ---- same file: definition referenced by the target function ---- */
+const FFCodec ff_psd_decoder = {
+    .p.name           = "psd",
+    CODEC_LONG_NAME("Photoshop PSD file"),
+    .p.type           = AVMEDIA_TYPE_VIDEO,
+    .p.id             = AV_CODEC_ID_PSD,
+    .p.capabilities   = AV_CODEC_CAP_DR1 | AV_CODEC_CAP_FRAME_THREADS,
+    .priv_data_size   = sizeof(PSDContext),
+    FF_CODEC_DECODE_CB(decode_frame),
+};
+
+/* ---- same file: definition referenced by the target function ---- */
+enum PsdColorMode {
+    PSD_BITMAP,
+    PSD_GRAYSCALE,
+    PSD_INDEXED,
+    PSD_RGB,
+    PSD_CMYK,
+    PSD_MULTICHANNEL,
+    PSD_DUOTONE,
+    PSD_LAB,
+};
+
+===== END OF CONTEXT FOR F4598 =====
+
+===== FUNCTION F8733 =====
+   1| void rtmp_handle_control(rtmp_session_t *rsession, int amfnumber)
+   2| {
+   3| 	rtmp_state_t *state = &rsession->amfstate[amfnumber];
+   4| 	char buf[200] = { 0 };
+   5| 	char *p = buf;
+   6| 	int type = state->buf[0] << 8 | state->buf[1];
+   7| 	int i;
+   8| 
+   9| 	for (i = 2; i < state->origlen; i++) {
+  10| 		p += sprintf(p, "%02x ", state->buf[i] & 0xFF);
+  11| 	}
+  12| 
+  13| 	switch_log_printf(SWITCH_CHANNEL_UUID_LOG(rsession->uuid), SWITCH_LOG_DEBUG, "Control (%d): %s\n", type, buf);
+  14| 
+  15| 	switch(type) {
+  16| 		case RTMP_CTRL_STREAM_BEGIN:
+  17| 			break;
+  18| 		case RTMP_CTRL_PING_REQUEST:
+  19| 			{
+  20| 				unsigned char buf[] = {
+  21| 					INT16(RTMP_CTRL_PING_RESPONSE),
+  22| 					state->buf[2], state->buf[3], state->buf[4], state->buf[5]
+  23| 				};
+  24| 				rtmp_send_message(rsession, amfnumber, 0, RTMP_TYPE_USERCTRL, 0, buf, sizeof(buf), 0);
+  25| 				switch_log_printf(SWITCH_CHANNEL_UUID_LOG(rsession->uuid), SWITCH_LOG_DEBUG, "Ping request\n");
+  26| 			}
+  27| 			break;
+  28| 		case RTMP_CTRL_PING_RESPONSE:
+  29| 			{
+  30| 				uint32_t now = ((switch_micro_time_now()/1000) & 0xFFFFFFFF);
+  31| 				uint32_t sent = state->buf[2] << 24 | state->buf[3] << 16 | state->buf[4] << 8 | state->buf[5];
+  32| 
+  33| 				switch_log_printf(SWITCH_CHANNEL_UUID_LOG(rsession->uuid), SWITCH_LOG_INFO, "Ping reply: %d ms\n", (int)(now - sent));
+  34| 			}
+  35| 			break;
+  36| 		case RTMP_CTRL_SET_BUFFER_LENGTH:
+  37| 			{
+  38| 				uint32_t stream_id = state->buf[2] << 24 | state->buf[3] << 16 | state->buf[4] << 8 | state->buf[5];
+  39| 				uint32_t length = state->buf[6] << 24 | state->buf[7] << 16 | state->buf[8] << 8 | state->buf[9];
+  40| 				switch_log_printf(SWITCH_CHANNEL_LOG, SWITCH_LOG_INFO, "stream=%u Client buffer set to %ums\n", stream_id, length);
+  41| 			}
+  42| 			break;
+  43| 		default:
+  44| 			switch_log_printf(SWITCH_CHANNEL_UUID_LOG(rsession->uuid), SWITCH_LOG_WARNING, "[amfnumber=%d] Unhandled control packet (type=0x%x)\n",
+  45| 				amfnumber, type);
+  46| 	}
+  47| }
+===== END OF F8733 =====
+===== CONTEXT FOR F8733 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function internal_hdrchr() (referenced by the target function) ---- */
+static const char* internal_hdrchr(const char* ptr, const char needle)
+{
+    if (*ptr == '\n') {
+        return nullptr; /* stray LF */
+    }
+
+    while (1) {
+        if (*ptr == '\0') {
+            return nullptr;
+        } else if (*ptr == needle) {
+            return ptr;
+        } else if (*ptr == '\n') {
+            if (ptr[-1] == '\r' && ptr[1] != ' ' && ptr[1] != '\t') {
+                return nullptr; /* end of header */
+            }
+        }
+        ++ptr;
+    }
+
+    return nullptr; /* never gets here */
+}
+
+/* ---- same file: function internal_find_param() (referenced by the target function) ---- */
+static const char* internal_find_param(const char* ptr, const char* name)
+{
+    int namelen = strlen(name);
+
+    while (1) {
+        ptr = internal_hdrchr(ptr, ';');
+        if (!ptr) {
+            return nullptr;
+        }
+        ++ptr;
+
+        ptr = internal_skip_lws(ptr);
+        if (!ptr || !*ptr) {
+            return nullptr;
+        }
+
+        /* Case insensitive, see RFC 3261 7.3.1 notes above. */
+        if (strncasecmp(ptr, name, namelen) == 0 && *(ptr + namelen) == '=') {
+            ptr += namelen + 1;
+            return ptr;
+        }
+    }
+
+    return nullptr; /* never gets here */
+}
+
+/* ---- same file: function internal_find_header() (referenced by the target function) ---- */
+static const char* internal_find_header(const char* msg, const char* name, const char* shortname,
+        bool content)
+{
+    const char *ptr = msg;
+    int namelen = strlen(name);
+    int shortnamelen = shortname ? strlen(shortname) : 0;
+
+    while (1) {
+        int is_short = 0;
+        /* RFC3261, 7.3.1: When comparing header fields, field names
+         * are always case-insensitive.  Unless otherwise stated in
+         * the definition of a particular header field, field values,
+         * parameter names, and parameter values are case-insensitive.
+         * Tokens are always case-insensitive.  Unless specified
+         * otherwise, values expressed as quoted strings are case-
+         * sensitive.
+         *
+         * Ergo, strcasecmp, because:
+         *   To:...;tag=bla == TO:...;TAG=BLA
+         * But:
+         *   Warning: "something" != Warning: "SoMeThInG"
+         */
+        if (strncasecmp(ptr, name, namelen) == 0 ||
+                (shortname && (is_short = 1) &&
+                    strncasecmp(ptr, shortname, shortnamelen) == 0)) {
+            const char *tmp = ptr + (is_short ? strlen(shortname) : strlen(name));
+            while (*tmp == ' ' || *tmp == '\t') {
+                ++tmp;
+            }
+            if (*tmp == ':') {
+                /* Found */
+                if (content) {
+                    /* We just want the content */
+                    ptr = internal_skip_lws(tmp + 1);
+                }
+                break;
+            }
+        }
+
+        /* Seek to next line, but not past EOH */
+        ptr = strchr(ptr, '\n');
+        if (!ptr || ptr[-1] != '\r' || (ptr[1] == '\r' && ptr[2] == '\n')) {
+            if (ptr && ptr[-1] != '\r') {
+                WARNING("Missing CR during header scan at pos %d", int(ptr - msg));
+                /* continue? */
+            }
+            return nullptr;
+        }
+        ++ptr;
+    }
+
+    return ptr;
+}
+
+/* ---- same file: function TEST() (it references the target function) ---- */
+TEST(Parser, get_peer_tag__notag) {
+    EXPECT_STREQ(nullptr, get_peer_tag("...\r\nTo: <abc>\r\n;tag=notag\r\n\r\n"));
+}
+
+/* ---- same file: function TEST() (it references the target function) ---- */
+TEST(Parser, get_peer_tag__normal) {
+    EXPECT_STREQ("normal", get_peer_tag("...\r\nTo: <abc>;t2=x;tag=normal;t3=y\r\n\r\n"));
+}
+
+/* ---- same file: function TEST() (it references the target function) ---- */
+TEST(Parser, get_peer_tag__upper) {
+    EXPECT_STREQ("upper", get_peer_tag("...\r\nTo: <abc>;t2=x;TAG=upper;t3=y\r\n\r\n"));
+}
+
+/* ---- same file: function TEST() (it references the target function) ---- */
+TEST(Parser, get_peer_tag__normal_2) {
+    EXPECT_STREQ("normal2", get_peer_tag("...\r\nTo: abc;tag=normal2\r\n\r\n"));
+}
+
+/* ---- same file: function TEST() (it references the target function) ---- */
+TEST(Parser, get_peer_tag__folded) {
+    EXPECT_STREQ("folded", get_peer_tag("...\r\nTo: <abc>\r\n ;tag=folded\r\n\r\n"));
+}
+
+/* ---- same file: function TEST() (it references the target function) ---- */
+TEST(Parser, get_peer_tag__space) {
+    EXPECT_STREQ("space", get_peer_tag("...\r\nTo: <abc> ;tag=space\r\n\r\n"));
+}
+
+/* ---- same file: function TEST() (it references the target function) ---- */
+TEST(Parser, get_peer_tag__space_2) {
+    EXPECT_STREQ("space2", get_peer_tag("...\r\nTo \t:\r\n abc\r\n ;tag=space2\r\n\r\n"));
+}
+
+===== END OF CONTEXT FOR F8733 =====
+
+===== FUNCTION F1310 =====
+   1| struct bt_att_req *bt_att_find_req_by_user_data(struct bt_conn *conn, const void *user_data)
+   2| {
+   3| 	struct bt_att *att;
+   4| 	struct bt_att_chan *chan;
+   5| 	struct bt_att_req *req;
+   6| 
+   7| 	if (user_data == NULL) {
+   8| 		return NULL;
+   9| 	}
+  10| 
+  11| 	att = att_get(conn);
+  12| 	if (!att) {
+  13| 		return NULL;
+  14| 	}
+  15| 
+  16| 	SYS_SLIST_FOR_EACH_CONTAINER(&att->chans, chan, node) {
+  17| 		if (chan->req != NULL && chan->req->user_data == user_data) {
+  18| 			return chan->req;
+  19| 		}
+  20| 	}
+  21| 
+  22| 	SYS_SLIST_FOR_EACH_CONTAINER(&att->reqs, req, node) {
+  23| 		if (req->user_data == user_data) {
+  24| 			return req;
+  25| 		}
+  26| 	}
+  27| 
+  28| 	return NULL;
+  29| }
+===== END OF F1310 =====
+===== CONTEXT FOR F1310 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function pdfioDictSetString() (referenced by the target function) ---- */
+bool					// O - `true` on success, `false` on failure
+pdfioDictSetString(pdfio_dict_t  *dict,	// I - Dictionary
+                  const char     *key,	// I - Key
+                  const char     *value)// I - Value
+{
+  _pdfio_value_t temp;			// New value
+
+
+  // Range check input...
+  if (!dict || !key || !value)
+    return (false);
+
+  // Set the key/value pair...
+  temp.type         = PDFIO_VALTYPE_STRING;
+  temp.value.string = value;
+
+  return (_pdfioDictSetValue(dict, key, &temp));
+}
+
+===== END OF CONTEXT FOR F1310 =====
+
+===== FUNCTION F7843 =====
+   1| template <>
+   2| bool TYPVAL<double>::SetValue_char(const char *p, int n)
+   3| {
+   4|   if (p && n > 0) {
+   5|     char buf[64];
+   6| 
+   7|     for (; n > 0 && *p == ' '; p++)
+   8|       n--;
+   9| 
+  10|     memcpy(buf, p, MY_MIN(n, 31));
+  11|     buf[n] = '\0';
+  12|     Tval = atof(buf);
+  13| 
+  14|     if (trace(2))
+  15|       htrc(" setting double: '%s' -> %lf\n", buf, Tval);
+  16| 
+  17|     Null = false;
+  18|   } else {
+  19|     Reset();
+  20|     Null = Nullable;
+  21|   } // endif p
+  22| 
+  23|   return false;
+  24| } // end of SetValue
+===== END OF F7843 =====
+===== CONTEXT FOR F7843 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function sqlite3changeset_next() (referenced by the target function) ---- */
+int sqlite3changeset_next(sqlite3_changeset_iter *p){
+  return sessionChangesetNext(p, 0, 0, 0);
+}
+
+/* ---- same file: function sqlite3changeset_pk() (referenced by the target function) ---- */
+int sqlite3changeset_pk(
+  sqlite3_changeset_iter *pIter,  /* Iterator object */
+  unsigned char **pabPK,          /* OUT: Array of boolean - true for PK cols */
+  int *pnCol                      /* OUT: Number of entries in output array */
+){
+  *pabPK = pIter->abPK;
+  if( pnCol ) *pnCol = pIter->nCol;
+  return SQLITE_OK;
+}
+
+/* ---- same file: function sessionSelectRow() (referenced by the target function) ---- */
+static int sessionSelectRow(
+  sqlite3 *db,                    /* Database handle */
+  const char *zTab,               /* Table name */
+  SessionApplyCtx *p              /* Session changeset-apply context */
+){
+  /* TODO */
+  return sessionSelectStmt(db, p->bIgnoreNoop,
+      "main", zTab, p->bRowid, p->nCol, p->azCol, p->abPK, &p->pSelect, &p->zErr
+  );
+}
+
+/* ---- same file: function sessionUpdateFree() (referenced by the target function) ---- */
+static void sessionUpdateFree(SessionApplyCtx *p){
+  SessionUpdate *pUp;
+  SessionUpdate *pNext;
+  for(pUp=p->pUp; pUp; pUp=pNext){
+    pNext = pUp->pNext;
+    sqlite3_finalize(pUp->pStmt);
+    sqlite3_free(pUp);
+  }
+  p->pUp = 0;
+  sqlite3_free(p->aUpdateMask);
+  p->aUpdateMask = 0;
+}
+
+/* ---- same file: function sqlite3changeset_op() (referenced by the target function) ---- */
+int sqlite3changeset_op(
+  sqlite3_changeset_iter *pIter,  /* Iterator handle */
+  const char **pzTab,             /* OUT: Pointer to table name */
+  int *pnCol,                     /* OUT: Number of columns in table */
+  int *pOp,                       /* OUT: SQLITE_INSERT, DELETE or UPDATE */
+  int *pbIndirect                 /* OUT: True if change is indirect */
+){
+  *pOp = pIter->op;
+  *pnCol = pIter->nCol;
+  *pzTab = pIter->zTab;
+  if( pbIndirect ) *pbIndirect = pIter->bIndirect;
+  return SQLITE_OK;
+}
+
+/* ---- same file: function sqlite3changeset_finalize() (referenced by the target function) ---- */
+int sqlite3changeset_finalize(sqlite3_changeset_iter *p){
+  int rc = SQLITE_OK;
+  if( p ){
+    int i;                        /* Used to iterate through p->apValue[] */
+    rc = p->rc;
+    if( p->apValue ){
+      for(i=0; i<p->nCol*2; i++) sqlite3ValueFree(p->apValue[i]);
+    }
+    sqlite3_free(p->tblhdr.aBuf);
+    sqlite3_free(p->in.buf.aBuf);
+    sqlite3_free(p);
+  }
+  return rc;
+}
+
+/* ---- same file: function sessionStat1Sql() (referenced by the target function) ---- */
+static int sessionStat1Sql(sqlite3 *db, SessionApplyCtx *p){
+  int rc = sessionSelectRow(db, "sqlite_stat1", p);
+  if( rc==SQLITE_OK ){
+    rc = sessionPrepare(db, &p->pInsert, 0,
+        "INSERT INTO main.sqlite_stat1 VALUES(?1, "
+        "CASE WHEN length(?2)=0 AND typeof(?2)='blob' THEN NULL ELSE ?2 END, "
+        "?3)"
+    );
+  }
+  if( rc==SQLITE_OK ){
+    rc = sessionPrepare(db, &p->pDelete, 0,
+        "DELETE FROM main.sqlite_stat1 WHERE tbl=?1 AND idx IS "
+        "CASE WHEN length(?2)=0 AND typeof(?2)='blob' THEN NULL ELSE ?2 END "
+        "AND (?4 OR stat IS ?3)"
+    );
+  }
+  return rc;
+}
+
+/* ---- same file: function sqlite3changeset_apply() (referenced by the target function) ---- */
+int sqlite3changeset_apply(
+  sqlite3 *db,                    /* Apply change to "main" db of this handle */
+  int nChangeset,                 /* Size of changeset in bytes */
+  void *pChangeset,               /* Changeset blob */
+  int(*xFilter)(
+    void *pCtx,                   /* Copy of sixth arg to _apply() */
+    const char *zTab              /* Table name */
+  ),
+  int(*xConflict)(
+    void *pCtx,                   /* Copy of fifth arg to _apply() */
+    int eConflict,                /* DATA, MISSING, CONFLICT, CONSTRAINT */
+    sqlite3_changeset_iter *p     /* Handle describing change and conflict */
+  ),
+  void *pCtx                      /* First argument passed to xConflict */
+){
+  return sessionChangesetApplyV23(db, 
+      nChangeset, pChangeset, 0, 0, 
+      xFilter, 0, xConflict, pCtx, 
+      0, 0, 0
+  );
+}
+
+/* ---- same file: function sessionInsertRow() (referenced by the target function) ---- */
+static int sessionInsertRow(
+  sqlite3 *db,                    /* Database handle */
+  const char *zTab,               /* Table name */
+  SessionApplyCtx *p              /* Session changeset-apply context */
+){
+  int rc = SQLITE_OK;
+  int i;
+  SessionBuffer buf = {0, 0, 0};
+
+  sessionAppendStr(&buf, "INSERT INTO main.", &rc);
+  sessionAppendIdent(&buf, zTab, &rc);
+  sessionAppendStr(&buf, "(", &rc);
+  for(i=0; i<p->nCol; i++){
+    if( i!=0 ) sessionAppendStr(&buf, ", ", &rc);
+    sessionAppendIdent(&buf, p->azCol[i], &rc);
+  }
+
+  sessionAppendStr(&buf, ") VALUES(?", &rc);
+  for(i=1; i<p->nCol; i++){
+    sessionAppendStr(&buf, ", ?", &rc);
+  }
+  sessionAppendStr(&buf, ")", &rc);
+
+  if( rc==SQLITE_OK ){
+    rc = sessionPrepare(db, &p->pInsert, &p->zErr, (char*)buf.aBuf);
+  }
+  sqlite3_free(buf.aBuf);
+  return rc;
+}
+
+/* ---- same file: function sessionDeleteRow() (referenced by the target function) ---- */
+static int sessionDeleteRow(
+  sqlite3 *db,                    /* Database handle */
+  const char *zTab,               /* Table name */
+  SessionApplyCtx *p              /* Session changeset-apply context */
+){
+  int i;
+  const char *zSep = "";
+  int rc = SQLITE_OK;
+  SessionBuffer buf = {0, 0, 0};
+  int nPk = 0;
+
+  sessionAppendStr(&buf, "DELETE FROM main.", &rc);
+  sessionAppendIdent(&buf, zTab, &rc);
+  sessionAppendStr(&buf, " WHERE ", &rc);
+
+  for(i=0; i<p->nCol; i++){
+    if( p->abPK[i] ){
+      nPk++;
+      sessionAppendStr(&buf, zSep, &rc);
+      sessionAppendIdent(&buf, p->azCol[i], &rc);
+      sessionAppendStr(&buf, " = ?", &rc);
+      sessionAppendInteger(&buf, i+1, &rc);
+      zSep = " AND ";
+    }
+  }
+
+  if( nPk<p->nCol ){
+    sessionAppendStr(&buf, " AND (?", &rc);
+    sessionAppendInteger(&buf, p->nCol+1, &rc);
+    sessionAppendStr(&buf, " OR ", &rc);
+
+    zSep = "";
+    for(i=0; i<p->nCol; i++){
+      if( !p->abPK[i] ){
+        sessionAppendStr(&buf, zSep, &rc);
+        sessionAppendIdent(&buf, p->azCol[i], &rc);
+        sessionAppendStr(&buf, " IS ?", &rc);
+        sessionAppendInteger(&buf, i+1, &rc);
+        zSep = "AND ";
+      }
+    }
+    sessionAppendStr(&buf, ")", &rc);
+  }
+
+  if( rc==SQLITE_OK ){
+    rc = sessionPrepare(db, &p->pDelete, &p->zErr, (char*)buf.aBuf);
+  }
+  sqlite3_free(buf.aBuf);
+
+  return rc;
+}
+
+/* ---- same file: function sessionApplyOneWithRetry() (referenced by the target function) ---- */
+static int sessionApplyOneWithRetry(
+  sqlite3 *db,                    /* Apply change to "main" db of this handle */
+  sqlite3_changeset_iter *pIter,  /* Changeset iterator to read change from */
+  SessionApplyCtx *pApply,        /* Apply context */
+  int(*xConflict)(void*, int, sqlite3_changeset_iter*),
+  void *pCtx                      /* First argument passed to xConflict */
+){
+  int bReplace = 0;
+  int bRetry = 0;
+  int rc;
+
+  rc = sessionApplyOneOp(pIter, pApply, xConflict, pCtx, &bReplace, &bRetry);
+  if( rc==SQLITE_OK ){
+    /* If the bRetry flag is set, the change has not been applied due to an
+    ** SQLITE_CHANGESET_DATA problem (i.e. this is an UPDATE or DELETE and
+    ** a row with the correct PK is present in the db, but one or more other
+    ** fields do not contain the expected values) and the conflict handler 
+    ** returned SQLITE_CHANGESET_REPLACE. In this case retry the operation,
+    ** but pass NULL as the final argument so that sessionApplyOneOp() ignores
+    ** the SQLITE_CHANGESET_DATA problem.  */
+    if( bRetry ){
+      assert( pIter->op==SQLITE_UPDATE || pIter->op==SQLITE_DELETE );
+      rc = sessionApplyOneOp(pIter, pApply, xConflict, pCtx, 0, 0);
+    }
+
+    /* If the bReplace flag is set, the change is an INSERT that has not
+    ** been performed because the database already contains a row with the
+    ** specified primary key and the conflict handler returned
+    ** SQLITE_CHANGESET_REPLACE. In this case remove the conflicting row
+    ** before reattempting the INSERT.  */
+    else if( bReplace ){
+      assert( pIter->op==SQLITE_INSERT );
+      rc = sqlite3_exec(db, "SAVEPOINT replace_op", 0, 0, 0);
+      if( rc==SQLITE_OK ){
+        rc = sessionBindRow(pIter, 
+            sqlite3changeset_new, pApply->nCol, pApply->abPK, pApply->pDelete);
+        sqlite3_bind_int(pApply->pDelete, pApply->nCol+1, 1);
+      }
+      if( rc==SQLITE_OK ){
+        sqlite3_step(pApply->pDelete);
+        rc = sqlite3_reset(pApply->pDelete);
+      }
+      if( rc==SQLITE_OK ){
+        rc = sessionApplyOneOp(pIter, pApply, xConflict, pCtx, 0, 0);
+      }
+      if( rc==SQLITE_OK ){
+        rc = sqlite3_exec(db, "RELEASE replace_op", 0, 0, 0);
+      }
+    }
+  }
+
+  return rc;
+}
+
+/* ---- same file: definition referenced by the target function ---- */
+typedef struct SessionApplyCtx SessionApplyCtx;
+struct SessionApplyCtx {
+  sqlite3 *db;
+  sqlite3_stmt *pDelete;          /* DELETE statement */
+  sqlite3_stmt *pInsert;          /* INSERT statement */
+  sqlite3_stmt *pSelect;          /* SELECT statement */
+  int nCol;                       /* Size of azCol[] and abPK[] arrays */
+  const char **azCol;             /* Array of column names */
+  u8 *abPK;                       /* Boolean array - true if column is in PK */
+  u32 *aUpdateMask;               /* Used by sessionUpdateFind */
+  SessionUpdate *pUp;
+  int bStat1;                     /* True if table is sqlite_stat1 */
+  int bDeferConstraints;          /* True to defer constraints */
+  int bInvertConstraints;         /* Invert when iterating constraints buffer */
+  SessionBuffer constraints;      /* Deferred constraints are stored here */
+  SessionBuffer rebase;           /* Rebase information (if any) here */
+  u8 bRebaseStarted;              /* If table header is already in rebase */
+  u8 bRebase;                     /* True to collect rebase information */
+  u8 bIgnoreNoop;                 /* True to ignore no-op conflicts */
+  u8 bNoUpdateLoop;               /* No update-loop processing */
+  int bRowid;
+  char *zErr;                     /* Error message, if any */
+};
+
+===== END OF CONTEXT FOR F7843 =====
+
+END OF BATCH e7_post_fakectx_B03

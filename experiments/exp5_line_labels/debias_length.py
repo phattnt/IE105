@@ -14,7 +14,7 @@ Baselines on every set: random (AUPRC = prevalence, ROC 0.5) and length-only (lo
 and log lines, 5-fold cross-validation grouped by project).
 
     python debias_length.py --data ../../data/secvul_lines --primevul ../../data/primevul \
-        --runs results/<run> ... [--out ../../data/debias_length.json]
+        --runs thu_nghiem/<thu_nghiem>/results/<run> ... [--out ../../data/debias_length.json]
 """
 import argparse
 import json

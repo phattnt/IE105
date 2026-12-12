@@ -1,0 +1,851 @@
+BATCH e5_post_code_B08: 9 functions. IDs in order: A2688, A1374, A3959, A9582, A4164, A9653, A2465, A3298, A6581
+
+===== FUNCTION A2688 =====
+   1| struct acomp_req *acomp_request_clone(struct acomp_req *req,
+   2| 				      size_t total, gfp_t gfp)
+   3| {
+   4| 	struct crypto_tfm *tfm = req->base.tfm;
+   5| 	struct acomp_req *nreq;
+   6| 	size_t len;
+   7| 
+   8| 	len = sizeof(*req) +
+   9| 	      crypto_acomp_reqsize(crypto_acomp_reqtfm(req));
+  10| 	len = ALIGN(len, CRYPTO_MINALIGN);
+  11| 
+  12| 	nreq = kzalloc(len, gfp);
+  13| 	if (!nreq) {
+  14| 		req->base.tfm = tfm->fb;
+  15| 		return req;
+  16| 	}
+  17| 
+  18| 	memcpy(nreq, req, sizeof(*req));
+  19| 	nreq->base.flags &= ~CRYPTO_TFM_REQ_ON_STACK;
+  20| 
+  21| 	if (req->src == &req->chain.ssg)
+  22| 		nreq->src = &nreq->chain.ssg;
+  23| 	if (req->dst == &req->chain.dsg)
+  24| 		nreq->dst = &nreq->chain.dsg;
+  25| 	return nreq;
+  26| }
+===== END OF A2688 =====
+
+===== FUNCTION A1374 =====
+   1| void tcp_ao_connect_init(struct sock *sk)
+   2| {
+   3| 	struct tcp_sock *tp = tcp_sk(sk);
+   4| 	struct tcp_ao_info *ao_info;
+   5| 	struct hlist_node *next;
+   6| 	union tcp_ao_addr *addr;
+   7| 	struct tcp_ao_key *key;
+   8| 	int family, l3index;
+   9| 
+  10| 	ao_info = rcu_dereference_protected(tp->ao_info,
+  11| 					    lockdep_sock_is_held(sk));
+  12| 	if (!ao_info)
+  13| 		return;
+  14| 
+  15| 	/* Remove all keys that don't match the peer */
+  16| 	family = sk->sk_family;
+  17| 	if (family == AF_INET)
+  18| 		addr = (union tcp_ao_addr *)&sk->sk_daddr;
+  19| #if IS_ENABLED(CONFIG_IPV6)
+  20| 	else if (family == AF_INET6)
+  21| 		addr = (union tcp_ao_addr *)&sk->sk_v6_daddr;
+  22| #endif
+  23| 	else
+  24| 		return;
+  25| 	l3index = l3mdev_master_ifindex_by_index(sock_net(sk),
+  26| 						 sk->sk_bound_dev_if);
+  27| 
+  28| 	hlist_for_each_entry_safe(key, next, &ao_info->head, node) {
+  29| 		if (!tcp_ao_key_cmp(key, l3index, addr, key->prefixlen, family, -1, -1))
+  30| 			continue;
+  31| 
+  32| 		if (key == ao_info->current_key)
+  33| 			ao_info->current_key = NULL;
+  34| 		if (key == ao_info->rnext_key)
+  35| 			ao_info->rnext_key = NULL;
+  36| 		hlist_del_rcu(&key->node);
+  37| 		atomic_sub(tcp_ao_sizeof_key(key), &sk->sk_omem_alloc);
+  38| 		call_rcu(&key->rcu, tcp_ao_key_free_rcu);
+  39| 	}
+  40| 
+  41| 	key = tp->af_specific->ao_lookup(sk, sk, -1, -1);
+  42| 	if (key) {
+  43| 		/* if current_key or rnext_key were not provided,
+  44| 		 * use the first key matching the peer
+  45| 		 */
+  46| 		if (!ao_info->current_key)
+  47| 			ao_info->current_key = key;
+  48| 		if (!ao_info->rnext_key)
+  49| 			ao_info->rnext_key = key;
+  50| 		tp->tcp_header_len += tcp_ao_len_aligned(key);
+  51| 
+  52| 		ao_info->lisn = htonl(tp->write_seq);
+  53| 		ao_info->snd_sne = 0;
+  54| 	} else {
+  55| 		/* Can't happen: tcp_connect() verifies that there's
+  56| 		 * at least one tcp-ao key that matches the remote peer.
+  57| 		 */
+  58| 		WARN_ON_ONCE(1);
+  59| 		rcu_assign_pointer(tp->ao_info, NULL);
+  60| 		kfree(ao_info);
+  61| 	}
+  62| }
+===== END OF A1374 =====
+
+===== FUNCTION A3959 =====
+   1| static __init void tracer_init_tracefs_work_func(struct work_struct *work)
+   2| {
+   3| 	/*
+   4| 	 * Do not attempt to initialize tracefs if tracing was disabled or
+   5| 	 * failed to allocate
+   6| 	 */
+   7| 	if (tracing_disabled)
+   8| 		return;
+   9| 
+  10| 	event_trace_init();
+  11| 
+  12| 	init_tracer_tracefs(&global_trace, NULL);
+  13| 	ftrace_init_tracefs_toplevel(&global_trace, NULL);
+  14| 
+  15| 	trace_create_file("tracing_thresh", TRACE_MODE_WRITE, NULL,
+  16| 			&global_trace, &tracing_thresh_fops);
+  17| 
+  18| 	trace_create_file("README", TRACE_MODE_READ, NULL,
+  19| 			NULL, &tracing_readme_fops);
+  20| 
+  21| 	trace_create_file("saved_cmdlines", TRACE_MODE_READ, NULL,
+  22| 			NULL, &tracing_saved_cmdlines_fops);
+  23| 
+  24| 	trace_create_file("saved_cmdlines_size", TRACE_MODE_WRITE, NULL,
+  25| 			  NULL, &tracing_saved_cmdlines_size_fops);
+  26| 
+  27| 	trace_create_file("saved_tgids", TRACE_MODE_READ, NULL,
+  28| 			NULL, &tracing_saved_tgids_fops);
+  29| 
+  30| 	trace_create_eval_file(NULL);
+  31| 
+  32| #ifdef CONFIG_MODULES
+  33| 	register_module_notifier(&trace_module_nb);
+  34| #endif
+  35| 
+  36| #ifdef CONFIG_DYNAMIC_FTRACE
+  37| 	trace_create_file("dyn_ftrace_total_info", TRACE_MODE_READ, NULL,
+  38| 			NULL, &tracing_dyn_info_fops);
+  39| #endif
+  40| 
+  41| 	create_trace_instances(NULL);
+  42| 
+  43| 	update_tracer_options();
+  44| }
+===== END OF A3959 =====
+
+===== FUNCTION A9582 =====
+   1| __bpf_kfunc struct bpf_crypto_ctx *
+   2| bpf_crypto_ctx_create(const struct bpf_crypto_params *params, u32 params__sz,
+   3| 		      int *err)
+   4| {
+   5| 	const struct bpf_crypto_type *type;
+   6| 	struct bpf_crypto_ctx *ctx;
+   7| 
+   8| 	if (!params ||
+   9| 	    params__sz != sizeof(struct bpf_crypto_params) ||
+  10| 	    params->reserved[0] || params->reserved[1]) {
+  11| 		*err = -EINVAL;
+  12| 		return NULL;
+  13| 	}
+  14| 
+  15| 	type = bpf_crypto_get_type(params->type);
+  16| 	if (IS_ERR(type)) {
+  17| 		*err = PTR_ERR(type);
+  18| 		return NULL;
+  19| 	}
+  20| 
+  21| 	if (!type->has_algo(params->algo)) {
+  22| 		*err = -EOPNOTSUPP;
+  23| 		goto err_module_put;
+  24| 	}
+  25| 
+  26| 	if (!!params->authsize ^ !!type->setauthsize) {
+  27| 		*err = -EOPNOTSUPP;
+  28| 		goto err_module_put;
+  29| 	}
+  30| 
+  31| 	if (!params->key_len || params->key_len > sizeof(params->key)) {
+  32| 		*err = -EINVAL;
+  33| 		goto err_module_put;
+  34| 	}
+  35| 
+  36| 	ctx = kzalloc_obj(*ctx);
+  37| 	if (!ctx) {
+  38| 		*err = -ENOMEM;
+  39| 		goto err_module_put;
+  40| 	}
+  41| 
+  42| 	ctx->type = type;
+  43| 	ctx->tfm = type->alloc_tfm(params->algo);
+  44| 	if (IS_ERR(ctx->tfm)) {
+  45| 		*err = PTR_ERR(ctx->tfm);
+  46| 		goto err_free_ctx;
+  47| 	}
+  48| 
+  49| 	if (params->authsize) {
+  50| 		*err = type->setauthsize(ctx->tfm, params->authsize);
+  51| 		if (*err)
+  52| 			goto err_free_tfm;
+  53| 	}
+  54| 
+  55| 	*err = type->setkey(ctx->tfm, params->key, params->key_len);
+  56| 	if (*err)
+  57| 		goto err_free_tfm;
+  58| 
+  59| 	if (type->get_flags(ctx->tfm) & CRYPTO_TFM_NEED_KEY) {
+  60| 		*err = -EINVAL;
+  61| 		goto err_free_tfm;
+  62| 	}
+  63| 
+  64| 	ctx->siv_len = type->ivsize(ctx->tfm) + type->statesize(ctx->tfm);
+  65| 
+  66| 	refcount_set(&ctx->usage, 1);
+  67| 
+  68| 	return ctx;
+  69| 
+  70| err_free_tfm:
+  71| 	type->free_tfm(ctx->tfm);
+  72| err_free_ctx:
+  73| 	kfree(ctx);
+  74| err_module_put:
+  75| 	module_put(type->owner);
+  76| 
+  77| 	return NULL;
+  78| }
+===== END OF A9582 =====
+
+===== FUNCTION A4164 =====
+   1| static void amdgpu_gem_object_close(struct drm_gem_object *obj,
+   2| 				    struct drm_file *file_priv)
+   3| {
+   4| 	struct amdgpu_bo *bo = gem_to_amdgpu_bo(obj);
+   5| 	struct amdgpu_device *adev = amdgpu_ttm_adev(bo->tbo.bdev);
+   6| 	struct amdgpu_fpriv *fpriv = file_priv->driver_priv;
+   7| 	struct amdgpu_vm *vm = &fpriv->vm;
+   8| 
+   9| 	struct dma_fence *fence = NULL;
+  10| 	struct amdgpu_bo_va *bo_va;
+  11| 	struct drm_exec exec;
+  12| 	long r;
+  13| 
+  14| 	drm_exec_init(&exec, DRM_EXEC_IGNORE_DUPLICATES, 0);
+  15| 	drm_exec_until_all_locked(&exec) {
+  16| 		r = drm_exec_prepare_obj(&exec, &bo->tbo.base, 1);
+  17| 		drm_exec_retry_on_contention(&exec);
+  18| 		if (unlikely(r))
+  19| 			goto out_unlock;
+  20| 
+  21| 		r = amdgpu_vm_lock_pd(vm, &exec, 0);
+  22| 		drm_exec_retry_on_contention(&exec);
+  23| 		if (unlikely(r))
+  24| 			goto out_unlock;
+  25| 	}
+  26| 
+  27| 	if (!amdgpu_vm_is_bo_always_valid(vm, bo))
+  28| 		amdgpu_evf_mgr_detach_fence(&fpriv->evf_mgr, bo);
+  29| 
+  30| 	bo_va = amdgpu_vm_bo_find(vm, bo);
+  31| 	if (!bo_va || --bo_va->ref_count)
+  32| 		goto out_unlock;
+  33| 
+  34| 	amdgpu_vm_bo_del(adev, bo_va);
+  35| 	amdgpu_vm_bo_update_shared(bo);
+  36| 	if (!amdgpu_vm_ready(vm))
+  37| 		goto out_unlock;
+  38| 
+  39| 	r = amdgpu_vm_clear_freed(adev, vm, &fence);
+  40| 	if (unlikely(r < 0) && !drm_dev_is_unplugged(adev_to_drm(adev)))
+  41| 		dev_err(adev->dev, "failed to clear page "
+  42| 			"tables on GEM object close (%ld)\n", r);
+  43| 	if (r || !fence)
+  44| 		goto out_unlock;
+  45| 
+  46| 	amdgpu_bo_fence(bo, fence, true);
+  47| 	dma_fence_put(fence);
+  48| 
+  49| out_unlock:
+  50| 	if (r && !drm_dev_is_unplugged(adev_to_drm(adev)))
+  51| 		dev_err(adev->dev, "leaking bo va (%ld)\n", r);
+  52| 	drm_exec_fini(&exec);
+  53| }
+===== END OF A4164 =====
+
+===== FUNCTION A9653 =====
+    1| static int key_or_keyring_common(struct key *dest_keyring,
+    2| 				 const struct key_type *type,
+    3| 				 const union key_payload *payload,
+    4| 				 struct key *trusted, bool check_dest)
+    5| {
+    6| 	const struct public_key_signature *sig;
+    7| 	struct key *key = NULL;
+    8| 	int ret;
+    9| 
+   10| 	pr_devel("==>%s()\n", __func__);
+   11| 
+   12| 	if (!dest_keyring)
+   13| 		return -ENOKEY;
+   14| 	else if (dest_keyring->type != &key_type_keyring)
+   15| 		return -EOPNOTSUPP;
+   16| 
+   17| 	if (!trusted && !check_dest)
+   18| 		return -ENOKEY;
+   19| 
+   20| 	if (type != &key_type_asymmetric)
+   21| 		return -EOPNOTSUPP;
+   22| 
+   23| 	sig = payload->data[asym_auth];
+   24| 	if (!sig)
+   25| 		return -ENOPKG;
+   26| 	if (!sig->auth_ids[0] && !sig->auth_ids[1] && !sig->auth_ids[2])
+   27| 		return -ENOKEY;
+   28| 
+   29| 	if (trusted) {
+   30| 		if (trusted->type == &key_type_keyring) {
+   31| 			/* See if we have a key that signed this one. */
+   32| 			key = find_asymmetric_key(trusted, sig->auth_ids[0],
+   33| 						  sig->auth_ids[1],
+   34| 						  sig->auth_ids[2], false);
+   35| 			if (IS_ERR(key))
+   36| 				key = NULL;
+   37| 		} else if (trusted->type == &key_type_asymmetric) {
+   38| 			const struct asymmetric_key_ids *kids;
+   39| 			const struct asymmetric_key_id **signer_ids;
+   40| 
+   41| 			kids = asymmetric_key_ids(trusted);
+   42| 			if (!kids)
+   43| 				return -ENOKEY;
+   44| 
+   45| 			signer_ids = (const struct asymmetric_key_id **)kids->id;
+   46| 
+   47| 			/*
+   48| 			 * The auth_ids come from the candidate key (the
+   49| 			 * one that is being considered for addition to
+   50| 			 * dest_keyring) and identify the key that was
+   51| 			 * used to sign.
+   52| 			 *
+   53| 			 * The signer_ids are identifiers for the
+   54| 			 * signing key specified for dest_keyring.
+   55| 			 *
+   56| 			 * The first auth_id is the preferred id, 2nd and
+   57| 			 * 3rd are the fallbacks. If exactly one of
+   58| 			 * auth_ids[0] and auth_ids[1] is present, it may
+   59| 			 * match either signer_ids[0] or signed_ids[1].
+   60| 			 * If both are present the first one may match
+   61| 			 * either signed_id but the second one must match
+   62| 			 * the second signer_id. If neither of them is
+   63| 			 * available, auth_ids[2] is matched against
+   64| 			 * signer_ids[2] as a fallback.
+   65| 			 */
+   66| 			if (!sig->auth_ids[0] && !sig->auth_ids[1]) {
+   67| 				if (asymmetric_key_id_same(signer_ids[2],
+   68| 							   sig->auth_ids[2]))
+   69| 					key = __key_get(trusted);
+   70| 
+   71| 			} else if (!sig->auth_ids[0] || !sig->auth_ids[1]) {
+   72| 				const struct asymmetric_key_id *auth_id;
+   73| 
+   74| 				auth_id = sig->auth_ids[0] ?: sig->auth_ids[1];
+   75| 				if (match_either_id(signer_ids, auth_id))
+   76| 					key = __key_get(trusted);
+   77| 
+   78| 			} else if (asymmetric_key_id_same(signer_ids[1],
+   79| 							  sig->auth_ids[1]) &&
+   80| 				   match_either_id(signer_ids,
+   81| 						   sig->auth_ids[0])) {
+   82| 				key = __key_get(trusted);
+   83| 			}
+   84| 		} else {
+   85| 			return -EOPNOTSUPP;
+   86| 		}
+   87| 	}
+   88| 
+   89| 	if (check_dest && !key) {
+   90| 		/* See if the destination has a key that signed this one. */
+   91| 		key = find_asymmetric_key(dest_keyring, sig->auth_ids[0],
+   92| 					  sig->auth_ids[1], sig->auth_ids[2],
+   93| 					  false);
+   94| 		if (IS_ERR(key))
+   95| 			key = NULL;
+   96| 	}
+   97| 
+   98| 	if (!key)
+   99| 		return -ENOKEY;
+  100| 
+  101| 	ret = key_validate(key);
+  102| 	if (ret == 0)
+  103| 		ret = verify_signature(key, sig);
+  104| 
+  105| 	key_put(key);
+  106| 	return ret;
+  107| }
+===== END OF A9653 =====
+
+===== FUNCTION A2465 =====
+   1| static void handle_esp(struct sk_buff *skb, struct sock *sk)
+   2| {
+   3| 	struct tcp_skb_cb *tcp_cb = (struct tcp_skb_cb *)skb->cb;
+   4| 
+   5| 	skb_reset_transport_header(skb);
+   6| 
+   7| 	/* restore IP CB, we need at least IP6CB->nhoff */
+   8| 	memmove(skb->cb, &tcp_cb->header, sizeof(tcp_cb->header));
+   9| 
+  10| 	rcu_read_lock();
+  11| 	skb->dev = dev_get_by_index_rcu(sock_net(sk), skb->skb_iif);
+  12| 	if (!skb->dev) {
+  13| 		XFRM_INC_STATS(sock_net(sk), LINUX_MIB_XFRMINERROR);
+  14| 		kfree_skb(skb);
+  15| 		goto out;
+  16| 	}
+  17| 	local_bh_disable();
+  18| #if IS_ENABLED(CONFIG_IPV6)
+  19| 	if (sk->sk_family == AF_INET6)
+  20| 		xfrm6_rcv_encap(skb, IPPROTO_ESP, 0, TCP_ENCAP_ESPINTCP);
+  21| 	else
+  22| #endif
+  23| 		xfrm4_rcv_encap(skb, IPPROTO_ESP, 0, TCP_ENCAP_ESPINTCP);
+  24| 	local_bh_enable();
+  25| out:
+  26| 	rcu_read_unlock();
+  27| }
+===== END OF A2465 =====
+
+===== FUNCTION A3298 =====
+    1| static int tegra_pmc_probe(struct platform_device *pdev)
+    2| {
+    3| 	struct tegra_pmc *pmc;
+    4| 	struct resource *res;
+    5| 	int err;
+    6| 
+    7| #if defined(CONFIG_ARM)
+    8| 	/*
+    9| 	 * Early initialisation should have configured an initial
+   10| 	 * register mapping and setup the soc data pointer. If these
+   11| 	 * are not valid then something went badly wrong!
+   12| 	 */
+   13| 	if (WARN_ON(!early_pmc->base || !early_pmc->soc))
+   14| 		return -ENODEV;
+   15| #endif
+   16| 
+   17| 	pmc = devm_kzalloc(&pdev->dev, sizeof(*pmc), GFP_KERNEL);
+   18| 	if (!pmc)
+   19| 		return -ENOMEM;
+   20| 
+   21| 	pmc->soc = device_get_match_data(&pdev->dev);
+   22| 	mutex_init(&pmc->powergates_lock);
+   23| 	pmc->dev = &pdev->dev;
+   24| 
+   25| 	err = tegra_pmc_parse_dt(pmc, pdev->dev.of_node);
+   26| 	if (err < 0)
+   27| 		return dev_err_probe(&pdev->dev, err, "failed to parse DT\n");
+   28| 
+   29| 	err = devm_add_action_or_reset(&pdev->dev, tegra_pmc_reset_suspend_mode,
+   30| 				       pmc);
+   31| 	if (err)
+   32| 		return err;
+   33| 
+   34| 	/* take over the memory region from the early initialization */
+   35| 	pmc->base = devm_platform_ioremap_resource(pdev, 0);
+   36| 	if (IS_ERR(pmc->base))
+   37| 		return PTR_ERR(pmc->base);
+   38| 
+   39| 	if (pmc->soc->has_single_mmio_aperture) {
+   40| 		pmc->wake = pmc->base;
+   41| 		pmc->aotag = pmc->base;
+   42| 		pmc->scratch = pmc->base;
+   43| 	} else {
+   44| 		pmc->wake = devm_platform_ioremap_resource_byname(pdev, "wake");
+   45| 		if (IS_ERR(pmc->wake))
+   46| 			return PTR_ERR(pmc->wake);
+   47| 
+   48| 		/* "aotag" is an optional aperture */
+   49| 		res = platform_get_resource_byname(pdev, IORESOURCE_MEM,
+   50| 						   "aotag");
+   51| 		if (res) {
+   52| 			pmc->aotag = devm_ioremap_resource(&pdev->dev, res);
+   53| 			if (IS_ERR(pmc->aotag))
+   54| 				return PTR_ERR(pmc->aotag);
+   55| 		} else {
+   56| 			pmc->aotag = NULL;
+   57| 		}
+   58| 
+   59| 		/* "scratch" is an optional aperture */
+   60| 		res = platform_get_resource_byname(pdev, IORESOURCE_MEM,
+   61| 						   "scratch");
+   62| 		if (res) {
+   63| 			pmc->scratch = devm_ioremap_resource(&pdev->dev, res);
+   64| 			if (IS_ERR(pmc->scratch))
+   65| 				return PTR_ERR(pmc->scratch);
+   66| 		} else {
+   67| 			pmc->scratch = NULL;
+   68| 		}
+   69| 	}
+   70| 
+   71| 	pmc->clk = devm_clk_get_optional(&pdev->dev, "pclk");
+   72| 	if (IS_ERR(pmc->clk))
+   73| 		return dev_err_probe(&pdev->dev, PTR_ERR(pmc->clk),
+   74| 				     "failed to get pclk\n");
+   75| 
+   76| 	tegra_pmc_init_common(pmc, pdev->dev.of_node);
+   77| 
+   78| 	/*
+   79| 	 * PMC should be last resort for restarting since it soft-resets
+   80| 	 * CPU without resetting everything else.
+   81| 	 */
+   82| 	if (pmc->scratch) {
+   83| 		pmc->reboot_notifier.notifier_call = tegra_pmc_reboot_notify;
+   84| 
+   85| 		err = devm_register_reboot_notifier(&pdev->dev,
+   86| 						    &pmc->reboot_notifier);
+   87| 		if (err) {
+   88| 			dev_err(&pdev->dev,
+   89| 				"unable to register reboot notifier, %d\n",
+   90| 				err);
+   91| 			return err;
+   92| 		}
+   93| 	}
+   94| 
+   95| 	if (dev_to_node(&pdev->dev) == NUMA_NO_NODE) {
+   96| 		err = devm_register_sys_off_handler(&pdev->dev,
+   97| 						    SYS_OFF_MODE_RESTART,
+   98| 						    SYS_OFF_PRIO_LOW,
+   99| 						    tegra_pmc_restart_handler,
+  100| 						    pmc);
+  101| 		if (err) {
+  102| 			dev_err(&pdev->dev,
+  103| 				"failed to register sys-off handler: %d\n",
+  104| 				err);
+  105| 			return err;
+  106| 		}
+  107| 	}
+  108| 
+  109| 	/*
+  110| 	 * PMC should be primary power-off method on Grouper if it soft-resets
+  111| 	 * CPU, asking bootloader to shutdown hardware.
+  112| 	 */
+  113| 	if (of_machine_is_compatible("asus,grouper")) {
+  114| 		err = devm_register_sys_off_handler(&pdev->dev,
+  115| 						    SYS_OFF_MODE_POWER_OFF,
+  116| 						    SYS_OFF_PRIO_FIRMWARE,
+  117| 						    tegra_pmc_grouper_power_off_handler,
+  118| 						    pmc);
+  119| 		if (err) {
+  120| 			dev_err(&pdev->dev, "failed to register sys-off handler: %d\n",
+  121| 				err);
+  122| 			return err;
+  123| 		}
+  124| 	}
+  125| 
+  126| 	/*
+  127| 	 * PCLK clock rate can't be retrieved using CLK API because it
+  128| 	 * causes lockup if CPU enters LP2 idle state from some other
+  129| 	 * CLK notifier, hence we're caching the rate's value locally.
+  130| 	 */
+  131| 	if (pmc->clk) {
+  132| 		pmc->clk_nb.notifier_call = tegra_pmc_clk_notify_cb;
+  133| 		err = devm_clk_notifier_register(&pdev->dev, pmc->clk,
+  134| 						 &pmc->clk_nb);
+  135| 		if (err) {
+  136| 			dev_err(&pdev->dev,
+  137| 				"failed to register clk notifier\n");
+  138| 			return err;
+  139| 		}
+  140| 
+  141| 		pmc->rate = clk_get_rate(pmc->clk);
+  142| 	}
+  143| 
+  144| 	err = tegra_pmc_init(pmc);
+  145| 	if (err < 0) {
+  146| 		dev_err(&pdev->dev, "failed to initialize PMC: %d\n", err);
+  147| 		return err;
+  148| 	}
+  149| 
+  150| 	tegra_pmc_init_tsense_reset(pmc);
+  151| 
+  152| 	tegra_pmc_reset_sysfs_init(pmc);
+  153| 
+  154| 	err = tegra_pmc_pinctrl_init(pmc);
+  155| 	if (err)
+  156| 		goto cleanup_sysfs;
+  157| 
+  158| 	err = tegra_pmc_regmap_init(pmc);
+  159| 	if (err < 0)
+  160| 		goto cleanup_sysfs;
+  161| 
+  162| 	err = tegra_powergate_init(pmc, pdev->dev.of_node);
+  163| 	if (err < 0)
+  164| 		goto cleanup_powergates;
+  165| 
+  166| 	err = tegra_pmc_irq_init(pmc);
+  167| 	if (err < 0)
+  168| 		goto cleanup_powergates;
+  169| 
+  170| #if defined(CONFIG_ARM)
+  171| 	mutex_lock(&early_pmc->powergates_lock);
+  172| 	early_pmc->rate = pmc->rate;
+  173| 	iounmap(early_pmc->base);
+  174| 	early_pmc->base = pmc->base;
+  175| 	mutex_unlock(&early_pmc->powergates_lock);
+  176| #endif
+  177| 
+  178| 	tegra_pmc_clock_register(pmc, pdev->dev.of_node);
+  179| 	platform_set_drvdata(pdev, pmc);
+  180| 	tegra_pm_init_suspend();
+  181| 
+  182| 	/* Some wakes require specific filter configuration */
+  183| 	if (pmc->soc->set_wake_filters)
+  184| 		pmc->soc->set_wake_filters(pmc);
+  185| 
+  186| 	if (pmc->soc->num_powergates)
+  187| 		debugfs_create_file("powergate", 0444, NULL, pmc, &powergate_fops);
+  188| 
+  189| 	return 0;
+  190| 
+  191| cleanup_powergates:
+  192| 	tegra_powergate_remove_all(pdev->dev.of_node);
+  193| cleanup_sysfs:
+  194| 	device_remove_file(&pdev->dev, &dev_attr_reset_reason);
+  195| 	device_remove_file(&pdev->dev, &dev_attr_reset_level);
+  196| 
+  197| 	return err;
+  198| }
+===== END OF A3298 =====
+
+===== FUNCTION A6581 =====
+    1| static enum scan_result try_collapse_pte_mapped_thp(struct mm_struct *mm, unsigned long addr,
+    2| 		bool install_pmd)
+    3| {
+    4| 	enum scan_result result = SCAN_FAIL;
+    5| 	int nr_mapped_ptes = 0;
+    6| 	unsigned int nr_batch_ptes;
+    7| 	struct mmu_notifier_range range;
+    8| 	bool notified = false;
+    9| 	unsigned long haddr = addr & HPAGE_PMD_MASK;
+   10| 	unsigned long end = haddr + HPAGE_PMD_SIZE;
+   11| 	struct vm_area_struct *vma = vma_lookup(mm, haddr);
+   12| 	struct folio *folio;
+   13| 	pte_t *start_pte, *pte;
+   14| 	pmd_t *pmd, pgt_pmd;
+   15| 	spinlock_t *pml = NULL, *ptl;
+   16| 	int i;
+   17| 
+   18| 	mmap_assert_locked(mm);
+   19| 
+   20| 	/* First check VMA found, in case page tables are being torn down */
+   21| 	if (!vma || !vma->vm_file ||
+   22| 	    !range_in_vma(vma, haddr, haddr + HPAGE_PMD_SIZE))
+   23| 		return SCAN_VMA_CHECK;
+   24| 
+   25| 	/* Fast check before locking page if already PMD-mapped */
+   26| 	result = find_pmd_or_thp_or_none(mm, haddr, &pmd);
+   27| 	if (result == SCAN_PMD_MAPPED)
+   28| 		return result;
+   29| 
+   30| 	/*
+   31| 	 * If we are here, we've succeeded in replacing all the native pages
+   32| 	 * in the page cache with a single hugepage. If a mm were to fault-in
+   33| 	 * this memory (mapped by a suitably aligned VMA), we'd get the hugepage
+   34| 	 * and map it by a PMD, regardless of sysfs THP settings. As such, let's
+   35| 	 * analogously elide sysfs THP settings here and force collapse.
+   36| 	 */
+   37| 	if (!thp_vma_allowable_order(vma, vma->vm_flags, TVA_FORCED_COLLAPSE, PMD_ORDER))
+   38| 		return SCAN_VMA_CHECK;
+   39| 
+   40| 	/*
+   41| 	 * Keep pmd pgtable while the uffd bit is in use; see comment in
+   42| 	 * retract_page_tables().
+   43| 	 */
+   44| 	if (userfaultfd_protected(vma))
+   45| 		return SCAN_PTE_UFFD;
+   46| 
+   47| 	folio = filemap_lock_folio(vma->vm_file->f_mapping,
+   48| 			       linear_page_index(vma, haddr));
+   49| 	if (IS_ERR(folio))
+   50| 		return SCAN_PAGE_NULL;
+   51| 
+   52| 	if (!is_pmd_order(folio_order(folio))) {
+   53| 		result = SCAN_PAGE_COMPOUND;
+   54| 		goto drop_folio;
+   55| 	}
+   56| 
+   57| 	result = find_pmd_or_thp_or_none(mm, haddr, &pmd);
+   58| 	switch (result) {
+   59| 	case SCAN_SUCCEED:
+   60| 		break;
+   61| 	case SCAN_NO_PTE_TABLE:
+   62| 		/*
+   63| 		 * All pte entries have been removed and pmd cleared.
+   64| 		 * Skip all the pte checks and just update the pmd mapping.
+   65| 		 */
+   66| 		goto maybe_install_pmd;
+   67| 	default:
+   68| 		goto drop_folio;
+   69| 	}
+   70| 
+   71| 	result = SCAN_FAIL;
+   72| 	start_pte = pte_offset_map_lock(mm, pmd, haddr, &ptl);
+   73| 	if (!start_pte)
+   74| 		goto drop_folio;
+   75| 
+   76| 	/* step 1: check all mapped PTEs are to the right huge page */
+   77| 	for (i = 0, addr = haddr, pte = start_pte;
+   78| 	     i < HPAGE_PMD_NR; i++, addr += PAGE_SIZE, pte++) {
+   79| 		struct page *page;
+   80| 		pte_t ptent = ptep_get(pte);
+   81| 
+   82| 		/* empty pte, skip */
+   83| 		if (pte_none(ptent))
+   84| 			continue;
+   85| 
+   86| 		/* page swapped out, abort */
+   87| 		if (!pte_present(ptent)) {
+   88| 			result = SCAN_PTE_NON_PRESENT;
+   89| 			goto abort;
+   90| 		}
+   91| 
+   92| 		page = vm_normal_page(vma, addr, ptent);
+   93| 		if (WARN_ON_ONCE(page && is_zone_device_page(page)))
+   94| 			page = NULL;
+   95| 		/*
+   96| 		 * Note that uprobe, debugger, or MAP_PRIVATE may change the
+   97| 		 * page table, but the new page will not be a subpage of hpage.
+   98| 		 */
+   99| 		if (folio_page(folio, i) != page)
+  100| 			goto abort;
+  101| 	}
+  102| 
+  103| 	pte_unmap_unlock(start_pte, ptl);
+  104| 	ptl = NULL;
+  105| 	mmu_notifier_range_init(&range, MMU_NOTIFY_CLEAR, 0, mm,
+  106| 				haddr, haddr + HPAGE_PMD_SIZE);
+  107| 	mmu_notifier_invalidate_range_start(&range);
+  108| 	notified = true;
+  109| 
+  110| 	/*
+  111| 	 * pmd_lock covers a wider range than ptl, and (if split from mm's
+  112| 	 * page_table_lock) ptl nests inside pml. The less time we hold pml,
+  113| 	 * the better; but userfaultfd's mfill_atomic_pte() on a private VMA
+  114| 	 * inserts a valid as-if-COWed PTE without even looking up page cache.
+  115| 	 * So page lock of folio does not protect from it, so we must not drop
+  116| 	 * ptl before pgt_pmd is removed, so uffd private needs pml taken now.
+  117| 	 */
+  118| 	if (userfaultfd_armed(vma) && !(vma->vm_flags & VM_SHARED))
+  119| 		pml = pmd_lock(mm, pmd);
+  120| 
+  121| 	start_pte = pte_offset_map_rw_nolock(mm, pmd, haddr, &pgt_pmd, &ptl);
+  122| 	if (!start_pte)
+  123| 		goto abort;
+  124| 	if (!pml)
+  125| 		spin_lock(ptl);
+  126| 	else if (ptl != pml)
+  127| 		spin_lock_nested(ptl, SINGLE_DEPTH_NESTING);
+  128| 
+  129| 	if (unlikely(!pmd_same(pgt_pmd, pmdp_get_lockless(pmd))))
+  130| 		goto abort;
+  131| 
+  132| 	/* step 2: clear page table and adjust rmap */
+  133| 	for (i = 0, addr = haddr, pte = start_pte; i < HPAGE_PMD_NR;
+  134| 	     i += nr_batch_ptes, addr += nr_batch_ptes * PAGE_SIZE,
+  135| 	     pte += nr_batch_ptes) {
+  136| 		unsigned int max_nr_batch_ptes = (end - addr) >> PAGE_SHIFT;
+  137| 		struct page *page;
+  138| 		pte_t ptent = ptep_get(pte);
+  139| 
+  140| 		nr_batch_ptes = 1;
+  141| 
+  142| 		if (pte_none(ptent))
+  143| 			continue;
+  144| 		/*
+  145| 		 * We dropped ptl after the first scan, to do the mmu_notifier:
+  146| 		 * page lock stops more PTEs of the folio being faulted in, but
+  147| 		 * does not stop write faults COWing anon copies from existing
+  148| 		 * PTEs; and does not stop those being swapped out or migrated.
+  149| 		 */
+  150| 		if (!pte_present(ptent)) {
+  151| 			result = SCAN_PTE_NON_PRESENT;
+  152| 			goto abort;
+  153| 		}
+  154| 		page = vm_normal_page(vma, addr, ptent);
+  155| 
+  156| 		if (folio_page(folio, i) != page)
+  157| 			goto abort;
+  158| 
+  159| 		nr_batch_ptes = folio_pte_batch(folio, pte, ptent, max_nr_batch_ptes);
+  160| 
+  161| 		/*
+  162| 		 * Must clear entry, or a racing truncate may re-remove it.
+  163| 		 * TLB flush can be left until pmdp_collapse_flush() does it.
+  164| 		 */
+  165| 		ptent = get_and_clear_ptes(mm, addr, pte, nr_batch_ptes);
+  166| 		if (pte_dirty(ptent))
+  167| 			folio_mark_dirty(folio);
+  168| 		folio_remove_rmap_ptes(folio, page, nr_batch_ptes, vma);
+  169| 		nr_mapped_ptes += nr_batch_ptes;
+  170| 	}
+  171| 
+  172| 	if (!pml)
+  173| 		spin_unlock(ptl);
+  174| 
+  175| 	/* step 3: set proper refcount and mm_counters. */
+  176| 	if (nr_mapped_ptes) {
+  177| 		folio_ref_sub(folio, nr_mapped_ptes);
+  178| 		add_mm_counter(mm, mm_counter_file(folio), -nr_mapped_ptes);
+  179| 	}
+  180| 
+  181| 	/* step 4: remove empty page table */
+  182| 	if (!pml) {
+  183| 		pml = pmd_lock(mm, pmd);
+  184| 		if (ptl != pml)
+  185| 			spin_lock_nested(ptl, SINGLE_DEPTH_NESTING);
+  186| 		if (unlikely(!pmd_same(pgt_pmd, pmdp_get_lockless(pmd)))) {
+  187| 			flush_tlb_mm(mm);
+  188| 			goto unlock;
+  189| 		}
+  190| 	}
+  191| 	pgt_pmd = pmdp_collapse_flush(vma, haddr, pmd);
+  192| 	pmdp_get_lockless_sync();
+  193| 	pte_unmap_unlock(start_pte, ptl);
+  194| 	if (ptl != pml)
+  195| 		spin_unlock(pml);
+  196| 
+  197| 	mmu_notifier_invalidate_range_end(&range);
+  198| 
+  199| 	mm_dec_nr_ptes(mm);
+  200| 	page_table_check_pte_clear_range(mm, haddr, pgt_pmd);
+  201| 	pte_free_defer(mm, pmd_pgtable(pgt_pmd));
+  202| 
+  203| maybe_install_pmd:
+  204| 	/* step 5: install pmd entry */
+  205| 	result = install_pmd
+  206| 			? set_huge_pmd(vma, haddr, pmd, folio, &folio->page)
+  207| 			: SCAN_SUCCEED;
+  208| 	goto drop_folio;
+  209| abort:
+  210| 	if (nr_mapped_ptes) {
+  211| 		flush_tlb_mm(mm);
+  212| 		folio_ref_sub(folio, nr_mapped_ptes);
+  213| 		add_mm_counter(mm, mm_counter_file(folio), -nr_mapped_ptes);
+  214| 	}
+  215| unlock:
+  216| 	if (start_pte)
+  217| 		pte_unmap_unlock(start_pte, ptl);
+  218| 	if (pml && pml != ptl)
+  219| 		spin_unlock(pml);
+  220| 	if (notified)
+  221| 		mmu_notifier_invalidate_range_end(&range);
+  222| drop_folio:
+  223| 	folio_unlock(folio);
+  224| 	folio_put(folio);
+  225| 	return result;
+  226| }
+===== END OF A6581 =====
+
+END OF BATCH e5_post_code_B08

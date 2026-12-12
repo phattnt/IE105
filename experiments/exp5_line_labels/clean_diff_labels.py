@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import bisect
 import difflib
+import random
 import re
 
 from label_noise import line_kinds
@@ -206,3 +207,28 @@ def diverse_topk_order(
         else:
             picked.append(i)
     return picked + deferred + triv
+
+
+def baseline_line_scores(func: str, kind: str, seed=0) -> list[float]:
+    """Model-free line scores, used as controls that go through the SAME ranking pipeline as the model.
+
+    `diverse_topk_order` raises Hunk±2 recall for any scorer because k picked lines then cover up to
+    k*(2*radius+1) distinct lines. A model+NMS number therefore has to be compared with a control that
+    also went through NMS (`longest`+NMS, `random`+NMS), not with the raw control.
+    """
+    lines = func.split("\n")
+    if kind == "longest":
+        return [float(len(l.strip())) for l in lines]
+    if kind == "random":
+        rng = random.Random(str(seed))
+        return [rng.random() for _ in lines]
+    raise ValueError(f"unknown baseline kind: {kind}")
+
+
+def first_hit_ranks(order: list[int], flaw_lines, tol: int = 2) -> tuple[int, int]:
+    """(first rank of an exact flaw line, first rank of a line within ±tol of a flaw line); len(order) if none."""
+    fl = set(flaw_lines)
+    n = len(order)
+    exact = next((k for k, p in enumerate(order) if p in fl), n)
+    hunk = next((k for k, p in enumerate(order) if any(abs(p - f) <= tol for f in fl)), n)
+    return exact, hunk

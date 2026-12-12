@@ -1,0 +1,1907 @@
+BATCH B36: 9 functions. IDs in order: E2281, E4768, E1737, E4415, E1392, E1040, E1344, E9650, E4344
+
+===== FUNCTION E2281 =====
+   1| static void fts5MergeRowidLists(
+   2|   Fts5Index *p,                   /* FTS5 backend object */
+   3|   Fts5Buffer *p1,                 /* First list to merge */
+   4|   int nBuf,                       /* Number of entries in apBuf[] */
+   5|   Fts5Buffer *aBuf                /* Array of other lists to merge into p1 */
+   6| ){
+   7|   int i1 = 0;
+   8|   int i2 = 0;
+   9|   i64 iRowid1 = 0;
+  10|   i64 iRowid2 = 0;
+  11|   i64 iOut = 0;
+  12|   Fts5Buffer *p2 = &aBuf[0];
+  13|   Fts5Buffer out;
+  14| 
+  15|   (void)nBuf;
+  16|   memset(&out, 0, sizeof(out));
+  17|   assert( nBuf==1 );
+  18|   sqlite3Fts5BufferSize(&p->rc, &out, p1->n + p2->n + 9);
+  19|   if( p->rc ) return;
+  20| 
+  21|   fts5NextRowid(p1, &i1, &iRowid1);
+  22|   fts5NextRowid(p2, &i2, &iRowid2);
+  23|   while( i1>=0 || i2>=0 ){
+  24|     if( i1>=0 && (i2<0 || iRowid1<iRowid2) ){
+  25|       assert( iOut==0 || iRowid1>iOut );
+  26|       fts5BufferSafeAppendVarint(&out, (u64)iRowid1 - (u64)iOut);
+  27|       iOut = iRowid1;
+  28|       fts5NextRowid(p1, &i1, &iRowid1);
+  29|     }else{
+  30|       assert( iOut==0 || iRowid2>iOut );
+  31|       fts5BufferSafeAppendVarint(&out, (u64)iRowid2 - (u64)iOut);
+  32|       iOut = iRowid2;
+  33|       if( i1>=0 && iRowid1==iRowid2 ){
+  34|         fts5NextRowid(p1, &i1, &iRowid1);
+  35|       }
+  36|       fts5NextRowid(p2, &i2, &iRowid2);
+  37|     }
+  38|   }
+  39| 
+  40|   fts5BufferSwap(&out, p1);
+  41|   fts5BufferFree(&out);
+  42| }
+===== END OF E2281 =====
+===== CONTEXT FOR E2281 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function fts5BufferSwap() (referenced by the target function) ---- */
+static void fts5BufferSwap(Fts5Buffer *p1, Fts5Buffer *p2){
+  Fts5Buffer tmp = *p1;
+  *p1 = *p2;
+  *p2 = tmp;
+}
+
+/* ---- same file: function fts5NextRowid() (referenced by the target function) ---- */
+static void fts5NextRowid(Fts5Buffer *pBuf, int *piOff, i64 *piRowid){
+  int i = *piOff;
+  if( i>=pBuf->n ){
+    *piOff = -1;
+  }else{
+    u64 iVal;
+    *piOff = i + sqlite3Fts5GetVarint(&pBuf->p[i], &iVal);
+    *piRowid += iVal;
+  }
+}
+
+/* ---- same file: definition referenced by the target function ---- */
+#define fts5BufferSafeAppendVarint(pBuf, iVal) {                \
+  (pBuf)->n += sqlite3Fts5PutVarint(&(pBuf)->p[(pBuf)->n], (iVal));  \
+  assert( (pBuf)->nSpace>=(pBuf)->n );                          \
+}
+
+/* ---- same file: function fts5SetupPrefixIter() (it references the target function) ---- */
+static void fts5SetupPrefixIter(
+  Fts5Index *p,                   /* Index to read from */
+  int bDesc,                      /* True for "ORDER BY rowid DESC" */
+  int iIdx,                       /* Index to scan for data */
+  u8 *pToken,                     /* Buffer containing prefix to match */
+  int nToken,                     /* Size of buffer pToken in bytes */
+  Fts5Colset *pColset,            /* Restrict matches to these columns */
+  Fts5Iter **ppIter               /* OUT: New iterator */
+){
+  Fts5Structure *pStruct;
+  PrefixSetupCtx s;
+  TokendataSetupCtx s2;
+
+  memset(&s, 0, sizeof(s));
+  memset(&s2, 0, sizeof(s2));
+
+  s.nMerge = 1;
+  s.iLastRowid = 0;
+  s.nBuf = 32;
+  if( iIdx==0 
+   && p->pConfig->eDetail==FTS5_DETAIL_FULL 
+   && p->pConfig->bPrefixInsttoken 
+  ){
+    s.pTokendata = &s2;
+    s2.pT = (Fts5TokenDataIter*)fts5IdxMalloc(p, SZ_FTS5TOKENDATAITER(1));
+  }
+
+  if( p->pConfig->eDetail==FTS5_DETAIL_NONE ){
+    s.xMerge = fts5MergeRowidLists;
+    s.xAppend = fts5AppendRowid;
+  }else{
+    s.nMerge = FTS5_MERGE_NLIST-1;
+    s.nBuf = s.nMerge*8;   /* Sufficient to merge (16^8)==(2^32) lists */
+    s.xMerge = fts5MergePrefixLists;
+    s.xAppend = fts5AppendPoslist;
+  }
+
+  s.aBuf = (Fts5Buffer*)fts5IdxMalloc(p, sizeof(Fts5Buffer)*s.nBuf);
+  pStruct = fts5StructureRead(p);
+  assert( p->rc!=SQLITE_OK || (s.aBuf && pStruct) );
+
+  if( p->rc==SQLITE_OK ){
+    void *pCtx = (void*)&s;
+    int i;
+    Fts5Data *pData;
+
+    /* If iIdx is non-zero, then it is the number of a prefix-index for
+    ** prefixes 1 character longer than the prefix being queried for. That
+    ** index contains all the doclists required, except for the one
+    ** corresponding to the prefix itself. That one is extracted from the
+    ** main term index here.  */
+    if( iIdx!=0 ){
+      pToken[0] = FTS5_MAIN_PREFIX;
+      fts5VisitEntries(p, pColset, pToken, nToken, 0, prefixIterSetupCb, pCtx);
+    }
+
+    pToken[0] = FTS5_MAIN_PREFIX + iIdx;
+    fts5VisitEntries(p, pColset, pToken, nToken, 1, prefixIterSetupCb, pCtx);
+
+    assert( (s.nBuf%s.nMerge)==0 );
+	/* ... rest of this item omitted for length ... */
+
+===== END OF CONTEXT FOR E2281 =====
+
+===== FUNCTION E4768 =====
+    1| void common_chat_peg_mapper::map(const common_peg_ast_node & node) {
+    2|     // Handle reasoning/content tags
+    3|     bool is_reasoning = node.tag == common_chat_peg_builder::REASONING;
+    4|     bool is_content   = node.tag == common_chat_peg_builder::CONTENT;
+    5| 
+    6|     if (is_reasoning) { // GPT OSS can have more than 1 reasoning block, so concatenate here
+    7|         result.reasoning_content += node.sanitized_text();
+    8|     }
+    9| 
+   10|     if (is_content) {
+   11|         // Concatenate content from multiple content nodes (e.g., when reasoning markers
+   12|         // are preserved before content markers in reasoning_format=NONE mode)
+   13|         result.content += node.sanitized_text();
+   14|     }
+   15| 
+   16|     // Handle tool-related tags (supporting both JSON and tagged formats)
+   17|     bool is_tool_open  = node.tag == common_chat_peg_builder::TOOL_OPEN;
+   18|     bool is_tool_close = node.tag == common_chat_peg_builder::TOOL_CLOSE;
+   19|     bool is_tool_name  = node.tag == common_chat_peg_builder::TOOL_NAME;
+   20|     bool is_tool_id    = node.tag == common_chat_peg_builder::TOOL_ID;
+   21|     bool is_tool_args  = node.tag == common_chat_peg_builder::TOOL_ARGS;
+   22|     bool is_arg_open   = node.tag == common_chat_peg_builder::TOOL_ARG_OPEN;
+   23|     bool is_arg_close  = node.tag == common_chat_peg_builder::TOOL_ARG_CLOSE;
+   24|     bool is_arg_name         = node.tag == common_chat_peg_builder::TOOL_ARG_NAME;
+   25|     bool is_arg_value        = node.tag == common_chat_peg_builder::TOOL_ARG_VALUE;
+   26|     bool is_arg_string_value = node.tag == common_chat_peg_builder::TOOL_ARG_STRING_VALUE;
+   27| 
+   28|     if (is_tool_open) {
+   29|         pending_tool_call     = common_chat_tool_call();
+   30|         current_tool          = &pending_tool_call.value();
+   31|         arg_count             = 0;
+   32|         args_buffer.clear();
+   33|         closing_quote_pending = false;
+   34|     }
+   35| 
+   36|     if (is_tool_id && current_tool) {
+   37|         auto text = trim_trailing_space(node.text);
+   38|         if (text.size() >= 2 && text.front() == '"' && text.back() == '"') {
+   39|             text = text.substr(1, text.size() - 2);
+   40|         }
+   41|         current_tool->id = std::string(text);
+   42|     }
+   43| 
+   44|     if (is_tool_name && current_tool) {
+   45|         current_tool->name = std::string(trim_trailing_space(node.text));
+   46|         // Now that we have the name, populate the arguments from the buffer
+   47|         if (!args_buffer.empty()) {
+   48|             current_tool->arguments = args_buffer;
+   49|             args_buffer.clear();
+   50|         } else if (current_tool->arguments.empty()) {
+   51|             current_tool->arguments = "{";
+   52|         }
+   53|         // Add the tool call to results so streaming can see it
+   54|         if (pending_tool_call.has_value()) {
+   55|             result.tool_calls.push_back(pending_tool_call.value());
+   56|             pending_tool_call.reset();
+   57|             current_tool = &result.tool_calls.back();
+   58|         }
+   59|     }
+   60| 
+   61|     if (is_tool_args && current_tool) {
+   62|         // For JSON format: arguments come as a complete JSON object
+   63|         // For tagged format: built up from individual arg_name/arg_value nodes
+   64|         auto text = trim_trailing_space(node.text);
+   65|         if (!text.empty() && text.front() == '{') {
+   66|             args_target() = std::string(text);
+   67|         }
+   68|     }
+   69| 
+   70|     if (is_arg_open) {
+   71|         closing_quote_pending = false;
+   72|     }
+   73| 
+   74|     if (is_arg_name && current_tool) {
+   75|         std::string arg_entry;
+   76|         if (arg_count > 0) {
+   77|             arg_entry = ",";
+   78|         }
+   79|         arg_entry += ordered_json(trim(node.text)).dump() + ":";
+   80|         ++arg_count;
+   81| 
+   82|         auto & target = args_target();
+   83|         if (target.empty()) {
+   84|             target = "{";
+   85|         }
+   86|         target += arg_entry;
+   87|     }
+   88| 
+   89|     if ((is_arg_value || is_arg_string_value) && current_tool) {
+   90|         std::string value_content = std::string(node.text);
+   91| 
+   92|         std::string value_to_add;
+   93|         if (value_content.empty() && is_arg_string_value) {
+   94|             // Empty string value - arg_close will add the closing quote
+   95|             value_to_add          = "\"";
+   96|             closing_quote_pending = true;
+   97|         } else if (!value_content.empty() && is_arg_string_value) {
+   98|             // Schema declares this as string type - always treat as literal string value
+   99|             if (!closing_quote_pending) {
+  100|                 value_to_add          = "\"";
+  101|                 closing_quote_pending = true;
+  102|             }
+  103|             value_to_add += escape_json_string_inner(value_content);
+  104|         } else if (!value_content.empty()) {
+  105|             // Pythonic scalars/containers -> JSON.
+  106|             value_to_add += normalize_container_value(value_content);
+  107|         }
+  108| 
+  109|         args_target() += value_to_add;
+  110|     }
+  111| 
+  112|     if (is_arg_close && current_tool) {
+  113|         if (closing_quote_pending) {
+  114|             args_target() += "\"";
+  115|             closing_quote_pending = false;
+  116|         }
+  117|     }
+  118| 
+  119|     if (is_tool_close && current_tool) {
+  120|         // Flush buffer to arguments if tool name was never seen
+  121|         if (current_tool->name.empty() && !args_buffer.empty()) {
+  122|             current_tool->arguments = args_buffer;
+  123|             args_buffer.clear();
+  124|         }
+  125|         // Close any pending string quote
+  126|         if (closing_quote_pending) {
+  127|             current_tool->arguments += "\"";
+  128|             closing_quote_pending = false;
+  129|         }
+  130|         // Close any unclosed braces (accounts for nested objects)
+  131|         for (int d = json_brace_depth(current_tool->arguments); d > 0; d--) {
+  132|             current_tool->arguments += "}";
+  133|         }
+  134|         // Add tool call to results if named; otherwise discard
+  135|         if (pending_tool_call.has_value()) {
+  136|             if (!current_tool->name.empty()) {
+  137|                 result.tool_calls.push_back(pending_tool_call.value());
+  138|             }
+  139|             pending_tool_call.reset();
+  140|             current_tool = nullptr;
+  141|         }
+  142|     }
+  143| }
+===== END OF E4768 =====
+===== CONTEXT FOR E4768 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function trim() (referenced by the target function) ---- */
+static std::string_view trim(std::string_view sv) {
+    return trim_trailing_space(trim_leading_space(sv, 1));
+}
+
+/* ---- same file: function common_chat_peg_mapper::args_target() (referenced by the target function) ---- */
+std::string & common_chat_peg_mapper::args_target() {
+    return (current_tool && !current_tool->name.empty()) ? current_tool->arguments : args_buffer;
+}
+
+/* ---- same file: function common_chat_peg_mapper::normalize_container_value() (referenced by the target function) ---- */
+std::string common_chat_peg_mapper::normalize_container_value(const std::string & input) {
+    return normalize_quotes_to_json(input);
+}
+
+/* ---- same file: function escape_json_string_inner() (referenced by the target function) ---- */
+static std::string escape_json_string_inner(const std::string & s) {
+    std::string escaped = ordered_json(s).dump();
+    if (escaped.size() >= 2 && escaped.front() == '"' && escaped.back() == '"') {
+        return escaped.substr(1, escaped.size() - 2);
+    }
+    return escaped;
+}
+
+/* ---- same file: function trim_trailing_space() (referenced by the target function) ---- */
+static std::string_view trim_trailing_space(std::string_view sv, int max = -1) {
+    int count = 0;
+    while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.back()))) {
+        if (max != -1 && count >= max) {
+            break;
+        }
+        sv.remove_suffix(1);
+        count++;
+    }
+    return sv;
+}
+
+/* ---- same file: function json_brace_depth() (referenced by the target function) ---- */
+static int json_brace_depth(const std::string & s) {
+    int  depth     = 0;
+    bool in_string = false;
+    bool escaped   = false;
+    for (char c : s) {
+        if (escaped) {
+            escaped = false;
+            continue;
+        }
+        if (c == '\\' && in_string) {
+            escaped = true;
+            continue;
+        }
+        if (c == '"') {
+            in_string = !in_string;
+            continue;
+        }
+        if (!in_string) {
+            if (c == '{') {
+                depth++;
+            } else if (c == '}') {
+                depth--;
+            }
+        }
+    }
+    return depth;
+}
+
+/* ---- same file: definition referenced by the target function ---- */
+using ordered_json = common_json;
+
+/* ---- same file: function common_chat_peg_mapper::from_ast() (it references the target function) ---- */
+void common_chat_peg_mapper::from_ast(const common_peg_ast_arena &    arena,
+                                      const common_peg_parse_result & parse_result_arg) {
+    arena.visit(parse_result_arg, [this](const common_peg_ast_node & node) { map(node); });
+    // Flush any pending tool call that was started but never got a name
+    // This happens during partial parsing when the tool call is incomplete
+    if (pending_tool_call.has_value() && !pending_tool_call->name.empty()) {
+        if (!args_buffer.empty()) {
+            pending_tool_call->arguments = args_buffer;
+        }
+        if (closing_quote_pending && !pending_tool_call->arguments.empty()) {
+            pending_tool_call->arguments += "\"";
+        }
+        result.tool_calls.push_back(pending_tool_call.value());
+        pending_tool_call.reset();
+    }
+
+    // Discard whitespace-only reasoning content (e.g. from <think></think> prefill)
+    if (!result.reasoning_content.empty()) {
+        bool all_whitespace = true;
+        for (char c : result.reasoning_content) {
+            if (c != ' ' && c != '\n' && c != '\r' && c != '\t') {
+                all_whitespace = false;
+                break;
+            }
+        }
+        if (all_whitespace) {
+            result.reasoning_content.clear();
+        }
+    }
+}
+
+/* ---- same file: function common_chat_peg_builder::permute() (it references the target function) ---- */
+common_peg_parser common_chat_peg_builder::permute(const std::string &                    rule_prefix,
+                                                   const std::vector<common_peg_parser> & parsers) {
+    if (parsers.empty()) {
+        return eps();
+    }
+
+    if (parsers.size() == 1 || parsers.size() > COMMON_CHAT_MAX_PERMUTE) {
+        return sequence(parsers);
+    }
+
+    std::map<uint32_t, common_peg_parser>      rules;
+    std::function<common_peg_parser(uint32_t)> remaining_of;
+
+    remaining_of = [&](uint32_t remaining) -> common_peg_parser {
+        if (remaining == 0) {
+            return eps();
+        }
+
+        auto cached = rules.find(remaining);
+        if (cached != rules.end()) {
+            return cached->second;
+        }
+
+        auto alternatives = choice();
+        for (size_t i = 0; i < parsers.size(); i++) {
+            const uint32_t bit = 1u << i;
+            if (remaining & bit) {
+                alternatives |= parsers[i] + remaining_of(remaining & ~bit);
+            }
+        }
+
+        return rules.emplace(remaining, rule(rule_prefix + "-" + std::to_string(remaining), alternatives)).first->second;
+    };
+
+    return remaining_of((1u << parsers.size()) - 1);
+}
+
+/* ---- same file: function common_chat_peg_builder::standard_constructed_tools() (it references the target function) ---- */
+common_peg_parser common_chat_peg_builder::standard_constructed_tools(
+    const std::map<std::string, std::string> & markers,
+    const ordered_json &                       tools,
+    bool                                       parallel_tool_calls,
+    bool                                       force_tool_calls) {
+    if (!tools.is_array() || tools.empty()) {
+        return eps();
+    }
+
+    // Extract markers with defaults
+    auto get_marker = [&markers](const std::string & key, const std::string & default_val = "") -> std::string {
+        auto it = markers.find(key);
+        return it != markers.end() ? it->second : default_val;
+    };
+
+    std::string section_start    = get_marker("tool_call_start_marker", "<tool_call>");
+    std::string section_end      = get_marker("tool_call_end_marker", "</tool_call>");
+    std::string func_opener      = get_marker("function_opener", "<function=");
+    std::string func_name_suffix = get_marker("function_name_suffix", ">");
+    std::string func_closer      = get_marker("function_closer", "</function>");
+    std::string param_key_prefix = get_marker("parameter_key_prefix", "<param=");
+    std::string param_key_suffix = get_marker("parameter_key_suffix", ">");
+    std::string param_closer     = get_marker("parameter_closer", "</param>");
+
+    // Build tool choices for tagged format
+    auto tool_choices = choice();
+
+    for (const auto & tool_def : tools) {
+        if (!tool_def.contains("function")) {
+            continue;
+        }
+        const auto &   function = tool_def.at("function");
+        std::string    name     = function.at("name");
+        ordered_json   params   = common_chat_tool_parameters(function);
+
+        // Build argument parsers
+        auto args = eps();
+        if (params.contains("properties") && !params["properties"].empty()) {
+            auto arg_choice = choice();
+            for (const auto & el : params["properties"].items()) {
+                const std::string & prop_name = el.key();
+
+                auto arg_name_parser =
+                    choice({ literal(prop_name), literal("\"" + prop_name + "\""), literal("'" + prop_name + "'") });
+
+                auto arg_rule = tool_arg(tool_arg_open(literal(param_key_prefix)) + tool_arg_name(arg_name_parser) +
+                                         literal(param_key_suffix) + tool_arg_value(until(param_closer)) +
+                                         tool_arg_close(literal(param_closer)));
+                arg_choice |= arg_rule;
+            }
+            args = zero_or_more(arg_choice + space());
+        }
+
+        // Build function parser: <function=name>args</function>
+        auto tool_parser = tool(tool_open(literal(func_opener) + tool_name(literal(name)) + literal(func_name_suffix)) +
+                                space() + tool_args(args) + space() + tool_close(literal(func_closer)));
+
+        tool_choices |= rule("tool-" + name, tool_parser);
+    }
+
+	/* ... rest of this item omitted for length ... */
+
+===== END OF CONTEXT FOR E4768 =====
+
+===== FUNCTION E1737 =====
+   1| static inline bool rtio_vrfy_sqe(struct rtio_sqe *sqe)
+   2| {
+   3| 	if (sqe->iodev != NULL) {
+   4| 		if (K_SYSCALL_OBJ(sqe->iodev, K_OBJ_RTIO_IODEV)) {
+   5| 			return false;
+   6| 		}
+   7| 	}
+   8| 
+   9| 	bool valid_sqe = true;
+  10| 
+  11| 	switch (sqe->op) {
+  12| 	case RTIO_OP_NOP:
+  13| 		break;
+  14| 	case RTIO_OP_TX:
+  15| 		valid_sqe &= !K_SYSCALL_MEMORY(sqe->tx.buf, sqe->tx.buf_len, false);
+  16| 		break;
+  17| 	case RTIO_OP_RX:
+  18| 		if ((sqe->flags & RTIO_SQE_MEMPOOL_BUFFER) == 0) {
+  19| 			valid_sqe &= !K_SYSCALL_MEMORY(sqe->rx.buf, sqe->rx.buf_len, true);
+  20| 		}
+  21| 		break;
+  22| 	case RTIO_OP_TINY_TX:
+  23| 		break;
+  24| 
+  25| #ifdef CONFIG_RTIO_OP_DELAY
+  26| 	case RTIO_OP_DELAY:
+  27| 		/* Carries only a timeout value and opaque userdata; the iodev (the
+  28| 		 * shared timeout iodev) is validated by the K_SYSCALL_OBJ check above.
+  29| 		 */
+  30| 		break;
+  31| #endif
+  32| 	case RTIO_OP_TXRX:
+  33| 		valid_sqe &= !K_SYSCALL_MEMORY(sqe->txrx.tx_buf, sqe->txrx.buf_len, false);
+  34| 		valid_sqe &= !K_SYSCALL_MEMORY(sqe->txrx.rx_buf, sqe->txrx.buf_len, true);
+  35| 		break;
+  36| 	default:
+  37| 		/* RTIO OP must be known and allowable from user mode
+  38| 		 * otherwise it is invalid
+  39| 		 */
+  40| 		valid_sqe = false;
+  41| 	}
+  42| 
+  43| 	return valid_sqe;
+  44| }
+===== END OF E1737 =====
+===== CONTEXT FOR E1737 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function z_vrfy_rtio_sqe_copy_in_get_handles() (it references the target function) ---- */
+static inline int z_vrfy_rtio_sqe_copy_in_get_handles(struct rtio *r, const struct rtio_sqe *sqes,
+						      struct rtio_sqe **handle, size_t sqe_count)
+{
+	K_OOPS(K_SYSCALL_OBJ(r, K_OBJ_RTIO));
+
+	K_OOPS(K_SYSCALL_MEMORY_ARRAY_READ(sqes, sqe_count, sizeof(struct rtio_sqe)));
+	if (handle != NULL) {
+		K_OOPS(K_SYSCALL_MEMORY_WRITE(handle, sizeof(*handle)));
+	}
+	struct rtio_sqe *sqe;
+	uint32_t acquirable = rtio_sqe_acquirable(r);
+
+	if (acquirable < sqe_count) {
+		return -ENOMEM;
+	}
+
+
+	for (int i = 0; i < sqe_count; i++) {
+		sqe = rtio_sqe_acquire(r);
+		__ASSERT_NO_MSG(sqe != NULL);
+		if (handle != NULL && i == 0) {
+			*handle = sqe;
+		}
+		*sqe = sqes[i];
+
+		if (!rtio_vrfy_sqe(sqe)) {
+			rtio_sqe_drop_all(r);
+			K_OOPS(true);
+		}
+	}
+
+	/* Already copied *and* verified, no need to redo */
+	return z_impl_rtio_sqe_copy_in_get_handles(r, NULL, NULL, 0);
+}
+
+===== END OF CONTEXT FOR E1737 =====
+
+===== FUNCTION E4415 =====
+    1| issize_t ws_read_frame(wsh_t *wsh, ws_opcode_t *oc, uint8_t **data)
+    2| {
+    3| 
+    4| 	issize_t need = 2;
+    5| 	char *maskp;
+    6| 
+    7|  again:
+    8| 	need = 2;
+    9| 	maskp = NULL;
+   10| 	*data = NULL;
+   11| 
+   12| 	if (wsh->down) {
+   13| 		return -1;
+   14| 	}
+   15| 
+   16| 	if (!wsh->handshake) {
+   17| 		return ws_close(wsh, WS_PROTO_ERR);
+   18| 	}
+   19| 
+   20| 	if ((wsh->datalen = ws_raw_read(wsh, wsh->buffer, 14)) < need) {
+   21| 		while (!wsh->down && (wsh->datalen += ws_raw_read(wsh, wsh->buffer + wsh->datalen, 14 - wsh->datalen)) < need) ;
+   22| 
+   23| #if 0
+   24| 		if (0 && (wsh->datalen += ws_raw_read(wsh, wsh->buffer + wsh->datalen, 14 - wsh->datalen)) < need) {
+   25| 			 /* too small - protocol err */
+   26| 			return ws_close(wsh, WS_PROTO_ERR);
+   27| 		}
+   28| #endif
+   29| 	}
+   30| 
+   31| 	*oc = *wsh->buffer & 0xf;
+   32| 
+   33| 	switch(*oc) {
+   34| 	case WSOC_CLOSE:
+   35| 		{
+   36| 			wsh->plen = wsh->buffer[1] & 0x7f;
+   37| 			*data = (uint8_t *) &wsh->buffer[2];
+   38| 			return ws_close(wsh, 1000);
+   39| 		}
+   40| 		break;
+   41| 	case WSOC_CONTINUATION:
+   42| 	case WSOC_TEXT:
+   43| 	case WSOC_BINARY:
+   44| 	case WSOC_PING:
+   45| 	case WSOC_PONG:
+   46| 		{
+   47| 			//int fin = (wsh->buffer[0] >> 7) & 1;
+   48| 			int mask = (wsh->buffer[1] >> 7) & 1;
+   49| 
+   50| 			if (mask) {
+   51| 				need += 4;
+   52| 
+   53| 				if (need > wsh->datalen) {
+   54| 					/* too small - protocol err */
+   55| 					*oc = WSOC_CLOSE;
+   56| 					return ws_close(wsh, WS_PROTO_ERR);
+   57| 				}
+   58| 			}
+   59| 
+   60| 			wsh->plen = wsh->buffer[1] & 0x7f;
+   61| 			wsh->payload = &wsh->buffer[2];
+   62| 
+   63| 			if (wsh->plen == 127) {
+   64| 				uint64_t *u64;
+   65| 
+   66| 				need += 8;
+   67| 
+   68| 				if (need > wsh->datalen) {
+   69| 					/* too small - protocol err */
+   70| 					*oc = WSOC_CLOSE;
+   71| 					return ws_close(wsh, WS_PROTO_ERR);
+   72| 				}
+   73| 
+   74| 				u64 = (uint64_t *) wsh->payload;
+   75| 				wsh->payload += 8;
+   76| 
+   77| 				wsh->plen = ntohl((u_long)*u64);
+   78| 
+   79| 			} else if (wsh->plen == 126) {
+   80| 				uint16_t *u16;
+   81| 
+   82| 				need += 2;
+   83| 
+   84| 				if (need > wsh->datalen) {
+   85| 					/* too small - protocol err */
+   86| 					*oc = WSOC_CLOSE;
+   87| 					return ws_close(wsh, WS_PROTO_ERR);
+   88| 				}
+   89| 
+   90| 				u16 = (uint16_t *) wsh->payload;
+   91| 				wsh->payload += 2;
+   92| 				wsh->plen = ntohs(*u16);
+   93| 			}
+   94| 
+   95| 			if (mask) {
+   96| 				maskp = (char *)wsh->payload;
+   97| 				wsh->payload += 4;
+   98| 			}
+   99| 
+  100| 			need = (wsh->plen - (wsh->datalen - need));
+  101| 
+  102| 			/* Reserve 1 byte for the trailing NUL below. */
+  103| 			if ((need + wsh->datalen) >= (issize_t)wsh->buflen) {
+  104| 				/* too big - Ain't nobody got time fo' dat */
+  105| 				*oc = WSOC_CLOSE;
+  106| 				return ws_close(wsh, WS_DATA_TOO_BIG);
+  107| 			}
+  108| 
+  109| 			wsh->rplen = wsh->plen - need;
+  110| 
+  111| 			while(need) {
+  112| 				issize_t r = ws_raw_read(wsh, wsh->payload + wsh->rplen, need);
+  113| 
+  114| 				if (r < 1) {
+  115| 					/* invalid read - protocol err .. */
+  116| 					*oc = WSOC_CLOSE;
+  117| 					return ws_close(wsh, WS_PROTO_ERR);
+  118| 				}
+  119| 
+  120| 				wsh->datalen += r;
+  121| 				wsh->rplen += r;
+  122| 				need -= r;
+  123| 			}
+  124| 
+  125| 			if (mask && maskp) {
+  126| 				issize_t i;
+  127| 
+  128| 				/* Unmask payload only. */
+  129| 				for (i = 0; i < wsh->rplen; i++) {
+  130| 					wsh->payload[i] ^= maskp[i % 4];
+  131| 				}
+  132| 			}
+  133| 
+  134| 
+  135| 			if (*oc == WSOC_PING) {
+  136| 				ws_write_frame(wsh, WSOC_PONG, wsh->payload, wsh->rplen);
+  137| 				goto again;
+  138| 			}
+  139| 
+  140| 
+  141| 			*(wsh->payload+wsh->rplen) = '\0';
+  142| 			*data = (uint8_t *)wsh->payload;
+  143| 
+  144| 			//printf("READ[%ld][%d]-----------------------------:\n[%s]\n-------------------------------\n", wsh->rplen, *oc, (char *)*data);
+  145| 
+  146| 
+  147| 			return wsh->rplen;
+  148| 		}
+  149| 		break;
+  150| 	default:
+  151| 		{
+  152| 			/* invalid op code - protocol err .. */
+  153| 			*oc = WSOC_CLOSE;
+  154| 			return ws_close(wsh, WS_PROTO_ERR);
+  155| 		}
+  156| 		break;
+  157| 	}
+  158| }
+===== END OF E4415 =====
+===== CONTEXT FOR E4415 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function ws_close() (referenced by the target function) ---- */
+issize_t ws_close(wsh_t *wsh, int16_t reason)
+{
+
+	if (wsh->down) {
+		return -1;
+	}
+
+	wsh->down = 1;
+
+	return reason * -1;
+}
+
+/* ---- same file: function ws_write_frame() (referenced by the target function) ---- */
+issize_t ws_write_frame(wsh_t *wsh, ws_opcode_t oc, void *data, size_t bytes)
+{
+	uint8_t hdr[14] = { 0 };
+	size_t hlen = 2;
+
+	if (wsh->down) {
+		return -1;
+	}
+
+	//printf("WRITE[%ld]-----------------------------:\n[%s]\n-----------------------------------\n", bytes, (char *) data);
+
+	hdr[0] = (uint8_t)(oc | 0x80);
+
+	if (bytes < 126) {
+		hdr[1] = (uint8_t)bytes;
+	} else if (bytes < 0x10000) {
+		uint16_t *u16;
+
+		hdr[1] = 126;
+		hlen += 2;
+
+		u16 = (uint16_t *) &hdr[2];
+		*u16 = htons((uint16_t) bytes);
+
+	} else {
+		uint64_t *u64;
+
+		hdr[1] = 127;
+		hlen += 8;
+
+		u64 = (uint64_t *) &hdr[2];
+		*u64 = htonl((unsigned long)bytes);
+	}
+
+	if (ws_raw_write(wsh, (void *) &hdr[0], hlen) != (issize_t)hlen) {
+		return -1;
+	}
+
+	if (ws_raw_write(wsh, data, bytes) != (issize_t)bytes) {
+		return -2;
+	}
+
+	return (issize_t)bytes;
+}
+
+/* ---- same file: function ws_raw_read() (referenced by the target function) ---- */
+issize_t ws_raw_read(wsh_t *wsh, void *data, size_t bytes)
+{
+	issize_t r;
+	TConn *conn = wsh->tsession->connP;
+
+	if (!wsh->handshake) {
+		r = wsh->tsession->connP->buffersize;
+		memcpy(data, conn->buffer.b, r);
+		printf("%s\n", conn->buffer.t);
+		ConnReadInit(conn);
+		return r;
+	} else {
+		const char *readError = NULL;
+
+		// printf("    pos=%d size=%d need=%d\n", conn->bufferpos, conn->buffersize, bytes);
+
+		r = conn->buffersize - conn->bufferpos;
+
+		if (r < 0) {
+			printf("286 Read Error %d!\n", r);
+			return 0;
+		} else if (r == 0) {
+			ConnRead(conn, 2, NULL, NULL, &readError);
+
+			if (readError) {
+				// printf("292 Read Error %s\n", readError);
+				free((void *)readError);
+				return 0;
+			}
+
+			r = conn->buffersize - conn->bufferpos;
+		}
+
+		if (r <= (issize_t)bytes) {
+			memcpy(data, conn->buffer.b + conn->bufferpos, r);
+			// ConnReadInit(conn);
+			conn->bufferpos = conn->buffersize;
+			ConnReadInit(conn);
+			return r;
+		} else {
+			memcpy(data, conn->buffer.b + conn->bufferpos, bytes);
+			conn->bufferpos += (uint32_t)bytes;
+			return (issize_t)bytes;
+		}
+
+	}
+
+}
+
+===== END OF CONTEXT FOR E4415 =====
+
+===== FUNCTION E1392 =====
+   1| void SnappyFile::flushReadCache(size_t skipLength)
+   2| {
+   3|     //assert(m_cachePtr == m_cache + m_cacheSize);
+   4|     m_currentChunkOffset = m_stream.tellg();
+   5|     size_t compressedLength;
+   6|     compressedLength = readCompressedLength();
+   7|     if (!compressedLength) {
+   8|         // Reached end of file
+   9|         createCache(0);
+  10|         return;
+  11|     }
+  12| 
+  13|     m_stream.read((char*)m_compressedCache, compressedLength);
+  14|     if (m_stream.fail()) {
+  15|         std::cerr << "warning: unexpected end of file while reading trace\n";
+  16| 
+  17|         compressedLength = m_stream.gcount();
+  18|         if (!snappy::GetUncompressedLength(m_compressedCache, compressedLength,
+  19|                                            &m_cacheSize)) {
+  20|             createCache(0);
+  21|             return;
+  22|         }
+  23| 
+  24|         createCache(m_cacheSize);
+  25|         snappy::ByteArraySource source(m_compressedCache, compressedLength);
+  26| 
+  27|         snappy::UncheckedByteArraySink sink(m_cache);
+  28|         m_cacheSize = snappy::UncompressAsMuchAsPossible(&source, &sink);
+  29| 
+  30|         return;
+  31|     }
+  32| 
+  33|     if (!snappy::GetUncompressedLength(m_compressedCache, compressedLength,
+  34|                                        &m_cacheSize)) {
+  35|         createCache(0);
+  36|         return;
+  37|     }
+  38| 
+  39|     createCache(m_cacheSize);
+  40|     if (skipLength < m_cacheSize) {
+  41|         snappy::RawUncompress(m_compressedCache, compressedLength,
+  42|                               m_cache);
+  43|     }
+  44| }
+===== END OF E1392 =====
+===== CONTEXT FOR E1392 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function SnappyFile::SnappyFile() (referenced by the target function) ---- */
+SnappyFile::SnappyFile(void)
+    : File(),
+      m_cacheMaxSize(SNAPPY_CHUNK_SIZE),
+      m_cacheSize(m_cacheMaxSize),
+      m_cache(new char [m_cacheMaxSize]),
+      m_cachePtr(m_cache)
+{
+    size_t maxCompressedLength =
+        snappy::MaxCompressedLength(SNAPPY_CHUNK_SIZE);
+    m_compressedCache = new char[maxCompressedLength];
+}
+
+/* ---- same file: function SnappyFile::createCache() (referenced by the target function) ---- */
+void SnappyFile::createCache(size_t size)
+{
+    if (size > m_cacheMaxSize) {
+        do {
+            m_cacheMaxSize <<= 1;
+        } while (size > m_cacheMaxSize);
+
+        delete [] m_cache;
+        m_cache = new char[size];
+        m_cacheMaxSize = size;
+    }
+
+    m_cachePtr = m_cache;
+    m_cacheSize = size;
+}
+
+/* ---- same file: function SnappyFile::readCompressedLength() (referenced by the target function) ---- */
+size_t SnappyFile::readCompressedLength()
+{
+    unsigned char buf[4];
+    size_t length;
+    m_stream.read((char *)buf, sizeof buf);
+    if (m_stream.fail()) {
+        length = 0;
+    } else {
+        length  =  (size_t)buf[0];
+        length |= ((size_t)buf[1] <<  8);
+        length |= ((size_t)buf[2] << 16);
+        length |= ((size_t)buf[3] << 24);
+    }
+    return length;
+}
+
+/* ---- same file: definition referenced by the target function ---- */
+private:
+    inline size_t usedCacheSize(void) const
+    {
+        assert(m_cachePtr >= m_cache);
+        return m_cachePtr - m_cache;
+    }
+    inline size_t freeCacheSize(void) const
+    {
+        assert(m_cacheSize >= usedCacheSize());
+        if (m_cacheSize > 0) {
+            return m_cacheSize - usedCacheSize();
+        } else {
+            return 0;
+        }
+    }
+    inline bool endOfData(void) const
+    {
+        return m_stream.eof() && freeCacheSize() == 0;
+    }
+    void flushWriteCache(void);
+    void flushReadCache(size_t skipLength = 0);
+    void createCache(size_t size);
+    size_t readCompressedLength();
+private:
+    mutable std::ifstream m_stream;
+    size_t m_cacheMaxSize;
+    size_t m_cacheSize;
+    char *m_cache;
+    char *m_cachePtr;
+
+/* ---- same file: function SnappyFile::setCurrentOffset() (it references the target function) ---- */
+void SnappyFile::setCurrentOffset(const File::Offset &offset)
+{
+    // to remove eof bit
+    m_stream.clear();
+    // seek to the start of a chunk
+    m_stream.seekg(offset.chunk, std::ios::beg);
+    // load the chunk
+    flushReadCache();
+    assert(m_cacheSize >= offset.offsetInChunk);
+    // seek within our cache to the correct location within the chunk
+    m_cachePtr = m_cache + offset.offsetInChunk;
+
+}
+
+/* ---- same file: function SnappyFile::rawOpen() (it references the target function) ---- */
+bool SnappyFile::rawOpen(const char *filename)
+{
+    std::ios_base::openmode fmode = std::fstream::binary
+                                  | std::fstream::in;
+
+    m_stream.open(filename, fmode);
+
+    //read in the initial buffer if we're reading
+    if (m_stream.is_open()) {
+        m_stream.seekg(0, std::ios::end);
+        m_endPos = m_stream.tellg();
+        m_stream.seekg(0, std::ios::beg);
+
+        m_dataBytesRead = 0;
+
+        // read the snappy file identifier
+        unsigned char byte1, byte2;
+        m_stream >> byte1;
+        m_stream >> byte2;
+        assert(byte1 == SNAPPY_BYTE1 && byte2 == SNAPPY_BYTE2);
+
+        flushReadCache();
+    }
+    return m_stream.is_open();
+}
+
+/* ---- same file: function SnappyFile::rawSkip() (it references the target function) ---- */
+bool SnappyFile::rawSkip(size_t length)
+{
+    if (endOfData()) {
+        return false;
+    }
+
+    if (freeCacheSize() >= length) {
+        m_cachePtr += length;
+        m_dataBytesRead += length;
+    } else {
+        size_t sizeToRead = length;
+        while (sizeToRead) {
+            size_t chunkSize = std::min(freeCacheSize(), sizeToRead);
+            m_cachePtr += chunkSize;
+            m_dataBytesRead += chunkSize;
+            sizeToRead -= chunkSize;
+            if (sizeToRead > 0) {
+                flushReadCache(sizeToRead);
+            }
+            if (!m_cacheSize) {
+                break;
+            }
+        }
+    }
+
+    return true;
+}
+
+/* ---- same file: function SnappyFile::rawRead() (it references the target function) ---- */
+size_t SnappyFile::rawRead(void *buffer, size_t length)
+{
+    if (endOfData()) {
+        return 0;
+    }
+
+    if (freeCacheSize() >= length) {
+        memcpy(buffer, m_cachePtr, length);
+        m_cachePtr += length;
+        m_dataBytesRead += length;
+    } else {
+        size_t sizeToRead = length;
+        size_t offset = 0;
+        while (sizeToRead) {
+            size_t chunkSize = std::min(freeCacheSize(), sizeToRead);
+            offset = length - sizeToRead;
+            memcpy((char*)buffer + offset, m_cachePtr, chunkSize);
+            m_cachePtr += chunkSize;
+            m_dataBytesRead += chunkSize;
+            sizeToRead -= chunkSize;
+            if (sizeToRead > 0) {
+                flushReadCache();
+            }
+            if (!m_cacheSize) {
+                return length - sizeToRead;
+            }
+        }
+    }
+
+    return length;
+}
+
+===== END OF CONTEXT FOR E1392 =====
+
+===== FUNCTION E1040 =====
+    1| static int decode_frame(AVCodecContext *avctx, AVFrame *picture,
+    2|                         int *got_frame, AVPacket *avpkt)
+    3| {
+    4|     int ret;
+    5|     uint8_t *ptr;
+    6|     const uint8_t *ptr_data;
+    7|     int index_out, c, y, x, p;
+    8|     uint8_t eq_channel[4] = {2,0,1,3};/* RGBA -> GBRA channel order */
+    9|     uint8_t plane_number;
+   10| 
+   11|     PSDContext *s = avctx->priv_data;
+   12|     s->avctx            = avctx;
+   13|     s->channel_count    = 0;
+   14|     s->channel_depth    = 0;
+   15|     s->primary_channels = 0;
+   16|     s->tmp              = NULL;
+   17|     s->line_size        = 0;
+   18|     s->layer_count      = 0;
+   19| 
+   20|     bytestream2_init(&s->gb, avpkt->data, avpkt->size);
+   21| 
+   22|     if ((ret = decode_header(s)) < 0)
+   23|         return ret;
+   24| 
+   25|     s->pixel_size = s->channel_depth >> 3;/* in byte */
+   26|     s->line_size = s->width * s->pixel_size;
+   27| 
+   28|     switch (s->color_mode) {
+   29|     case PSD_BITMAP:
+   30|         if (s->channel_depth != 1 || s->channel_count < 1) {
+   31|             av_log(s->avctx, AV_LOG_ERROR,
+   32|                     "Invalid bitmap file (channel_depth %d, channel_count %d)\n",
+   33|                     s->channel_depth, s->channel_count);
+   34|             return AVERROR_INVALIDDATA;
+   35|         }
+   36|         s->line_size = s->width + 7 >> 3;
+   37|         s->primary_channels = 1;
+   38|         avctx->pix_fmt = AV_PIX_FMT_MONOWHITE;
+   39|         break;
+   40|     case PSD_INDEXED:
+   41|         if (s->channel_depth != 8 || s->channel_count < 1) {
+   42|             av_log(s->avctx, AV_LOG_ERROR,
+   43|                    "Invalid indexed file (channel_depth %d, channel_count %d)\n",
+   44|                    s->channel_depth, s->channel_count);
+   45|             return AVERROR_INVALIDDATA;
+   46|         }
+   47|         s->primary_channels = 1;
+   48|         avctx->pix_fmt = AV_PIX_FMT_PAL8;
+   49|         break;
+   50|     case PSD_CMYK:
+   51|         if (s->layer_count < 0 && s->channel_count >= 5) {
+   52|             if (s->channel_depth == 8) {
+   53|                 avctx->pix_fmt = AV_PIX_FMT_GBRAP;
+   54|             } else if (s->channel_depth == 16) {
+   55|                 avctx->pix_fmt = AV_PIX_FMT_GBRAP16BE;
+   56|             } else {
+   57|                 avpriv_report_missing_feature(avctx, "channel depth %d for cmyk", s->channel_depth);
+   58|                 return AVERROR_PATCHWELCOME;
+   59|             }
+   60|             s->primary_channels = 5;
+   61|         } else if (s->channel_count >= 4) {
+   62|             if (s->channel_depth == 8) {
+   63|                 avctx->pix_fmt = AV_PIX_FMT_GBRP;
+   64|             } else if (s->channel_depth == 16) {
+   65|                 avctx->pix_fmt = AV_PIX_FMT_GBRP16BE;
+   66|             } else {
+   67|                 avpriv_report_missing_feature(avctx, "channel depth %d for cmyk", s->channel_depth);
+   68|                 return AVERROR_PATCHWELCOME;
+   69|             }
+   70|             s->primary_channels = 4;
+   71|         } else {
+   72|             av_log(s->avctx, AV_LOG_ERROR,
+   73|                    "Invalid cmyk file (channel_count %d)\n",
+   74|                    s->channel_count);
+   75|             return AVERROR_INVALIDDATA;
+   76|         }
+   77|         break;
+   78|     case PSD_RGB:
+   79|         if (s->layer_count < 0 && s->channel_count >= 4) {
+   80|             if (s->channel_depth == 8) {
+   81|                 avctx->pix_fmt = AV_PIX_FMT_GBRAP;
+   82|             } else if (s->channel_depth == 16) {
+   83|                 avctx->pix_fmt = AV_PIX_FMT_GBRAP16BE;
+   84|             } else {
+   85|                 avpriv_report_missing_feature(avctx, "channel depth %d for rgb", s->channel_depth);
+   86|                 return AVERROR_PATCHWELCOME;
+   87|             }
+   88|             s->primary_channels = 4;
+   89|         } else if (s->channel_count >= 3) {
+   90|             if (s->channel_depth == 8) {
+   91|                 avctx->pix_fmt = AV_PIX_FMT_GBRP;
+   92|             } else if (s->channel_depth == 16) {
+   93|                 avctx->pix_fmt = AV_PIX_FMT_GBRP16BE;
+   94|             } else {
+   95|                 avpriv_report_missing_feature(avctx, "channel depth %d for rgb", s->channel_depth);
+   96|                 return AVERROR_PATCHWELCOME;
+   97|             }
+   98|             s->primary_channels = 3;
+   99|         } else {
+  100|             av_log(s->avctx, AV_LOG_ERROR,
+  101|                    "Invalid rgb file (channel_count %d)\n",
+  102|                    s->channel_count);
+  103|             return AVERROR_INVALIDDATA;
+  104|         }
+  105|         break;
+  106|     case PSD_DUOTONE:
+  107|         av_log(avctx, AV_LOG_WARNING, "ignoring unknown duotone specification.\n");
+  108|         av_fallthrough;
+  109|     case PSD_GRAYSCALE:
+  110|         if (s->layer_count < 0 && s->channel_count >= 2) {
+  111|             if (s->channel_depth == 8) {
+  112|                 avctx->pix_fmt = AV_PIX_FMT_YA8;
+  113|             } else if (s->channel_depth == 16) {
+  114|                 avctx->pix_fmt = AV_PIX_FMT_YA16BE;
+  115|             } else {
+  116|                 avpriv_report_missing_feature(avctx, "channel depth %d for grayscale", s->channel_depth);
+  117|                 return AVERROR_PATCHWELCOME;
+  118|             }
+  119|             s->primary_channels = 2;
+  120|         } else if (s->channel_count >= 1) {
+  121|             if (s->channel_depth == 8) {
+  122|                 avctx->pix_fmt = AV_PIX_FMT_GRAY8;
+  123|             } else if (s->channel_depth == 16) {
+  124|                 avctx->pix_fmt = AV_PIX_FMT_GRAY16BE;
+  125|             } else if (s->channel_depth == 32) {
+  126|                 avctx->pix_fmt = AV_PIX_FMT_GRAYF32BE;
+  127|             } else {
+  128|                 avpriv_report_missing_feature(avctx, "channel depth %d for grayscale", s->channel_depth);
+  129|                 return AVERROR_PATCHWELCOME;
+  130|             }
+  131|             s->primary_channels = 1;
+  132|         } else {
+  133|             av_log(s->avctx, AV_LOG_ERROR,
+  134|                    "Invalid grayscale file (channel_count %d)\n",
+  135|                    s->channel_count);
+  136|             return AVERROR_INVALIDDATA;
+  137|         }
+  138|         break;
+  139|     default:
+  140|         avpriv_report_missing_feature(avctx, "color mode %d", s->color_mode);
+  141|         return AVERROR_PATCHWELCOME;
+  142|     }
+  143| 
+  144|     s->uncompressed_size = s->line_size * s->height * s->channel_count;
+  145| 
+  146|     /* decode picture if need */
+  147|     if (s->compression == PSD_RLE) {
+  148|         s->tmp = av_malloc(s->uncompressed_size);
+  149|         if (!s->tmp)
+  150|             return AVERROR(ENOMEM);
+  151| 
+  152|         ret = decode_rle(s);
+  153| 
+  154|         if (ret < 0) {
+  155|             av_freep(&s->tmp);
+  156|             return ret;
+  157|         }
+  158| 
+  159|         ptr_data = s->tmp;
+  160|     } else {
+  161|         if (bytestream2_get_bytes_left(&s->gb) < s->uncompressed_size) {
+  162|             av_log(s->avctx, AV_LOG_ERROR, "Not enough data for raw image data section.\n");
+  163|             return AVERROR_INVALIDDATA;
+  164|         }
+  165|         ptr_data = s->gb.buffer;
+  166|     }
+  167| 
+  168|     if ((ret = ff_get_buffer(avctx, picture, 0)) < 0)
+  169|         return ret;
+  170| 
+  171|     /* Store data */
+  172|     if ((avctx->pix_fmt == AV_PIX_FMT_YA8)||(avctx->pix_fmt == AV_PIX_FMT_YA16BE)){/* Interleaved */
+  173|         ptr = picture->data[0];
+  174|         for (c = 0; c < 2; c++) {
+  175|             for (y = 0; y < s->height; y++) {
+  176|                 for (x = 0; x < s->width; x++) {
+  177|                     index_out = y * picture->linesize[0] + x * 2 * s->pixel_size + c * s->pixel_size;
+  178|                     for (p = 0; p < s->pixel_size; p++) {
+  179|                         ptr[index_out + p] = *ptr_data;
+  180|                         ptr_data ++;
+  181|                     }
+  182|                 }
+  183|             }
+  184|         }
+  185|     } else if (s->color_mode == PSD_CMYK) {
+  186|         uint8_t *dst[4] = { picture->data[0], picture->data[1], picture->data[2], picture->data[3] };
+  187|         const uint8_t *src[5] = { ptr_data };
+  188|         src[1] = src[0] + s->line_size * s->height;
+  189|         src[2] = src[1] + s->line_size * s->height;
+  190|         src[3] = src[2] + s->line_size * s->height;
+  191|         src[4] = src[3] + s->line_size * s->height;
+  192|         if (s->channel_depth == 8) {
+  193|             for (y = 0; y < s->height; y++) {
+  194|                 for (x = 0; x < s->width; x++) {
+  195|                     int k = src[3][x];
+  196|                     int r = src[0][x] * k;
+  197|                     int g = src[1][x] * k;
+  198|                     int b = src[2][x] * k;
+  199|                     dst[0][x] = g * 257 >> 16;
+  200|                     dst[1][x] = b * 257 >> 16;
+  201|                     dst[2][x] = r * 257 >> 16;
+  202|                 }
+  203|                 dst[0] += picture->linesize[0];
+  204|                 dst[1] += picture->linesize[1];
+  205|                 dst[2] += picture->linesize[2];
+  206|                 src[0] += s->line_size;
+  207|                 src[1] += s->line_size;
+  208|                 src[2] += s->line_size;
+  209|                 src[3] += s->line_size;
+  210|             }
+  211|             if (avctx->pix_fmt == AV_PIX_FMT_GBRAP) {
+  212|                 for (y = 0; y < s->height; y++) {
+  213|                     memcpy(dst[3], src[4], s->line_size);
+  214|                     src[4] += s->line_size;
+  215|                     dst[3] += picture->linesize[3];
+  216|                 }
+  217|             }
+  218|         } else {
+  219|             for (y = 0; y < s->height; y++) {
+  220|                 for (x = 0; x < s->width; x++) {
+  221|                     int64_t k = AV_RB16(&src[3][x * 2]);
+  222|                     int64_t r = AV_RB16(&src[0][x * 2]) * k;
+  223|                     int64_t g = AV_RB16(&src[1][x * 2]) * k;
+  224|                     int64_t b = AV_RB16(&src[2][x * 2]) * k;
+  225|                     AV_WB16(&dst[0][x * 2], g * 65537 >> 32);
+  226|                     AV_WB16(&dst[1][x * 2], b * 65537 >> 32);
+  227|                     AV_WB16(&dst[2][x * 2], r * 65537 >> 32);
+  228|                 }
+  229|                 dst[0] += picture->linesize[0];
+  230|                 dst[1] += picture->linesize[1];
+  231|                 dst[2] += picture->linesize[2];
+  232|                 src[0] += s->line_size;
+  233|                 src[1] += s->line_size;
+  234|                 src[2] += s->line_size;
+  235|                 src[3] += s->line_size;
+  236|             }
+  237|             if (avctx->pix_fmt == AV_PIX_FMT_GBRAP16BE) {
+  238|                 for (y = 0; y < s->height; y++) {
+  239|                     memcpy(dst[3], src[4], s->line_size);
+  240|                     src[4] += s->line_size;
+  241|                     dst[3] += picture->linesize[3];
+  242|                 }
+  243|             }
+  244|         }
+  245|     } else {/* Planar */
+  246|         if (s->primary_channels == 1)/* bitmap, indexed, grayscale */
+  247|             eq_channel[0] = 0;/* assign first channel, to first plane */
+  248| 
+  249|         for (c = 0; c < s->primary_channels; c++) {
+  250|             plane_number = eq_channel[c];
+  251|             ptr = picture->data[plane_number];/* get the right plane */
+  252|             for (y = 0; y < s->height; y++) {
+  253|                 memcpy(ptr, ptr_data, s->line_size);
+  254|                 ptr += picture->linesize[plane_number];
+  255|                 ptr_data += s->line_size;
+  256|             }
+  257|         }
+  258|     }
+  259| 
+  260|     if (s->color_mode == PSD_INDEXED) {
+  261|         memcpy(picture->data[1], s->palette, AVPALETTE_SIZE);
+  262|     }
+  263| 
+  264|     av_freep(&s->tmp);
+  265| 
+  266|     picture->pict_type = AV_PICTURE_TYPE_I;
+  267|     *got_frame = 1;
+  268| 
+  269|     return avpkt->size;
+  270| }
+===== END OF E1040 =====
+===== CONTEXT FOR E1040 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function decode_rle() (referenced by the target function) ---- */
+static int decode_rle(PSDContext * s){
+    unsigned int scanline_count;
+    unsigned int sl, count;
+    unsigned long target_index = 0;
+    unsigned int p;
+    int8_t rle_char;
+    unsigned int repeat_count;
+    uint8_t v;
+
+    scanline_count = s->height * s->channel_count;
+
+    /* scanline table */
+    if (bytestream2_get_bytes_left(&s->gb) < scanline_count * 2) {
+        av_log(s->avctx, AV_LOG_ERROR, "Not enough data for rle scanline table.\n");
+        return AVERROR_INVALIDDATA;
+    }
+    bytestream2_skip(&s->gb, scanline_count * 2);/* size of each scanline */
+
+    /* decode rle data scanline by scanline */
+    for (sl = 0; sl < scanline_count; sl++) {
+        count = 0;
+
+        while (count < s->line_size) {
+            rle_char = bytestream2_get_byte(&s->gb);
+
+            if (rle_char <= 0) {/* byte repeat */
+                repeat_count = rle_char * -1;
+
+                if (bytestream2_get_bytes_left(&s->gb) < 1) {
+                    av_log(s->avctx, AV_LOG_ERROR, "Not enough data for rle scanline.\n");
+                    return AVERROR_INVALIDDATA;
+                }
+
+                if (target_index + repeat_count >= s->uncompressed_size) {
+                    av_log(s->avctx, AV_LOG_ERROR, "Invalid rle char.\n");
+                    return AVERROR_INVALIDDATA;
+                }
+
+                v = bytestream2_get_byte(&s->gb);
+                for (p = 0; p <= repeat_count; p++) {
+                    s->tmp[target_index++] = v;
+                }
+                count += repeat_count + 1;
+            } else {
+                if (bytestream2_get_bytes_left(&s->gb) < rle_char) {
+                    av_log(s->avctx, AV_LOG_ERROR, "Not enough data for rle scanline.\n");
+                    return AVERROR_INVALIDDATA;
+                }
+
+                if (target_index + rle_char >= s->uncompressed_size) {
+                    av_log(s->avctx, AV_LOG_ERROR, "Invalid rle char.\n");
+                    return AVERROR_INVALIDDATA;
+                }
+
+                for (p = 0; p <= rle_char; p++) {
+                    v = bytestream2_get_byte(&s->gb);
+                    s->tmp[target_index++] = v;
+                }
+                count += rle_char + 1;
+            }
+        }
+    }
+
+    return 0;
+}
+
+/* ---- same file: function decode_header() (referenced by the target function) ---- */
+static int decode_header(PSDContext * s)
+{
+    int signature, version, color_mode;
+    int64_t len_section;
+    int ret = 0;
+
+    if (bytestream2_get_bytes_left(&s->gb) < 30) {/* File header section + color map data section length */
+        av_log(s->avctx, AV_LOG_ERROR, "Header too short to parse.\n");
+        return AVERROR_INVALIDDATA;
+    }
+
+    signature = bytestream2_get_le32(&s->gb);
+    if (signature != MKTAG('8','B','P','S')) {
+        av_log(s->avctx, AV_LOG_ERROR, "Wrong signature %d.\n", signature);
+        return AVERROR_INVALIDDATA;
+    }
+
+    version = bytestream2_get_be16(&s->gb);
+    if (version != 1) {
+        av_log(s->avctx, AV_LOG_ERROR, "Wrong version %d.\n", version);
+        return AVERROR_INVALIDDATA;
+    }
+
+    bytestream2_skip(&s->gb, 6);/* reserved */
+
+    s->channel_count = bytestream2_get_be16(&s->gb);
+    if ((s->channel_count < 1) || (s->channel_count > 56)) {
+        av_log(s->avctx, AV_LOG_ERROR, "Invalid channel count %d.\n", s->channel_count);
+        return AVERROR_INVALIDDATA;
+    }
+
+    s->height = bytestream2_get_be32(&s->gb);
+
+    if ((s->height > 30000) && (s->avctx->strict_std_compliance > FF_COMPLIANCE_EXPERIMENTAL)) {
+        av_log(s->avctx, AV_LOG_ERROR,
+               "Height > 30000 is experimental, add "
+               "'-strict %d' if you want to try to decode the picture.\n",
+               FF_COMPLIANCE_EXPERIMENTAL);
+        return AVERROR_EXPERIMENTAL;
+    }
+
+    s->width = bytestream2_get_be32(&s->gb);
+    if ((s->width > 30000) && (s->avctx->strict_std_compliance > FF_COMPLIANCE_EXPERIMENTAL)) {
+        av_log(s->avctx, AV_LOG_ERROR,
+               "Width > 30000 is experimental, add "
+               "'-strict %d' if you want to try to decode the picture.\n",
+               FF_COMPLIANCE_EXPERIMENTAL);
+        return AVERROR_EXPERIMENTAL;
+    }
+
+    if ((ret = ff_set_dimensions(s->avctx, s->width, s->height)) < 0)
+        return ret;
+
+    s->channel_depth = bytestream2_get_be16(&s->gb);
+
+    color_mode = bytestream2_get_be16(&s->gb);
+    switch (color_mode) {
+    case 0:
+        s->color_mode = PSD_BITMAP;
+        break;
+    case 1:
+        s->color_mode = PSD_GRAYSCALE;
+        break;
+    case 2:
+        s->color_mode = PSD_INDEXED;
+        break;
+    case 3:
+        s->color_mode = PSD_RGB;
+        break;
+    case 4:
+        s->color_mode = PSD_CMYK;
+        break;
+    case 7:
+        s->color_mode = PSD_MULTICHANNEL;
+        break;
+    case 8:
+        s->color_mode = PSD_DUOTONE;
+        break;
+    case 9:
+        s->color_mode = PSD_LAB;
+	/* ... rest of this item omitted for length ... */
+
+/* ---- same file: definition referenced by the target function ---- */
+typedef struct PSDContext {
+    AVClass *class;
+    AVFrame *picture;
+    AVCodecContext *avctx;
+    GetByteContext gb;
+
+/* ---- same file: definition referenced by the target function ---- */
+enum PsdCompr {
+    PSD_RAW,
+    PSD_RLE,
+    PSD_ZIP_WITHOUT_P,
+    PSD_ZIP_WITH_P,
+};
+
+/* ---- same file: definition referenced by the target function ---- */
+const FFCodec ff_psd_decoder = {
+    .p.name           = "psd",
+    CODEC_LONG_NAME("Photoshop PSD file"),
+    .p.type           = AVMEDIA_TYPE_VIDEO,
+    .p.id             = AV_CODEC_ID_PSD,
+    .p.capabilities   = AV_CODEC_CAP_DR1 | AV_CODEC_CAP_FRAME_THREADS,
+    .priv_data_size   = sizeof(PSDContext),
+    FF_CODEC_DECODE_CB(decode_frame),
+};
+
+/* ---- same file: definition referenced by the target function ---- */
+enum PsdColorMode {
+    PSD_BITMAP,
+    PSD_GRAYSCALE,
+    PSD_INDEXED,
+    PSD_RGB,
+    PSD_CMYK,
+    PSD_MULTICHANNEL,
+    PSD_DUOTONE,
+    PSD_LAB,
+};
+
+===== END OF CONTEXT FOR E1040 =====
+
+===== FUNCTION E1344 =====
+  1| static inline int z_vrfy_rtio_cqe_get_mempool_buffer(const struct rtio *r, struct rtio_cqe *cqe,
+  2| 						     uint8_t **buff, uint32_t *buff_len)
+  3| {
+  4| 	K_OOPS(K_SYSCALL_OBJ(r, K_OBJ_RTIO));
+  5| 	K_OOPS(K_SYSCALL_MEMORY_READ(cqe, sizeof(struct rtio_cqe)));
+  6| 	K_OOPS(K_SYSCALL_MEMORY_READ(buff, sizeof(void *)));
+  7| 	K_OOPS(K_SYSCALL_MEMORY_READ(buff_len, sizeof(uint32_t)));
+  8| 	return z_impl_rtio_cqe_get_mempool_buffer(r, cqe, buff, buff_len);
+  9| }
+===== END OF E1344 =====
+===== CONTEXT FOR E1344 (other code from the same source file; reference only, no verdict on it) =====
+/* no related code was found in the same file */
+===== END OF CONTEXT FOR E1344 =====
+
+===== FUNCTION E9650 =====
+   1| static void get_exponent_dynamic(NellyMoserEncodeContext *s, float *cand, int *idx_table)
+   2| {
+   3|     int i, j, band, best_idx;
+   4|     float power_candidate, best_val;
+   5| 
+   6|     float  (*opt )[OPT_SIZE] = s->opt ;
+   7|     uint8_t(*path)[OPT_SIZE] = s->path;
+   8| 
+   9|     for (i = 0; i < NELLY_BANDS * OPT_SIZE; i++) {
+  10|         opt[0][i] = INFINITY;
+  11|     }
+  12| 
+  13|     for (i = 0; i < 64; i++) {
+  14|         opt[0][ff_nelly_init_table[i]] = distance(cand[0], ff_nelly_init_table[i], 0);
+  15|         path[0][ff_nelly_init_table[i]] = i;
+  16|     }
+  17| 
+  18|     for (band = 1; band < NELLY_BANDS; band++) {
+  19|         int q, c = 0;
+  20|         float tmp;
+  21|         int idx_min, idx_max, idx;
+  22|         power_candidate = cand[band];
+  23|         for (q = 1000; !c && q < OPT_SIZE; q <<= 2) {
+  24|             idx_min = FFMAX(0, cand[band] - q);
+  25|             idx_max = FFMIN(OPT_SIZE - 1, cand[band - 1] + q);
+  26|             for (i = FFMAX(0, cand[band - 1] - q); i < FFMIN(OPT_SIZE, cand[band - 1] + q); i++) {
+  27|                 if ( isinf(opt[band - 1][i]) )
+  28|                     continue;
+  29|                 for (j = 0; j < 32; j++) {
+  30|                     idx = i + ff_nelly_delta_table[j];
+  31|                     if (idx > idx_max)
+  32|                         break;
+  33|                     if (idx >= idx_min) {
+  34|                         tmp = opt[band - 1][i] + distance(idx, power_candidate, band);
+  35|                         if (opt[band][idx] > tmp) {
+  36|                             opt[band][idx] = tmp;
+  37|                             path[band][idx] = j;
+  38|                             c = 1;
+  39|                         }
+  40|                     }
+  41|                 }
+  42|             }
+  43|         }
+  44|         av_assert1(c); //FIXME
+  45|     }
+  46| 
+  47|     best_val = INFINITY;
+  48|     best_idx = -1;
+  49|     band = NELLY_BANDS - 1;
+  50|     for (i = 0; i < OPT_SIZE; i++) {
+  51|         if (best_val > opt[band][i]) {
+  52|             best_val = opt[band][i];
+  53|             best_idx = i;
+  54|         }
+  55|     }
+  56|     for (band = NELLY_BANDS - 1; band >= 0; band--) {
+  57|         idx_table[band] = path[band][best_idx];
+  58|         if (band) {
+  59|             best_idx -= ff_nelly_delta_table[path[band][best_idx]];
+  60|         }
+  61|     }
+  62| }
+===== END OF E9650 =====
+===== CONTEXT FOR E9650 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function distance() (referenced by the target function) ---- */
+static inline float distance(float x, float y, int band)
+{
+    //return pow(fabs(x-y), 2.0);
+    float tmp = x - y;
+    return tmp * tmp;
+}
+
+/* ---- same file: definition referenced by the target function ---- */
+#define POW_TABLE_SIZE (1<<11)
+#define POW_TABLE_OFFSET 3
+#define OPT_SIZE ((1<<15) + 3000)
+
+/* ---- same file: definition referenced by the target function ---- */
+typedef struct NellyMoserEncodeContext {
+    AVCodecContext  *avctx;
+    int             last_frame;
+    AVFloatDSPContext *fdsp;
+    AVTXContext    *mdct_ctx;
+    av_tx_fn        mdct_fn;
+    AudioFrameQueue afq;
+    DECLARE_ALIGNED(32, float, mdct_out)[NELLY_SAMPLES];
+    DECLARE_ALIGNED(32, float, in_buff)[NELLY_SAMPLES];
+    DECLARE_ALIGNED(32, float, buf)[3 * NELLY_BUF_LEN];     ///< sample buffer
+    float           (*opt )[OPT_SIZE];
+    uint8_t         (*path)[OPT_SIZE];
+} NellyMoserEncodeContext;
+
+/* ---- same file: function encode_block() (it references the target function) ---- */
+static void encode_block(NellyMoserEncodeContext *s, unsigned char *output, int output_size)
+{
+    PutBitContext pb;
+    int i, j, band, block, best_idx, power_idx = 0;
+    float power_val, coeff, coeff_sum;
+    float pows[NELLY_FILL_LEN];
+    int bits[NELLY_BUF_LEN], idx_table[NELLY_BANDS];
+    float cand[NELLY_BANDS];
+
+    apply_mdct(s);
+
+    init_put_bits(&pb, output, output_size);
+
+    i = 0;
+    for (band = 0; band < NELLY_BANDS; band++) {
+        coeff_sum = 0;
+        for (j = 0; j < ff_nelly_band_sizes_table[band]; i++, j++) {
+            coeff_sum += s->mdct_out[i                ] * s->mdct_out[i                ]
+                       + s->mdct_out[i + NELLY_BUF_LEN] * s->mdct_out[i + NELLY_BUF_LEN];
+        }
+        cand[band] =
+            log2(FFMAX(1.0, coeff_sum / (ff_nelly_band_sizes_table[band] << 7))) * 1024.0;
+    }
+
+    if (s->avctx->trellis) {
+        get_exponent_dynamic(s, cand, idx_table);
+    } else {
+        get_exponent_greedy(s, cand, idx_table);
+    }
+
+    i = 0;
+    for (band = 0; band < NELLY_BANDS; band++) {
+        if (band) {
+            power_idx += ff_nelly_delta_table[idx_table[band]];
+            put_bits(&pb, 5, idx_table[band]);
+        } else {
+            power_idx = ff_nelly_init_table[idx_table[0]];
+            put_bits(&pb, 6, idx_table[0]);
+        }
+        power_val = pow_table[power_idx & 0x7FF] / (1 << ((power_idx >> 11) + POW_TABLE_OFFSET));
+        for (j = 0; j < ff_nelly_band_sizes_table[band]; i++, j++) {
+            s->mdct_out[i] *= power_val;
+            s->mdct_out[i + NELLY_BUF_LEN] *= power_val;
+            pows[i] = power_idx;
+        }
+    }
+
+    ff_nelly_get_sample_bits(pows, bits);
+
+    for (block = 0; block < 2; block++) {
+        for (i = 0; i < NELLY_FILL_LEN; i++) {
+            if (bits[i] > 0) {
+                const float *table = ff_nelly_dequantization_table + (1 << bits[i]) - 1;
+                coeff = s->mdct_out[block * NELLY_BUF_LEN + i];
+                best_idx =
+                    quant_lut[av_clip (
+                            coeff * quant_lut_mul[bits[i]] + quant_lut_add[bits[i]],
+                            quant_lut_offset[bits[i]],
+                            quant_lut_offset[bits[i]+1] - 1
+                            )];
+	/* ... rest of this item omitted for length ... */
+
+===== END OF CONTEXT FOR E9650 =====
+
+===== FUNCTION E4344 =====
+   1| void Slice::constructSingleRefPicList( const PicList& rcPicList, RefPicList listId )
+   2| {
+   3|   ReferencePictureList& rRPL = m_RPL[listId];
+   4| 
+   5|   uint32_t numOfActiveRef = getNumRefIdx( listId );
+   6|   CHECK( rRPL.getNumRefEntries() < numOfActiveRef,
+   7|          "For each i equal to 0 or 1, num_ref_entries[ i ][ RplsIdx[ i ] ] shall not be less than NumRefIdxActive[ i ]." );
+   8|   for( int ii = 0; ii < rRPL.getNumRefEntries(); ii++ )
+   9|   {
+  10|     Picture* pcRefPic = nullptr;
+  11|     int      refPOC   = 0;
+  12| 
+  13|     if( !rRPL.isRefPicLongterm( ii ) )
+  14|     {
+  15|       refPOC   = getPOC() + rRPL.getRefPicIdentifier( ii );
+  16|       // A same-layer STRP entry must not resolve to the current POC: that is either the current
+  17|       // picture or a stale POC-colliding picture, neither valid for inter prediction (only the
+  18|       // separate inter-layer path may reference the current POC, in a different layer).
+  19|       CHECK( refPOC == getPOC(), "An STRP entry must not refer to a picture with the current POC" );
+  20|       pcRefPic = xGetRefPic( rcPicList, refPOC, m_pcPic->layerId );
+  21|       CHECK( !pcRefPic, "Picture pointer missing from ref pic list" );
+  22| 
+  23|       pcRefPic->dpbReferenceMark = Picture::ShortTerm;
+  24|     }
+  25|     else
+  26|     {
+  27|       refPOC   = rRPL.calcLTRefPOC( getPOC(), getSPS()->getBitsForPOC(), ii );
+  28|       pcRefPic = xGetLongTermRefPic( rcPicList, refPOC, rRPL.getDeltaPocMSBPresentFlag( ii ), m_pcPic->layerId, true );
+  29|       CHECK( !pcRefPic, "Picture pointer missing from ref pic list" );
+  30|       if( !rRPL.getDeltaPocMSBPresentFlag( ii ) )
+  31|         refPOC = pcRefPic->getPOC();
+  32| 
+  33|       CHECK( getPOC() - refPOC >= ( 1 << 24 ),
+  34|              "There shall be no LTRP entry in RefPicList[ 0 ] or RefPicList[ 1 ] for which the difference between the PicOrderCntVal of the"
+  35|              " current picture and the PicOrderCntVal of the picture referred to by the entry is greater than or equal to 2^24." );
+  36| 
+  37|       pcRefPic->dpbReferenceMark = Picture::LongTerm;
+  38|     }
+  39| 
+  40|     CHECK( pcRefPic->getPOC() != refPOC, "reference picture as wrong POC" );
+  41|     CHECK_FATAL(pcRefPic->chromaFormat != getPic()->chromaFormat,"reference picture has wrong chroma format");
+  42| 
+  43|     if( ii < numOfActiveRef )
+  44|     {
+  45|       m_apcRefPicList    [listId][ii] = pcRefPic;
+  46|       m_aiRefPOCList     [listId][ii] = refPOC;
+  47|       m_bIsUsedAsLongTerm[listId][ii] = pcRefPic->dpbReferenceMark == Picture::LongTerm;
+  48| 
+  49|       CHECK( !m_apcRefPicList[listId][ii] || m_apcRefPicList[listId][ii]->getTLayer() > getTLayer(),
+  50|              "The picture referred to by each active entry in RefPicList[ 0 ] or RefPicList[ 1 ] shall be present in the DPB and shall"
+  51|              " have TemporalId less than or equal to that of the current picture." );
+  52|       CHECK( !m_pcPic, "m_pcPic not set yet" );
+  53|       CHECK( m_apcRefPicList[listId][ii] == m_pcPic || m_apcRefPicList[listId][ii]->cs->picHeader->getNonReferencePictureFlag(),
+  54|              "The picture referred to by each entry in RefPicList[ 0 ] or RefPicList[ 1 ] shall not be the current picture"
+  55|              " and shall have ph_non_ref_pic_flag equal to 0." );
+  56|       CHECK( getNalUnitType() == NAL_UNIT_CODED_SLICE_STSA && m_apcRefPicList[listId][ii]->getTLayer() == getTLayer(),
+  57|              "When the current slice has nal_unit_type equal to STSA_NUT, there shall be no active entry in RefPicList[ 0 ] or RefPicList[ 1 ]"
+  58|              " that has TemporalId equal to that of the current picture and nuh_layer_id equal to that of the current picture." );
+  59| 
+  60|       for( int j = 0; j < ii; ++j )
+  61|       {
+  62|         CHECK( m_apcRefPicList[listId][j] == m_apcRefPicList[listId][ii] && m_bIsUsedAsLongTerm[listId][j] != m_bIsUsedAsLongTerm[listId][ii],
+  63|                "An STRP entry in RefPicList[ 0 ] or RefPicList[ 1 ] of a slice of a picture and an LTRP entry in RefPicList[ 0 ] or RefPicList[ 1 ]"
+  64|                " of the same slice or a different slice of the same picture shall not refer to the same picture." )
+  65|       }
+  66|     }
+  67|   }
+  68| }
+===== END OF E4344 =====
+===== CONTEXT FOR E4344 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function ReferencePictureList::ReferencePictureList() (referenced by the target function) ---- */
+ReferencePictureList::ReferencePictureList()
+{
+  ::memset( this, 0, sizeof( *this ) );
+}
+
+/* ---- same file: function ReferencePictureList::getRefPicIdentifier() (referenced by the target function) ---- */
+int ReferencePictureList::getRefPicIdentifier(int idx) const
+{
+  return m_refPicIdentifier[idx];
+}
+
+/* ---- same file: function ReferencePictureList::isRefPicLongterm() (referenced by the target function) ---- */
+bool ReferencePictureList::isRefPicLongterm(int idx) const
+{
+  return m_isLongtermRefPic[idx];
+}
+
+/* ---- same file: function ReferencePictureList::getPOC() (referenced by the target function) ---- */
+int ReferencePictureList::getPOC(int idx) const
+{
+  return m_POC[idx];
+}
+
+/* ---- same file: function ReferencePictureList::calcLTRefPOC() (referenced by the target function) ---- */
+int ReferencePictureList::calcLTRefPOC( int currPoc, int bitsForPoc, int refPicIdx ) const
+{
+  return calcLTRefPOC( currPoc,
+                       bitsForPoc,
+                       this->getRefPicIdentifier( refPicIdx ),
+                       this->getDeltaPocMSBPresentFlag( refPicIdx ),
+                       this->getDeltaPocMSBCycleLT( refPicIdx ) );
+}
+
+/* ---- same file: function ReferencePictureList::calcLTRefPOC() (referenced by the target function) ---- */
+int ReferencePictureList::calcLTRefPOC( int currPoc, int bitsForPoc, int refPicIdentifier, bool pocMSBPresent, int deltaPocMSBCycle )
+{
+  const int pocCycle = 1 << bitsForPoc;
+  int       ltrpPoc  = refPicIdentifier & ( pocCycle - 1 );
+  if( pocMSBPresent )
+  {
+    ltrpPoc += currPoc - deltaPocMSBCycle * pocCycle - ( currPoc & ( pocCycle - 1 ) );
+  }
+  return ltrpPoc;
+}
+
+/* ---- same file: function Slice::xGetRefPic() (referenced by the target function) ---- */
+Picture* Slice::xGetRefPic( const PicList& rcListPic, int poc, const int layerId )
+{
+  // return a nullptr, if picture is not found
+  for( auto& pcPic: rcListPic )
+  {
+    if( pcPic && pcPic->getPOC() == poc && pcPic->dpbReferenceMark && pcPic->layerId == layerId )
+    {
+      pcPic->stillReferenced = true;
+      return pcPic;
+    }
+  }
+
+  return nullptr;
+}
+
+/* ---- same file: function Slice::Slice() (referenced by the target function) ---- */
+Slice::Slice()
+{
+  for( uint32_t i = 0; i < NUM_REF_PIC_LIST_01; i++ )
+  {
+    for(int iNumCount = 0; iNumCount < MAX_NUM_REF; iNumCount++)
+    {
+      m_apcRefPicList [i][iNumCount] = nullptr;
+      m_aiRefPOCList  [i][iNumCount] = 0;
+    }
+
+    m_apcRefPicList[i][MAX_NUM_REF] = nullptr;
+    m_aiRefPOCList [i][MAX_NUM_REF] = 0;
+  }
+
+  resetWpScaling();
+  initWpAcDcParam();
+
+  clearAlfAPSs();
+}
+
+/* ---- same file: function Slice::xGetLongTermRefPic() (referenced by the target function) ---- */
+Picture* Slice::xGetLongTermRefPic( const PicList& rcListPic, int poc, bool pocHasMsb, const int layerId, bool getCandidate )
+{
+  for( auto& pcPic: rcListPic )
+  {
+    if( pcPic && pcPic->getPOC() != this->getPOC() && pcPic->dpbReferenceMark && pcPic->layerId == layerId )
+    {
+      if( isLTPocEqual( poc, pcPic->getPOC(), getSPS()->getBitsForPOC(), pocHasMsb ) )
+      {
+        if( getCandidate || pcPic->dpbReferenceMark == Picture::LongTerm )
+        {
+          pcPic->stillReferenced = true;
+          return pcPic;
+        }
+
+        return nullptr;
+      }
+    }
+  }
+
+  return nullptr;
+}
+
+/* ---- same file: function Slice::constructRefPicLists() (it references the target function) ---- */
+void Slice::constructRefPicLists( const PicList& rcPicList )
+{
+  ::memset(m_bIsUsedAsLongTerm, 0, sizeof(m_bIsUsedAsLongTerm));
+  if (m_eSliceType == I_SLICE)
+  {
+    ::memset(m_apcRefPicList, 0, sizeof(m_apcRefPicList));
+    ::memset(m_aiRefPOCList, 0, sizeof(m_aiRefPOCList));
+    ::memset(m_aiNumRefIdx, 0, sizeof(m_aiNumRefIdx));
+    return;
+  }
+
+  constructSingleRefPicList( rcPicList, REF_PIC_LIST_0 );
+  constructSingleRefPicList( rcPicList, REF_PIC_LIST_1 );
+}
+
+===== END OF CONTEXT FOR E4344 =====
+
+END OF BATCH e7_post_ctx_B02

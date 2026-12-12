@@ -1,0 +1,1689 @@
+{
+ "about": "E2b key (hàm ngoài cặp). KHÔNG đưa cho giám khảo.",
+ "seed": 20261122,
+ "cap": 12000,
+ "batches": {
+  "full_B01": {
+   "n": 18,
+   "lines": 1491,
+   "ids": [
+    "G7314",
+    "G2000",
+    "G7576",
+    "G6348",
+    "G9491",
+    "G7842",
+    "G1125",
+    "G7451",
+    "G2288",
+    "G5681",
+    "G7359",
+    "G2486",
+    "G1293",
+    "G1456",
+    "G2949",
+    "G4006",
+    "G9239",
+    "G8006"
+   ]
+  },
+  "full_B02": {
+   "n": 18,
+   "lines": 1491,
+   "ids": [
+    "G7289",
+    "G3527",
+    "G3412",
+    "G8003",
+    "G2991",
+    "G1481",
+    "G6206",
+    "G4653",
+    "G6049",
+    "G7154",
+    "G7599",
+    "G7067",
+    "G8668",
+    "G8332",
+    "G4448",
+    "G2537",
+    "G5556",
+    "G3082"
+   ]
+  },
+  "full_B03": {
+   "n": 18,
+   "lines": 1491,
+   "ids": [
+    "G4580",
+    "G4545",
+    "G1769",
+    "G1942",
+    "G3614",
+    "G9243",
+    "G6083",
+    "G7106",
+    "G6904",
+    "G9360",
+    "G4820",
+    "G6770",
+    "G6907",
+    "G7092",
+    "G7821",
+    "G8156",
+    "G6486",
+    "G5075"
+   ]
+  },
+  "full_B04": {
+   "n": 18,
+   "lines": 1490,
+   "ids": [
+    "G7863",
+    "G5397",
+    "G5085",
+    "G4337",
+    "G5508",
+    "G6993",
+    "G5244",
+    "G7798",
+    "G4936",
+    "G8215",
+    "G8288",
+    "G9911",
+    "G5185",
+    "G1353",
+    "G1756",
+    "G9115",
+    "G1526",
+    "G5184"
+   ]
+  },
+  "full_B05": {
+   "n": 18,
+   "lines": 1490,
+   "ids": [
+    "G7035",
+    "G1333",
+    "G5338",
+    "G9236",
+    "G5146",
+    "G7127",
+    "G7030",
+    "G3135",
+    "G7374",
+    "G1641",
+    "G7177",
+    "G8972",
+    "G4270",
+    "G9527",
+    "G6173",
+    "G3958",
+    "G6480",
+    "G3325"
+   ]
+  },
+  "full_B06": {
+   "n": 18,
+   "lines": 1490,
+   "ids": [
+    "G4760",
+    "G6409",
+    "G6400",
+    "G2859",
+    "G4129",
+    "G4305",
+    "G7946",
+    "G2464",
+    "G1483",
+    "G3238",
+    "G7984",
+    "G7396",
+    "G4043",
+    "G3013",
+    "G2604",
+    "G7846",
+    "G4768",
+    "G7375"
+   ]
+  },
+  "full_B07": {
+   "n": 18,
+   "lines": 1489,
+   "ids": [
+    "G7761",
+    "G9992",
+    "G4080",
+    "G5112",
+    "G8208",
+    "G4871",
+    "G6236",
+    "G3204",
+    "G7870",
+    "G7384",
+    "G1171",
+    "G4133",
+    "G5717",
+    "G3492",
+    "G6235",
+    "G8328",
+    "G9378",
+    "G3976"
+   ]
+  },
+  "full_B08": {
+   "n": 18,
+   "lines": 1491,
+   "ids": [
+    "G9583",
+    "G2674",
+    "G7571",
+    "G9980",
+    "G4120",
+    "G3839",
+    "G7435",
+    "G6117",
+    "G9964",
+    "G1517",
+    "G1613",
+    "G5874",
+    "G5024",
+    "G1001",
+    "G7058",
+    "G6053",
+    "G8556",
+    "G4827"
+   ]
+  },
+  "full_B09": {
+   "n": 18,
+   "lines": 1491,
+   "ids": [
+    "G5128",
+    "G6137",
+    "G2255",
+    "G6674",
+    "G7949",
+    "G2701",
+    "G9777",
+    "G2901",
+    "G1070",
+    "G4765",
+    "G4288",
+    "G1796",
+    "G1117",
+    "G4000",
+    "G6788",
+    "G2825",
+    "G8745",
+    "G8202"
+   ]
+  },
+  "full_B10": {
+   "n": 18,
+   "lines": 1488,
+   "ids": [
+    "G8090",
+    "G1899",
+    "G9227",
+    "G7270",
+    "G3061",
+    "G6997",
+    "G5142",
+    "G1653",
+    "G8346",
+    "G6229",
+    "G2936",
+    "G4223",
+    "G2718",
+    "G4632",
+    "G3743",
+    "G5594",
+    "G6393",
+    "G3789"
+   ]
+  }
+ },
+ "items": {
+  "G7314": {
+   "idx": 389673,
+   "group": "Bm",
+   "target": 0,
+   "match": 196817,
+   "chars": 738,
+   "batch": "full_B01"
+  },
+  "G2000": {
+   "idx": 223371,
+   "group": "Bm",
+   "target": 0,
+   "match": 216905,
+   "chars": 1452,
+   "batch": "full_B01"
+  },
+  "G7576": {
+   "idx": 300817,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 588,
+   "batch": "full_B01"
+  },
+  "G6348": {
+   "idx": 199681,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 4708,
+   "batch": "full_B01"
+  },
+  "G9491": {
+   "idx": 291774,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 770,
+   "batch": "full_B01"
+  },
+  "G7842": {
+   "idx": 336144,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 155,
+   "batch": "full_B01"
+  },
+  "G1125": {
+   "idx": 197632,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 2690,
+   "batch": "full_B01"
+  },
+  "G7451": {
+   "idx": 411796,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 385,
+   "batch": "full_B01"
+  },
+  "G2288": {
+   "idx": 200831,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 2574,
+   "batch": "full_B01"
+  },
+  "G5681": {
+   "idx": 225994,
+   "group": "Bm",
+   "target": 0,
+   "match": 205570,
+   "chars": 4131,
+   "batch": "full_B01"
+  },
+  "G7359": {
+   "idx": 195067,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 1763,
+   "batch": "full_B01"
+  },
+  "G2486": {
+   "idx": 243981,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 213,
+   "batch": "full_B01"
+  },
+  "G1293": {
+   "idx": 328916,
+   "group": "Bm",
+   "target": 0,
+   "match": 196726,
+   "chars": 5154,
+   "batch": "full_B01"
+  },
+  "G1456": {
+   "idx": 444902,
+   "group": "Bm",
+   "target": 0,
+   "match": 195238,
+   "chars": 8957,
+   "batch": "full_B01"
+  },
+  "G2949": {
+   "idx": 391645,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 380,
+   "batch": "full_B01"
+  },
+  "G4006": {
+   "idx": 369858,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 553,
+   "batch": "full_B01"
+  },
+  "G9239": {
+   "idx": 259712,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 4331,
+   "batch": "full_B01"
+  },
+  "G8006": {
+   "idx": 176404,
+   "group": "Bm",
+   "target": 0,
+   "match": 213482,
+   "chars": 4025,
+   "batch": "full_B01"
+  },
+  "G7289": {
+   "idx": 209106,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 1838,
+   "batch": "full_B02"
+  },
+  "G3527": {
+   "idx": 338135,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 633,
+   "batch": "full_B02"
+  },
+  "G3412": {
+   "idx": 369867,
+   "group": "Bm",
+   "target": 0,
+   "match": 203622,
+   "chars": 665,
+   "batch": "full_B02"
+  },
+  "G8003": {
+   "idx": 198198,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 3396,
+   "batch": "full_B02"
+  },
+  "G2991": {
+   "idx": 210303,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 11120,
+   "batch": "full_B02"
+  },
+  "G1481": {
+   "idx": 195289,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 3754,
+   "batch": "full_B02"
+  },
+  "G6206": {
+   "idx": 197621,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 6906,
+   "batch": "full_B02"
+  },
+  "G4653": {
+   "idx": 281638,
+   "group": "Bm",
+   "target": 0,
+   "match": 216949,
+   "chars": 1192,
+   "batch": "full_B02"
+  },
+  "G6049": {
+   "idx": 225956,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 151,
+   "batch": "full_B02"
+  },
+  "G7154": {
+   "idx": 261387,
+   "group": "Bm",
+   "target": 0,
+   "match": 205870,
+   "chars": 1017,
+   "batch": "full_B02"
+  },
+  "G7599": {
+   "idx": 401572,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 308,
+   "batch": "full_B02"
+  },
+  "G7067": {
+   "idx": 462282,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 379,
+   "batch": "full_B02"
+  },
+  "G8668": {
+   "idx": 214272,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 401,
+   "batch": "full_B02"
+  },
+  "G8332": {
+   "idx": 213482,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 4028,
+   "batch": "full_B02"
+  },
+  "G4448": {
+   "idx": 199834,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 3380,
+   "batch": "full_B02"
+  },
+  "G2537": {
+   "idx": 418772,
+   "group": "Bm",
+   "target": 0,
+   "match": 198003,
+   "chars": 1369,
+   "batch": "full_B02"
+  },
+  "G5556": {
+   "idx": 253559,
+   "group": "Bm",
+   "target": 0,
+   "match": 195037,
+   "chars": 5130,
+   "batch": "full_B02"
+  },
+  "G3082": {
+   "idx": 226368,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 61,
+   "batch": "full_B02"
+  },
+  "G4580": {
+   "idx": 488378,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 418,
+   "batch": "full_B03"
+  },
+  "G4545": {
+   "idx": 203622,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 664,
+   "batch": "full_B03"
+  },
+  "G1769": {
+   "idx": 338071,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 469,
+   "batch": "full_B03"
+  },
+  "G1942": {
+   "idx": 246747,
+   "group": "Bm",
+   "target": 0,
+   "match": 207644,
+   "chars": 138,
+   "batch": "full_B03"
+  },
+  "G3614": {
+   "idx": 364738,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 1192,
+   "batch": "full_B03"
+  },
+  "G9243": {
+   "idx": 408965,
+   "group": "Bm",
+   "target": 0,
+   "match": 200831,
+   "chars": 2576,
+   "batch": "full_B03"
+  },
+  "G6083": {
+   "idx": 198552,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 4100,
+   "batch": "full_B03"
+  },
+  "G7106": {
+   "idx": 310154,
+   "group": "Bm",
+   "target": 0,
+   "match": 195261,
+   "chars": 1392,
+   "batch": "full_B03"
+  },
+  "G6904": {
+   "idx": 224463,
+   "group": "Bm",
+   "target": 0,
+   "match": 207250,
+   "chars": 6518,
+   "batch": "full_B03"
+  },
+  "G9360": {
+   "idx": 309927,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 107,
+   "batch": "full_B03"
+  },
+  "G4820": {
+   "idx": 225057,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 556,
+   "batch": "full_B03"
+  },
+  "G6770": {
+   "idx": 208430,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 1613,
+   "batch": "full_B03"
+  },
+  "G6907": {
+   "idx": 206510,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 2102,
+   "batch": "full_B03"
+  },
+  "G7092": {
+   "idx": 212347,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 432,
+   "batch": "full_B03"
+  },
+  "G7821": {
+   "idx": 209802,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 7167,
+   "batch": "full_B03"
+  },
+  "G8156": {
+   "idx": 213589,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 1137,
+   "batch": "full_B03"
+  },
+  "G6486": {
+   "idx": 211461,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 3472,
+   "batch": "full_B03"
+  },
+  "G5075": {
+   "idx": 238573,
+   "group": "Bm",
+   "target": 0,
+   "match": 195289,
+   "chars": 3742,
+   "batch": "full_B03"
+  },
+  "G7863": {
+   "idx": 317220,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 367,
+   "batch": "full_B04"
+  },
+  "G5397": {
+   "idx": 208076,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 1903,
+   "batch": "full_B04"
+  },
+  "G5085": {
+   "idx": 328979,
+   "group": "Bm",
+   "target": 0,
+   "match": 206992,
+   "chars": 2353,
+   "batch": "full_B04"
+  },
+  "G4337": {
+   "idx": 205870,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 1016,
+   "batch": "full_B04"
+  },
+  "G5508": {
+   "idx": 413668,
+   "group": "Bm",
+   "target": 0,
+   "match": 197632,
+   "chars": 2701,
+   "batch": "full_B04"
+  },
+  "G6993": {
+   "idx": 207644,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 138,
+   "batch": "full_B04"
+  },
+  "G5244": {
+   "idx": 221657,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 133,
+   "batch": "full_B04"
+  },
+  "G7798": {
+   "idx": 195037,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 5104,
+   "batch": "full_B04"
+  },
+  "G4936": {
+   "idx": 225375,
+   "group": "Bm",
+   "target": 0,
+   "match": 210555,
+   "chars": 501,
+   "batch": "full_B04"
+  },
+  "G8215": {
+   "idx": 389698,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 870,
+   "batch": "full_B04"
+  },
+  "G8288": {
+   "idx": 246691,
+   "group": "Bm",
+   "target": 0,
+   "match": 209106,
+   "chars": 1838,
+   "batch": "full_B04"
+  },
+  "G9911": {
+   "idx": 212165,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 652,
+   "batch": "full_B04"
+  },
+  "G5185": {
+   "idx": 402648,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 5489,
+   "batch": "full_B04"
+  },
+  "G1353": {
+   "idx": 442957,
+   "group": "Bm",
+   "target": 0,
+   "match": 212810,
+   "chars": 664,
+   "batch": "full_B04"
+  },
+  "G1756": {
+   "idx": 329922,
+   "group": "Bm",
+   "target": 0,
+   "match": 199681,
+   "chars": 4705,
+   "batch": "full_B04"
+  },
+  "G9115": {
+   "idx": 404746,
+   "group": "Bm",
+   "target": 0,
+   "match": 214272,
+   "chars": 401,
+   "batch": "full_B04"
+  },
+  "G1526": {
+   "idx": 206210,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 8403,
+   "batch": "full_B04"
+  },
+  "G5184": {
+   "idx": 358129,
+   "group": "Bm",
+   "target": 0,
+   "match": 207280,
+   "chars": 3310,
+   "batch": "full_B04"
+  },
+  "G7035": {
+   "idx": 234215,
+   "group": "Bm",
+   "target": 0,
+   "match": 199834,
+   "chars": 3360,
+   "batch": "full_B05"
+  },
+  "G1333": {
+   "idx": 252397,
+   "group": "Bm",
+   "target": 0,
+   "match": 209771,
+   "chars": 599,
+   "batch": "full_B05"
+  },
+  "G5338": {
+   "idx": 247575,
+   "group": "Bm",
+   "target": 0,
+   "match": 198146,
+   "chars": 7585,
+   "batch": "full_B05"
+  },
+  "G9236": {
+   "idx": 205570,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 4099,
+   "batch": "full_B05"
+  },
+  "G5146": {
+   "idx": 455359,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 357,
+   "batch": "full_B05"
+  },
+  "G7127": {
+   "idx": 221175,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 230,
+   "batch": "full_B05"
+  },
+  "G7030": {
+   "idx": 226422,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 59,
+   "batch": "full_B05"
+  },
+  "G3135": {
+   "idx": 259212,
+   "group": "Bm",
+   "target": 0,
+   "match": 211461,
+   "chars": 3465,
+   "batch": "full_B05"
+  },
+  "G7374": {
+   "idx": 206992,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 2357,
+   "batch": "full_B05"
+  },
+  "G1641": {
+   "idx": 244087,
+   "group": "Bm",
+   "target": 0,
+   "match": 195668,
+   "chars": 1206,
+   "batch": "full_B05"
+  },
+  "G7177": {
+   "idx": 208421,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 8259,
+   "batch": "full_B05"
+  },
+  "G8972": {
+   "idx": 198237,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 2085,
+   "batch": "full_B05"
+  },
+  "G4270": {
+   "idx": 225027,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 1212,
+   "batch": "full_B05"
+  },
+  "G9527": {
+   "idx": 210555,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 501,
+   "batch": "full_B05"
+  },
+  "G6173": {
+   "idx": 195261,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 1391,
+   "batch": "full_B05"
+  },
+  "G3958": {
+   "idx": 390588,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 505,
+   "batch": "full_B05"
+  },
+  "G6480": {
+   "idx": 231728,
+   "group": "Bm",
+   "target": 0,
+   "match": 201006,
+   "chars": 1209,
+   "batch": "full_B05"
+  },
+  "G3325": {
+   "idx": 215992,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 6017,
+   "batch": "full_B05"
+  },
+  "G4760": {
+   "idx": 234211,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 145,
+   "batch": "full_B06"
+  },
+  "G6409": {
+   "idx": 391669,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 1086,
+   "batch": "full_B06"
+  },
+  "G6400": {
+   "idx": 216949,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 1193,
+   "batch": "full_B06"
+  },
+  "G2859": {
+   "idx": 310156,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 567,
+   "batch": "full_B06"
+  },
+  "G4129": {
+   "idx": 417102,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 109,
+   "batch": "full_B06"
+  },
+  "G4305": {
+   "idx": 310038,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 603,
+   "batch": "full_B06"
+  },
+  "G7946": {
+   "idx": 222842,
+   "group": "Bm",
+   "target": 0,
+   "match": 213589,
+   "chars": 1137,
+   "batch": "full_B06"
+  },
+  "G2464": {
+   "idx": 223411,
+   "group": "Bm",
+   "target": 0,
+   "match": 195085,
+   "chars": 9455,
+   "batch": "full_B06"
+  },
+  "G1483": {
+   "idx": 512898,
+   "group": "Bm",
+   "target": 0,
+   "match": 199885,
+   "chars": 278,
+   "batch": "full_B06"
+  },
+  "G3238": {
+   "idx": 232300,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 1723,
+   "batch": "full_B06"
+  },
+  "G7984": {
+   "idx": 198178,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 4104,
+   "batch": "full_B06"
+  },
+  "G7396": {
+   "idx": 455365,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 2745,
+   "batch": "full_B06"
+  },
+  "G4043": {
+   "idx": 445899,
+   "group": "Bm",
+   "target": 0,
+   "match": 198178,
+   "chars": 4143,
+   "batch": "full_B06"
+  },
+  "G3013": {
+   "idx": 210619,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 1683,
+   "batch": "full_B06"
+  },
+  "G2604": {
+   "idx": 196726,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 5157,
+   "batch": "full_B06"
+  },
+  "G7846": {
+   "idx": 200672,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 5415,
+   "batch": "full_B06"
+  },
+  "G4768": {
+   "idx": 424972,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 795,
+   "batch": "full_B06"
+  },
+  "G7375": {
+   "idx": 259253,
+   "group": "Bm",
+   "target": 0,
+   "match": 206510,
+   "chars": 2103,
+   "batch": "full_B06"
+  },
+  "G7761": {
+   "idx": 225986,
+   "group": "Bm",
+   "target": 0,
+   "match": 206210,
+   "chars": 8610,
+   "batch": "full_B07"
+  },
+  "G9992": {
+   "idx": 281657,
+   "group": "Bm",
+   "target": 0,
+   "match": 212347,
+   "chars": 432,
+   "batch": "full_B07"
+  },
+  "G4080": {
+   "idx": 458298,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 1623,
+   "batch": "full_B07"
+  },
+  "G5112": {
+   "idx": 245152,
+   "group": "Bm",
+   "target": 0,
+   "match": 198198,
+   "chars": 3407,
+   "batch": "full_B07"
+  },
+  "G8208": {
+   "idx": 242957,
+   "group": "Bm",
+   "target": 0,
+   "match": 210511,
+   "chars": 7455,
+   "batch": "full_B07"
+  },
+  "G4871": {
+   "idx": 512978,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 246,
+   "batch": "full_B07"
+  },
+  "G6236": {
+   "idx": 459187,
+   "group": "Bm",
+   "target": 0,
+   "match": 197024,
+   "chars": 740,
+   "batch": "full_B07"
+  },
+  "G3204": {
+   "idx": 199885,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 278,
+   "batch": "full_B07"
+  },
+  "G7870": {
+   "idx": 282860,
+   "group": "Bm",
+   "target": 0,
+   "match": 208076,
+   "chars": 1909,
+   "batch": "full_B07"
+  },
+  "G7384": {
+   "idx": 226437,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 69,
+   "batch": "full_B07"
+  },
+  "G1171": {
+   "idx": 238440,
+   "group": "Bm",
+   "target": 0,
+   "match": 208430,
+   "chars": 1612,
+   "batch": "full_B07"
+  },
+  "G4133": {
+   "idx": 231062,
+   "group": "Bm",
+   "target": 0,
+   "match": 200672,
+   "chars": 5398,
+   "batch": "full_B07"
+  },
+  "G5717": {
+   "idx": 360825,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 626,
+   "batch": "full_B07"
+  },
+  "G3492": {
+   "idx": 207071,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 3382,
+   "batch": "full_B07"
+  },
+  "G6235": {
+   "idx": 343262,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 1323,
+   "batch": "full_B07"
+  },
+  "G8328": {
+   "idx": 400767,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 893,
+   "batch": "full_B07"
+  },
+  "G9378": {
+   "idx": 198146,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 7588,
+   "batch": "full_B07"
+  },
+  "G3976": {
+   "idx": 427177,
+   "group": "Bm",
+   "target": 0,
+   "match": 212403,
+   "chars": 665,
+   "batch": "full_B07"
+  },
+  "G9583": {
+   "idx": 247563,
+   "group": "Bm",
+   "target": 0,
+   "match": 198237,
+   "chars": 2081,
+   "batch": "full_B08"
+  },
+  "G2674": {
+   "idx": 411912,
+   "group": "Bm",
+   "target": 0,
+   "match": 197621,
+   "chars": 6870,
+   "batch": "full_B08"
+  },
+  "G7571": {
+   "idx": 222854,
+   "group": "Bm",
+   "target": 0,
+   "match": 215992,
+   "chars": 6194,
+   "batch": "full_B08"
+  },
+  "G9980": {
+   "idx": 413664,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 381,
+   "batch": "full_B08"
+  },
+  "G4120": {
+   "idx": 513289,
+   "group": "Bm",
+   "target": 0,
+   "match": 210303,
+   "chars": 10822,
+   "batch": "full_B08"
+  },
+  "G3839": {
+   "idx": 212810,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 664,
+   "batch": "full_B08"
+  },
+  "G7435": {
+   "idx": 278277,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 1389,
+   "batch": "full_B08"
+  },
+  "G6117": {
+   "idx": 512270,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 166,
+   "batch": "full_B08"
+  },
+  "G9964": {
+   "idx": 488363,
+   "group": "Bm",
+   "target": 0,
+   "match": 210814,
+   "chars": 3016,
+   "batch": "full_B08"
+  },
+  "G1517": {
+   "idx": 210961,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 521,
+   "batch": "full_B08"
+  },
+  "G1613": {
+   "idx": 206665,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 1439,
+   "batch": "full_B08"
+  },
+  "G5874": {
+   "idx": 212403,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 664,
+   "batch": "full_B08"
+  },
+  "G5024": {
+   "idx": 218856,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 1982,
+   "batch": "full_B08"
+  },
+  "G1001": {
+   "idx": 488333,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 157,
+   "batch": "full_B08"
+  },
+  "G7058": {
+   "idx": 238599,
+   "group": "Bm",
+   "target": 0,
+   "match": 208421,
+   "chars": 8218,
+   "batch": "full_B08"
+  },
+  "G6053": {
+   "idx": 376316,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 3394,
+   "batch": "full_B08"
+  },
+  "G8556": {
+   "idx": 216905,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 1452,
+   "batch": "full_B08"
+  },
+  "G4827": {
+   "idx": 299900,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 401,
+   "batch": "full_B08"
+  },
+  "G5128": {
+   "idx": 207280,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 3312,
+   "batch": "full_B09"
+  },
+  "G6137": {
+   "idx": 242936,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 1769,
+   "batch": "full_B09"
+  },
+  "G2255": {
+   "idx": 391650,
+   "group": "Bm",
+   "target": 0,
+   "match": 206665,
+   "chars": 1439,
+   "batch": "full_B09"
+  },
+  "G6674": {
+   "idx": 207250,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 6476,
+   "batch": "full_B09"
+  },
+  "G7949": {
+   "idx": 400727,
+   "group": "Bm",
+   "target": 0,
+   "match": 210619,
+   "chars": 1688,
+   "batch": "full_B09"
+  },
+  "G2701": {
+   "idx": 242986,
+   "group": "Bm",
+   "target": 0,
+   "match": 195242,
+   "chars": 6162,
+   "batch": "full_B09"
+  },
+  "G9777": {
+   "idx": 210814,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 3012,
+   "batch": "full_B09"
+  },
+  "G2901": {
+   "idx": 198003,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 1371,
+   "batch": "full_B09"
+  },
+  "G1070": {
+   "idx": 442583,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 817,
+   "batch": "full_B09"
+  },
+  "G4765": {
+   "idx": 197024,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 740,
+   "batch": "full_B09"
+  },
+  "G4288": {
+   "idx": 240290,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 1132,
+   "batch": "full_B09"
+  },
+  "G1796": {
+   "idx": 387576,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 242,
+   "batch": "full_B09"
+  },
+  "G1117": {
+   "idx": 427790,
+   "group": "Bm",
+   "target": 0,
+   "match": 212165,
+   "chars": 653,
+   "batch": "full_B09"
+  },
+  "G4000": {
+   "idx": 206736,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 2112,
+   "batch": "full_B09"
+  },
+  "G6788": {
+   "idx": 210511,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 7273,
+   "batch": "full_B09"
+  },
+  "G2825": {
+   "idx": 359412,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 242,
+   "batch": "full_B09"
+  },
+  "G8745": {
+   "idx": 238798,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 48,
+   "batch": "full_B09"
+  },
+  "G8202": {
+   "idx": 209771,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 598,
+   "batch": "full_B09"
+  },
+  "G8090": {
+   "idx": 513006,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 56,
+   "batch": "full_B10"
+  },
+  "G1899": {
+   "idx": 301391,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 230,
+   "batch": "full_B10"
+  },
+  "G9227": {
+   "idx": 195242,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 6098,
+   "batch": "full_B10"
+  },
+  "G7270": {
+   "idx": 276955,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 2839,
+   "batch": "full_B10"
+  },
+  "G3061": {
+   "idx": 252281,
+   "group": "Bm",
+   "target": 0,
+   "match": 209802,
+   "chars": 7157,
+   "batch": "full_B10"
+  },
+  "G6997": {
+   "idx": 513342,
+   "group": "Bm",
+   "target": 0,
+   "match": 195067,
+   "chars": 1763,
+   "batch": "full_B10"
+  },
+  "G5142": {
+   "idx": 294554,
+   "group": "Bm",
+   "target": 0,
+   "match": 210961,
+   "chars": 521,
+   "batch": "full_B10"
+  },
+  "G1653": {
+   "idx": 195238,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 8853,
+   "batch": "full_B10"
+  },
+  "G8346": {
+   "idx": 195668,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 1205,
+   "batch": "full_B10"
+  },
+  "G6229": {
+   "idx": 508350,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 602,
+   "batch": "full_B10"
+  },
+  "G2936": {
+   "idx": 196817,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 738,
+   "batch": "full_B10"
+  },
+  "G4223": {
+   "idx": 219981,
+   "group": "Bm",
+   "target": 0,
+   "match": 206736,
+   "chars": 2115,
+   "batch": "full_B10"
+  },
+  "G2718": {
+   "idx": 472367,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 889,
+   "batch": "full_B10"
+  },
+  "G4632": {
+   "idx": 195085,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 9340,
+   "batch": "full_B10"
+  },
+  "G3743": {
+   "idx": 318766,
+   "group": "Bm",
+   "target": 0,
+   "match": 207071,
+   "chars": 3372,
+   "batch": "full_B10"
+  },
+  "G5594": {
+   "idx": 201006,
+   "group": "U",
+   "target": 1,
+   "match": null,
+   "chars": 1213,
+   "batch": "full_B10"
+  },
+  "G6393": {
+   "idx": 95908,
+   "group": "Bm",
+   "target": 0,
+   "match": 198552,
+   "chars": 4116,
+   "batch": "full_B10"
+  },
+  "G3789": {
+   "idx": 220225,
+   "group": "Bn",
+   "target": 0,
+   "match": null,
+   "chars": 515,
+   "batch": "full_B10"
+  }
+ }
+}

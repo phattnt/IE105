@@ -1,0 +1,50 @@
+{
+ "n_pairs_scored": 45,
+ "repair_behaviour": {
+  "vuln": {
+   "n": 45,
+   "changed_pct": 57.8,
+   "extracted_pct": 100.0
+  },
+  "fixed": {
+   "n": 45,
+   "changed_pct": 22.2,
+   "extracted_pct": 100.0
+  },
+  "vuln_changed_edit_touches_patch_region_pct": 73.1
+ },
+ "gate": {
+  "net_med": 35.56,
+  "net_ci": [
+   17.78,
+   51.11
+  ],
+  "minus_length": {
+   "chars_longer": {
+    "diff": 37.78,
+    "ci": [
+     20.0,
+     55.56
+    ],
+    "ci_contains_0": false
+   },
+   "chars_shorter": {
+    "diff": 33.33,
+    "ci": [
+     17.78,
+     48.89
+    ],
+    "ci_contains_0": false
+   }
+  },
+  "minus_e1_cot": {
+   "diff": 2.22,
+   "ci": [
+    -15.56,
+    22.22
+   ],
+   "ci_contains_0": true
+  },
+  "verdict": "MIDDLE"
+ }
+}

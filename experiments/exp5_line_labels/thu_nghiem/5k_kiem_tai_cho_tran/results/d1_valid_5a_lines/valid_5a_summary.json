@@ -1,0 +1,9 @@
+{
+ "split": "valid",
+ "n_pairs": 562,
+ "n_funcs": 1124,
+ "ckpt": "/content/exp5/upload/pv1_ckpt_best.pt",
+ "out_path": "/content/exp5/d1_data/primevul_valid_pair_lines.jsonl",
+ "bytes": 6794646,
+ "sha256": "e6a7159a32b76961736f6844fa5235404e1529cc6a1722aacff70a9a1243f9e1"
+}

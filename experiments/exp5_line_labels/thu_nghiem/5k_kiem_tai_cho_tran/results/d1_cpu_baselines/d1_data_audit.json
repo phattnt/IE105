@@ -1,0 +1,116 @@
+{
+ "w15": {
+  "w": 15,
+  "train_pairs_total": 4354,
+  "train_pairs_kept": 4200,
+  "train_trivial_dropped": 154,
+  "train_decl_regions_dropped": 178,
+  "train_items_by_kind": {
+   "real_pair": 6458,
+   "sym_unrelated_guard": 4595,
+   "partial_guard": 677,
+   "rewrite_each": 7407,
+   "rewrite_subtypes": {
+    "flip_cmp": {
+     "pos_avail": 4816,
+     "neg_avail": 4997,
+     "balanced_each": 4816
+    },
+    "double_neg": {
+     "pos_avail": 2591,
+     "neg_avail": 2835,
+     "balanced_each": 2591
+    }
+   },
+   "benign_bg": 4200,
+   "benign_bg_same_project": 4139
+  },
+  "valid_pairs": 562,
+  "valid_trivial": 14,
+  "test_pairs": 564,
+  "test_trivial": 17,
+  "test_single_hunk": 330,
+  "test_fake_guard_injected": {
+   "fg1_intmax": 423,
+   "fg2_assert": 491,
+   "fg3_errno": 423
+  },
+  "post148_pairs": 148
+ },
+ "w21": {
+  "w": 21,
+  "train_pairs_total": 4354,
+  "train_pairs_kept": 4200,
+  "train_trivial_dropped": 154,
+  "train_decl_regions_dropped": 147,
+  "train_items_by_kind": {
+   "real_pair": 5882,
+   "sym_unrelated_guard": 4265,
+   "partial_guard": 669,
+   "rewrite_each": 8094,
+   "rewrite_subtypes": {
+    "flip_cmp": {
+     "pos_avail": 5422,
+     "neg_avail": 5608,
+     "balanced_each": 5422
+    },
+    "double_neg": {
+     "pos_avail": 2672,
+     "neg_avail": 2920,
+     "balanced_each": 2672
+    }
+   },
+   "benign_bg": 4200,
+   "benign_bg_same_project": 4139
+  },
+  "valid_pairs": 562,
+  "valid_trivial": 14,
+  "test_pairs": 564,
+  "test_trivial": 17,
+  "test_single_hunk": 330,
+  "test_fake_guard_injected": {
+   "fg1_intmax": 426,
+   "fg2_assert": 495,
+   "fg3_errno": 426
+  },
+  "post148_pairs": 148
+ },
+ "w31": {
+  "w": 31,
+  "train_pairs_total": 4354,
+  "train_pairs_kept": 4200,
+  "train_trivial_dropped": 154,
+  "train_decl_regions_dropped": 120,
+  "train_items_by_kind": {
+   "real_pair": 5418,
+   "sym_unrelated_guard": 3984,
+   "partial_guard": 666,
+   "rewrite_each": 9690,
+   "rewrite_subtypes": {
+    "flip_cmp": {
+     "pos_avail": 6643,
+     "neg_avail": 6830,
+     "balanced_each": 6643
+    },
+    "double_neg": {
+     "pos_avail": 3047,
+     "neg_avail": 3306,
+     "balanced_each": 3047
+    }
+   },
+   "benign_bg": 4200,
+   "benign_bg_same_project": 4139
+  },
+  "valid_pairs": 562,
+  "valid_trivial": 14,
+  "test_pairs": 564,
+  "test_trivial": 17,
+  "test_single_hunk": 330,
+  "test_fake_guard_injected": {
+   "fg1_intmax": 428,
+   "fg2_assert": 498,
+   "fg3_errno": 428
+  },
+  "post148_pairs": 148
+ }
+}

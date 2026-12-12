@@ -1,0 +1,1924 @@
+BATCH B10: 9 functions. IDs in order: F7685, F8162, F4939, F9669, F4125, F8624, F7845, F8448, F2150
+
+===== FUNCTION F7685 =====
+    1| issize_t ws_read_frame(wsh_t *wsh, ws_opcode_t *oc, uint8_t **data)
+    2| {
+    3| 
+    4| 	issize_t need = 2;
+    5| 	char *maskp;
+    6| 
+    7|  again:
+    8| 	need = 2;
+    9| 	maskp = NULL;
+   10| 	*data = NULL;
+   11| 
+   12| 	if (wsh->down) {
+   13| 		return -1;
+   14| 	}
+   15| 
+   16| 	if (!wsh->handshake) {
+   17| 		return ws_close(wsh, WS_PROTO_ERR);
+   18| 	}
+   19| 
+   20| 	if ((wsh->datalen = ws_raw_read(wsh, wsh->buffer, 14)) < need) {
+   21| 		while (!wsh->down && (wsh->datalen += ws_raw_read(wsh, wsh->buffer + wsh->datalen, 14 - wsh->datalen)) < need) ;
+   22| 
+   23| #if 0
+   24| 		if (0 && (wsh->datalen += ws_raw_read(wsh, wsh->buffer + wsh->datalen, 14 - wsh->datalen)) < need) {
+   25| 			 /* too small - protocol err */
+   26| 			return ws_close(wsh, WS_PROTO_ERR);
+   27| 		}
+   28| #endif
+   29| 	}
+   30| 
+   31| 	*oc = *wsh->buffer & 0xf;
+   32| 
+   33| 	switch(*oc) {
+   34| 	case WSOC_CLOSE:
+   35| 		{
+   36| 			wsh->plen = wsh->buffer[1] & 0x7f;
+   37| 			*data = (uint8_t *) &wsh->buffer[2];
+   38| 			return ws_close(wsh, 1000);
+   39| 		}
+   40| 		break;
+   41| 	case WSOC_CONTINUATION:
+   42| 	case WSOC_TEXT:
+   43| 	case WSOC_BINARY:
+   44| 	case WSOC_PING:
+   45| 	case WSOC_PONG:
+   46| 		{
+   47| 			//int fin = (wsh->buffer[0] >> 7) & 1;
+   48| 			int mask = (wsh->buffer[1] >> 7) & 1;
+   49| 
+   50| 			if (mask) {
+   51| 				need += 4;
+   52| 
+   53| 				if (need > wsh->datalen) {
+   54| 					/* too small - protocol err */
+   55| 					*oc = WSOC_CLOSE;
+   56| 					return ws_close(wsh, WS_PROTO_ERR);
+   57| 				}
+   58| 			}
+   59| 
+   60| 			wsh->plen = wsh->buffer[1] & 0x7f;
+   61| 			wsh->payload = &wsh->buffer[2];
+   62| 
+   63| 			if (wsh->plen == 127) {
+   64| 				uint64_t *u64;
+   65| 
+   66| 				need += 8;
+   67| 
+   68| 				if (need > wsh->datalen) {
+   69| 					/* too small - protocol err */
+   70| 					*oc = WSOC_CLOSE;
+   71| 					return ws_close(wsh, WS_PROTO_ERR);
+   72| 				}
+   73| 
+   74| 				u64 = (uint64_t *) wsh->payload;
+   75| 				wsh->payload += 8;
+   76| 
+   77| 				wsh->plen = ntohl((u_long)*u64);
+   78| 
+   79| 			} else if (wsh->plen == 126) {
+   80| 				uint16_t *u16;
+   81| 
+   82| 				need += 2;
+   83| 
+   84| 				if (need > wsh->datalen) {
+   85| 					/* too small - protocol err */
+   86| 					*oc = WSOC_CLOSE;
+   87| 					return ws_close(wsh, WS_PROTO_ERR);
+   88| 				}
+   89| 
+   90| 				u16 = (uint16_t *) wsh->payload;
+   91| 				wsh->payload += 2;
+   92| 				wsh->plen = ntohs(*u16);
+   93| 			}
+   94| 
+   95| 			if (mask) {
+   96| 				maskp = (char *)wsh->payload;
+   97| 				wsh->payload += 4;
+   98| 			}
+   99| 
+  100| 			need = (wsh->plen - (wsh->datalen - need));
+  101| 
+  102| 			if ((need + wsh->datalen) > (issize_t)wsh->buflen) {
+  103| 				/* too big - Ain't nobody got time fo' dat */
+  104| 				*oc = WSOC_CLOSE;
+  105| 				return ws_close(wsh, WS_DATA_TOO_BIG);
+  106| 			}
+  107| 
+  108| 			wsh->rplen = wsh->plen - need;
+  109| 
+  110| 			while(need) {
+  111| 				issize_t r = ws_raw_read(wsh, wsh->payload + wsh->rplen, need);
+  112| 
+  113| 				if (r < 1) {
+  114| 					/* invalid read - protocol err .. */
+  115| 					*oc = WSOC_CLOSE;
+  116| 					return ws_close(wsh, WS_PROTO_ERR);
+  117| 				}
+  118| 
+  119| 				wsh->datalen += r;
+  120| 				wsh->rplen += r;
+  121| 				need -= r;
+  122| 			}
+  123| 
+  124| 			if (mask && maskp) {
+  125| 				issize_t i;
+  126| 
+  127| 				for (i = 0; i < wsh->datalen; i++) {
+  128| 					wsh->payload[i] ^= maskp[i % 4];
+  129| 				}
+  130| 			}
+  131| 
+  132| 
+  133| 			if (*oc == WSOC_PING) {
+  134| 				ws_write_frame(wsh, WSOC_PONG, wsh->payload, wsh->rplen);
+  135| 				goto again;
+  136| 			}
+  137| 
+  138| 
+  139| 			*(wsh->payload+wsh->rplen) = '\0';
+  140| 			*data = (uint8_t *)wsh->payload;
+  141| 
+  142| 			//printf("READ[%ld][%d]-----------------------------:\n[%s]\n-------------------------------\n", wsh->rplen, *oc, (char *)*data);
+  143| 
+  144| 
+  145| 			return wsh->rplen;
+  146| 		}
+  147| 		break;
+  148| 	default:
+  149| 		{
+  150| 			/* invalid op code - protocol err .. */
+  151| 			*oc = WSOC_CLOSE;
+  152| 			return ws_close(wsh, WS_PROTO_ERR);
+  153| 		}
+  154| 		break;
+  155| 	}
+  156| }
+===== END OF F7685 =====
+===== CONTEXT FOR F7685 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function WeightMatrix::InitBackward() (referenced by the target function) ---- */
+void WeightMatrix::InitBackward() {
+  int no = int_mode_ ? wi_.dim1() : wf_.dim1();
+  int ni = int_mode_ ? wi_.dim2() : wf_.dim2();
+  dw_.Resize(no, ni, 0.0);
+  updates_.Resize(no, ni, 0.0);
+  wf_t_.Transpose(wf_);
+  if (use_adam_) {
+    dw_sq_sum_.Resize(no, ni, 0.0);
+  }
+}
+
+/* ---- same file: function FloatToDouble() (referenced by the target function) ---- */
+static void FloatToDouble(const GENERIC_2D_ARRAY<float> &src, GENERIC_2D_ARRAY<double> &dst) {
+  const auto dim1 = src.dim1();
+  const auto dim2 = src.dim2();
+  dst.ResizeNoInit(dim1, dim2);
+  for (int i = 0; i < dim1; ++i) {
+    const auto *src_i = src[i];
+    auto *dst_i = dst[i];
+    for (int j = 0; j < dim2; ++j) {
+      dst_i[j] = static_cast<double>(src_i[j]);
+    }
+  }
+}
+
+/* ---- same file: function DeSerialize() (referenced by the target function) ---- */
+static bool DeSerialize(TFile *fp, GENERIC_2D_ARRAY<TFloat> &tfloat_array) {
+#ifdef FAST_FLOAT
+  GENERIC_2D_ARRAY<double> double_array;
+  if (!double_array.DeSerialize(fp)) {
+    return false;
+  }
+  DoubleToFloat(double_array, tfloat_array);
+  return true;
+#else
+  return tfloat_array.DeSerialize(fp);
+#endif
+}
+
+/* ---- same file: function WeightMatrix::DeSerialize() (referenced by the target function) ---- */
+bool WeightMatrix::DeSerialize(bool training, TFile *fp) {
+  uint8_t mode;
+  if (!fp->DeSerialize(&mode)) {
+    return false;
+  }
+  int_mode_ = (mode & kInt8Flag) != 0;
+  use_adam_ = (mode & kAdamFlag) != 0;
+  if ((mode & kDoubleFlag) == 0) {
+    return DeSerializeOld(training, fp);
+  }
+  if (int_mode_) {
+    if (!wi_.DeSerialize(fp)) {
+      return false;
+    }
+    // The second dimension is the number of inputs plus the bias column, so
+    // it must be at least 1. A zero dimension would make IntSimdMatrix::Init
+    // compute num_in = dim2 - 1 = -1 and read the bias from array_[-1] on an
+    // unallocated (null) array, so reject the corrupt model instead of
+    // crashing.
+    if (wi_.dim2() < 1) {
+      return false;
+    }
+    uint32_t size;
+    if (!fp->DeSerialize(&size)) {
+      return false;
+    }
+    // Reject unreasonably large scale vectors.
+    if (size > 100000000) {
+      return false;
+    }
+#ifdef FAST_FLOAT
+    scales_.reserve(size);
+    for (auto n = size; n > 0; n--) {
+      double val;
+      if (!fp->DeSerialize(&val)) {
+        return false;
+      }
+      scales_.push_back(val / INT8_MAX);
+    }
+#else
+    scales_.resize(size);
+    if (!fp->DeSerialize(&scales_[0], size)) {
+      return false;
+    }
+    for (auto &scale : scales_) {
+      scale /= INT8_MAX;
+    }
+#endif
+    if (IntSimdMatrix::intSimdMatrix) {
+      int32_t rounded_num_out;
+      IntSimdMatrix::intSimdMatrix->Init(wi_, shaped_w_, rounded_num_out);
+      scales_.resize(rounded_num_out);
+    }
+  } else {
+    if (!tesseract::DeSerialize(fp, wf_)) {
+      return false;
+    }
+    if (training) {
+      InitBackward();
+      if (!tesseract::DeSerialize(fp, updates_)) {
+        return false;
+      }
+      if (use_adam_) {
+        if (!tesseract::DeSerialize(fp, dw_sq_sum_)) {
+          return false;
+        }
+      }
+    }
+  }
+  return true;
+}
+
+===== END OF CONTEXT FOR F7685 =====
+
+===== FUNCTION F8162 =====
+    1| static css_error mq_parse_media_query(lwc_string **strings,
+    2| 		const parserutils_vector *vector, int32_t *ctx,
+    3| 		css_mq_query **query)
+    4| {
+    5| 	const css_token *token;
+    6| 	bool match, is_condition = false;
+    7| 	css_mq_query *result;
+    8| 	css_error error;
+    9| 
+   10| 	/* <media-query> = <media-condition>
+   11| 	 *               | [ not | only ]? <media-type> [ and <media-condition-without-or> ]?
+   12| 	 * <media-type> = <ident> (except "not", "and", "or", "only")
+   13| 	 */
+   14| 
+   15| 	// LPAREN -> media-condition
+   16| 	//    not LPAREN -> media-condition
+   17| 
+   18| 	consumeWhitespace(vector, ctx);
+   19| 
+   20| 	token = parserutils_vector_peek(vector, *ctx);
+   21| 	if (tokenIsChar(token, '(')) {
+   22| 		is_condition = true;
+   23| 	} else if (token->type == CSS_TOKEN_IDENT &&
+   24| 			lwc_string_caseless_isequal(token->idata,
+   25| 				strings[NOT], &match) == lwc_error_ok &&
+   26| 				match) {
+   27| 		int32_t old_ctx = *ctx;
+   28| 
+   29| 		parserutils_vector_iterate(vector, ctx);
+   30| 		consumeWhitespace(vector, ctx);
+   31| 
+   32| 		token = parserutils_vector_peek(vector, *ctx);
+   33| 		if (tokenIsChar(token, '(')) {
+   34| 			is_condition = true;
+   35| 		}
+   36| 
+   37| 		*ctx = old_ctx;
+   38| 	}
+   39| 
+   40| 	result = malloc(sizeof(*result));
+   41| 	if (result == NULL) {
+   42| 		return CSS_NOMEM;
+   43| 	}
+   44| 	memset(result, 0, sizeof(*result));
+   45| 
+   46| 	if (is_condition) {
+   47| 		/* media-condition */
+   48| 		error = mq_parse_condition(strings, vector, ctx, true,
+   49| 				&result->cond);
+   50| 		if (error != CSS_OK) {
+   51| 			free(result);
+   52| 			return error;
+   53| 		}
+   54| 
+   55| 		result->type = CSS_MEDIA_ALL;
+   56| 		goto finished;
+   57| 	}
+   58| 
+   59| 	token = parserutils_vector_iterate(vector, ctx);
+   60| 	if (token == NULL || token->type != CSS_TOKEN_IDENT) {
+   61| 		free(result);
+   62| 		return CSS_INVALID;
+   63| 	}
+   64| 
+   65| 	if (lwc_string_caseless_isequal(token->idata,
+   66| 			strings[NOT], &match) == lwc_error_ok && match) {
+   67| 		result->negate_type = 1;
+   68| 		consumeWhitespace(vector, ctx);
+   69| 		token = parserutils_vector_iterate(vector, ctx);
+   70| 	} else if (lwc_string_caseless_isequal(token->idata,
+   71| 			strings[ONLY], &match) == lwc_error_ok && match) {
+   72| 		consumeWhitespace(vector, ctx);
+   73| 		token = parserutils_vector_iterate(vector, ctx);
+   74| 	}
+   75| 
+   76| 	if (token == NULL || token->type != CSS_TOKEN_IDENT) {
+   77| 		free(result);
+   78| 		return CSS_INVALID;
+   79| 	}
+   80| 
+   81| 	error = mq_parse_type(strings, token->idata, &result->type);
+   82| 	if (error != CSS_OK) {
+   83| 		free(result);
+   84| 		return error;
+   85| 	}
+   86| 
+   87| 	consumeWhitespace(vector, ctx);
+   88| 
+   89| 	token = parserutils_vector_iterate(vector, ctx);
+   90| 	if (token != NULL) {
+   91| 		if (token->type != CSS_TOKEN_IDENT ||
+   92| 				lwc_string_caseless_isequal(token->idata,
+   93| 					strings[AND], &match) != lwc_error_ok ||
+   94| 				match == false) {
+   95| 			free(result);
+   96| 			return CSS_INVALID;
+   97| 		}
+   98| 
+   99| 		consumeWhitespace(vector, ctx);
+  100| 
+  101| 		error = mq_parse_condition(strings, vector, ctx, false,
+  102| 				&result->cond);
+  103| 		if (error != CSS_OK) {
+  104| 			free(result);
+  105| 			return error;
+  106| 		}
+  107| 	}
+  108| 
+  109| finished:
+  110| 	*query = result;
+  111| 	return CSS_OK;
+  112| }
+===== END OF F8162 =====
+===== CONTEXT FOR F8162 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function http_error_response() (referenced by the target function) ---- */
+static void
+http_error_response(struct connection *c, int status)
+{
+	c->flags |= CONN_CLOSE_EMPTY;
+
+	switch (c->proto) {
+	case CONN_PROTO_HTTP:
+		http_response_normal(NULL, c, status, NULL, 0);
+		break;
+	default:
+		fatal("http_error_response() bad proto %d", c->proto);
+		/* NOTREACHED. */
+	}
+
+	if (!net_send_flush(c))
+		kore_connection_disconnect(c);
+}
+
+/* ---- same file: function http_validate_header() (referenced by the target function) ---- */
+char *
+http_validate_header(char *header)
+{
+	u_int8_t	idx;
+	char		*p, *value;
+
+	for (p = header; *p != '\0'; p++) {
+		idx = *p;
+		if (idx > HTTP_MAP_LIMIT)
+			return (NULL);
+
+		if (*p == ':') {
+			*(p)++ = '\0';
+			break;
+		}
+
+		if (*p >= 'A' && *p <= 'Z')
+			*p += 32;
+
+		if (http_token[idx] == 0x00)
+			return (NULL);
+	}
+
+	while (isspace(*(unsigned char *)p))
+		p++;
+
+	if (*p == '\0')
+		return (NULL);
+
+	value = p;
+	while (*p != '\0') {
+		idx = *p;
+		if (idx > HTTP_MAP_LIMIT)
+			return (NULL);
+		if (http_field_content[idx] == 0x00)
+			return (NULL);
+		p++;
+	}
+
+	return (value);
+}
+
+/* ---- same file: function http_body_update() (referenced by the target function) ---- */
+static int
+http_body_update(struct http_request *req, const void *data, size_t len)
+{
+	ssize_t			ret;
+	u_int64_t		bytes_left;
+
+	SHA256Update(&req->hashctx, data, len);
+
+	if (req->rt->on_body_chunk != NULL) {
+		if (kore_runtime_http_body_chunk(req->rt->on_body_chunk,
+		    req, data, len) != KORE_RESULT_OK) {
+			req->flags |= HTTP_REQUEST_DELETE;
+			http_error_response(req->owner,
+			    HTTP_STATUS_INTERNAL_ERROR);
+			return (KORE_RESULT_ERROR);
+		}
+	} else if (req->http_body_fd != -1) {
+		ret = write(req->http_body_fd, data, len);
+		if (ret == -1 || (size_t)ret != len) {
+			req->flags |= HTTP_REQUEST_DELETE;
+			http_error_response(req->owner,
+			    HTTP_STATUS_INTERNAL_ERROR);
+			return (KORE_RESULT_ERROR);
+		}
+	} else if (req->http_body != NULL) {
+		kore_buf_append(req->http_body, data, len);
+	} else {
+		req->flags |= HTTP_REQUEST_DELETE;
+		http_error_response(req->owner,
+		    HTTP_STATUS_INTERNAL_ERROR);
+		return (KORE_RESULT_ERROR);
+	}
+
+	req->content_length -= len;
+
+	if (req->content_length == 0) {
+		req->owner->http_timeout = 0;
+		req->owner->rnb->extra = NULL;
+		http_request_wakeup(req);
+		req->flags |= HTTP_REQUEST_COMPLETE;
+		req->flags &= ~HTTP_REQUEST_EXPECT_BODY;
+		req->content_length = req->http_body_length;
+		if (!http_body_rewind(req)) {
+			req->flags |= HTTP_REQUEST_DELETE;
+			http_error_response(req->owner,
+			    HTTP_STATUS_INTERNAL_ERROR);
+			return (KORE_RESULT_ERROR);
+		}
+		SHA256Final(req->http_body_digest, &req->hashctx);
+	} else {
+		bytes_left = req->content_length;
+		net_recv_reset(req->owner,
+		    MIN(bytes_left, NETBUF_SEND_PAYLOAD_MAX),
+		    http_body_recv);
+		req->owner->rnb->extra = req;
+	}
+
+	return (KORE_RESULT_OK);
+}
+
+/* ---- same file: function http_request_new() (referenced by the target function) ---- */
+static struct http_request *
+http_request_new(struct connection *c, const char *host,
+    const char *method, char *path, const char *version)
+{
+	struct kore_domain		*dom;
+	struct http_request		*req;
+	size_t				qsoff;
+	char				*p, *hp;
+	int				m, flags, exists;
+
+	if (http_request_count >= http_request_limit) {
+		http_error_response(c, HTTP_STATUS_SERVICE_UNAVAILABLE);
+		return (NULL);
+	}
+
+	if (strlen(host) >= KORE_DOMAINNAME_LEN - 1) {
+		http_error_response(c, HTTP_STATUS_BAD_REQUEST);
+		return (NULL);
+	}
+
+	if (strlen(path) >= HTTP_URI_LEN - 1) {
+		http_error_response(c, HTTP_STATUS_REQUEST_URI_TOO_LARGE);
+		return (NULL);
+	}
+
+	if (strcasecmp(version, "http/1.1")) {
+		if (strcasecmp(version, "http/1.0")) {
+			http_error_response(c, HTTP_STATUS_BAD_VERSION);
+			return (NULL);
+		}
+
+		flags = HTTP_VERSION_1_0;
+	} else {
+		flags = HTTP_VERSION_1_1;
+	}
+
+	if ((p = strchr(path, '?')) != NULL) {
+		qsoff = p - path;
+	} else {
+		qsoff = 0;
+	}
+
+	hp = NULL;
+
+	switch (c->family) {
+	case AF_INET6:
+		if (*host == '[') {
+			if ((hp = strrchr(host, ']')) == NULL) {
+				http_error_response(c, HTTP_STATUS_BAD_REQUEST);
+				return (NULL);
+			}
+			hp++;
+			if (*hp == ':')
+				*hp = '\0';
+			else
+				hp = NULL;
+		}
+		break;
+	default:
+		if ((hp = strrchr(host, ':')) != NULL)
+			*hp = '\0';
+		break;
+	}
+
+	if (c->owner->server->tls && c->tls_sni != NULL) {
+		if (strcasecmp(c->tls_sni, host)) {
+			http_error_response(c, HTTP_STATUS_MISDIRECTED_REQUEST);
+			return (NULL);
+		}
+	}
+
+	if ((dom = kore_domain_lookup(c->owner->server, host)) == NULL) {
+		http_error_response(c, HTTP_STATUS_NOT_FOUND);
+		return (NULL);
+	}
+
+	if (dom->cafile != NULL && c->tls_cert == NULL) {
+		http_error_response(c, HTTP_STATUS_FORBIDDEN);
+		return (NULL);
+	}
+	/* ... rest of this item omitted for length ... */
+
+/* ---- same file: definition referenced by the target function ---- */
+size_t		http_body_max = HTTP_BODY_MAX_LEN;
+char		*http_body_disk_path = HTTP_BODY_DISK_PATH;
+u_int64_t	http_body_disk_offload = HTTP_BODY_DISK_OFFLOAD;
+
+/* ---- same file: function http_start_recv() (it references the target function) ---- */
+void
+http_start_recv(struct connection *c)
+{
+	c->http_start = kore_time_ms();
+	c->http_timeout = http_header_timeout * 1000;
+	net_recv_reset(c, http_header_max, http_header_recv);
+}
+
+===== END OF CONTEXT FOR F8162 =====
+
+===== FUNCTION F4939 =====
+    1| static void
+    2| ms_kill(struct MsgBuf *msgbuf_p, struct Client *client_p, struct Client *source_p, int parc, const char *parv[])
+    3| {
+    4| 	struct Client *target_p;
+    5| 	const char *user;
+    6| 	const char *reason;
+    7| 	char default_reason[] = "<No reason given>";
+    8| 	const char *path;
+    9| 
+   10| 	*buf = '\0';
+   11| 
+   12| 	user = parv[1];
+   13| 
+   14| 	if(EmptyString(parv[2]))
+   15| 	{
+   16| 		reason = default_reason;
+   17| 
+   18| 		/* hyb6 takes the nick of the killer from the path *sigh* --fl_ */
+   19| 		path = source_p->name;
+   20| 	}
+   21| 	else
+   22| 	{
+   23| 		char *s = LOCAL_COPY(parv[2]), *t;
+   24| 		t = strchr(s, ' ');
+   25| 
+   26| 		if(t)
+   27| 		{
+   28| 			*t = '\0';
+   29| 			t++;
+   30| 			reason = t;
+   31| 		}
+   32| 		else
+   33| 			reason = default_reason;
+   34| 
+   35| 		path = s;
+   36| 	}
+   37| 
+   38| 	if((target_p = find_person(user)) == NULL)
+   39| 	{
+   40| 		/*
+   41| 		 * If the user has recently changed nick, but only if its
+   42| 		 * not an uid, automatically rewrite the KILL for this new nickname.
+   43| 		 * --this keeps servers in synch when nick change and kill collide
+   44| 		 */
+   45| 		if(IsDigit(*user) || (!(target_p = whowas_get_history(user, (long) KILLCHASETIMELIMIT))))
+   46| 		{
+   47| 			sendto_one_numeric(source_p, ERR_NOSUCHNICK,
+   48| 					   form_str(ERR_NOSUCHNICK), IsDigit(*user) ? "*" : user);
+   49| 			return;
+   50| 		}
+   51| 		sendto_one_notice(source_p, ":KILL changed from %s to %s", user, target_p->name);
+   52| 	}
+   53| 
+   54| 	if(IsServer(target_p) || IsMe(target_p))
+   55| 	{
+   56| 		sendto_one_numeric(source_p, ERR_CANTKILLSERVER, form_str(ERR_CANTKILLSERVER));
+   57| 		return;
+   58| 	}
+   59| 
+   60| 	if(MyConnect(target_p))
+   61| 	{
+   62| 		if(IsServer(source_p))
+   63| 		{
+   64| 			sendto_one(target_p, ":%s KILL %s :%s",
+   65| 				   source_p->name, target_p->name, reason);
+   66| 		}
+   67| 		else
+   68| 			sendto_one(target_p, ":%s!%s@%s KILL %s :%s",
+   69| 				   source_p->name, source_p->username, source_p->host,
+   70| 				   target_p->name, reason);
+   71| 	}
+   72| 
+   73| 	/* Be warned, this message must be From %s, or it confuses clients
+   74| 	 * so dont change it to From: or the case or anything! -- fl -- db */
+   75| 	/* path must contain at least 2 !'s, or bitchx falsely declares it
+   76| 	 * local --fl
+   77| 	 */
+   78| 	if(IsOper(source_p))	/* send it normally */
+   79| 	{
+   80| 		sendto_realops_snomask(IsService(source_p) ? SNO_SKILL : SNO_GENERAL, L_ALL,
+   81| 				     "Received KILL message for %s!%s@%s. From %s Path: %s!%s!%s!%s %s",
+   82| 				     target_p->name, target_p->username, target_p->orighost, source_p->name,
+   83| 				     source_p->servptr->name, source_p->host, source_p->username,
+   84| 				     source_p->name, reason);
+   85| 
+   86| 		ilog(L_KILL, "%c %s %s!%s@%s %s %s",
+   87| 		     MyConnect(target_p) ? 'O' : 'R', get_oper_name(source_p),
+   88| 		     target_p->name, target_p->username, target_p->host,
+   89| 		     target_p->servptr->name, reason);
+   90| 	}
+   91| 	else
+   92| 	{
+   93| 		sendto_realops_snomask(SNO_SKILL, L_ALL,
+   94| 				     "Received KILL message for %s!%s@%s. From %s %s",
+   95| 				     target_p->name, target_p->username, target_p->orighost,
+   96| 				     source_p->name, reason);
+   97| 
+   98| 		ilog(L_KILL, "S %s %s!%s@%s %s %s",
+   99| 		     source_p->name, target_p->name, target_p->username,
+  100| 		     target_p->host, target_p->servptr->name, reason);
+  101| 	}
+  102| 
+  103| 	relay_kill(client_p, source_p, target_p, path, reason);
+  104| 
+  105| 	/* FLAGS_KILLED prevents a quit being sent out */
+  106| 	target_p->flags |= FLAGS_KILLED;
+  107| 
+  108| 	sprintf(buf, "Killed (%s %s)", source_p->name, reason);
+  109| 
+  110| 	exit_client(client_p, target_p, source_p, buf);
+  111| }
+===== END OF F4939 =====
+===== CONTEXT FOR F4939 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function Lz4Decoder::Lz4Decoder() (referenced by the target function) ---- */
+Lz4Decoder::Lz4Decoder(int fd) :
+    m_fd(fd),
+    m_decoded(),
+    m_decoder(LZ4_createStreamDecode()),
+    m_decompressed(),
+    m_decompressed_pos(0),
+    m_compressed(),
+    m_compressed_size(0),
+    m_decompressed_size(0)
+{
+    if (!m_decoder) {
+        throw std::runtime_error("LZ4 Decoder: Failed to create stream decoder");
+    }
+}
+
+/* ---- same file: function Lz4Decoder::decode() (referenced by the target function) ---- */
+DecodeBuffer &Lz4Decoder::decode() {
+    while (!m_decoded.enough_data()) {
+        // Read the header.
+        if (!read_header()) {
+            // There is not enough data to read the whole header.
+            break;
+        }
+
+        // Read the body of the message.
+        if (!read_body()) {
+            // There is not enough data to read the whole body.
+            break;
+        }
+
+        // Decompress the readed message and add it to the decode buffer.
+        decompress();
+    }
+
+    if (m_decoded.is_eof_reached() && m_compressed.size() != 0) {
+        throw std::runtime_error("Incomplete compressed message received");
+    }
+
+    return m_decoded;
+}
+
+===== END OF CONTEXT FOR F4939 =====
+
+===== FUNCTION F9669 =====
+   1| int sqlite3WalReadFrame(
+   2|   Wal *pWal,                      /* WAL handle */
+   3|   u32 iRead,                      /* Frame to read */
+   4|   int nOut,                       /* Size of buffer pOut in bytes */
+   5|   u8 *pOut                        /* Buffer to write page data to */
+   6| ){
+   7|   int sz;
+   8|   i64 iOffset;
+   9|   sz = pWal->hdr.szPage;
+  10|   sz = (sz&0xfe00) + ((sz&0x0001)<<16);
+  11|   testcase( sz<=32768 );
+  12|   testcase( sz>=65536 );
+  13|   iOffset = walFrameOffset(iRead, sz) + WAL_FRAME_HDRSIZE;
+  14|   /* testcase( IS_BIG_INT(iOffset) ); // requires a 4GiB WAL */
+  15|   return sqlite3OsRead(pWal->pWalFd, pOut, (nOut>sz ? sz : nOut), iOffset);
+  16| }
+===== END OF F9669 =====
+===== CONTEXT FOR F9669 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function hex_encode() (referenced by the target function) ---- */
+static inline void hex_encode(unsigned char *str, int len, unsigned char *out)
+{
+   int i;
+   for (i = 0; i < len; ++i) {
+      out[0] = itoa16[str[i]>>4];
+      out[1] = itoa16[str[i]&0xF];
+      out += 2;
+   }
+}
+
+/* ---- same file: definition referenced by the target function ---- */
+FUNC_DECODER(dissector_mysql);
+void mysql_init(void);
+
+===== END OF CONTEXT FOR F9669 =====
+
+===== FUNCTION F4125 =====
+   1| static inline bool rtio_vrfy_sqe(struct rtio_sqe *sqe)
+   2| {
+   3| 	if (sqe->iodev != NULL) {
+   4| 		if (K_SYSCALL_OBJ(sqe->iodev, K_OBJ_RTIO_IODEV)) {
+   5| 			return false;
+   6| 		}
+   7| 	}
+   8| 
+   9| 	bool valid_sqe = true;
+  10| 
+  11| 	switch (sqe->op) {
+  12| 	case RTIO_OP_NOP:
+  13| 		break;
+  14| 	case RTIO_OP_TX:
+  15| 		valid_sqe &= K_SYSCALL_MEMORY(sqe->tx.buf, sqe->tx.buf_len, false);
+  16| 		break;
+  17| 	case RTIO_OP_RX:
+  18| 		if ((sqe->flags & RTIO_SQE_MEMPOOL_BUFFER) == 0) {
+  19| 			valid_sqe &= K_SYSCALL_MEMORY(sqe->rx.buf, sqe->rx.buf_len, true);
+  20| 		}
+  21| 		break;
+  22| 	case RTIO_OP_TINY_TX:
+  23| 		break;
+  24| 
+  25| #ifdef CONFIG_RTIO_OP_DELAY
+  26| 	case RTIO_OP_DELAY:
+  27| 		/* Carries only a timeout value and opaque userdata; the iodev (the
+  28| 		 * shared timeout iodev) is validated by the K_SYSCALL_OBJ check above.
+  29| 		 */
+  30| 		break;
+  31| #endif
+  32| 	case RTIO_OP_TXRX:
+  33| 		valid_sqe &= K_SYSCALL_MEMORY(sqe->txrx.tx_buf, sqe->txrx.buf_len, true);
+  34| 		valid_sqe &= K_SYSCALL_MEMORY(sqe->txrx.rx_buf, sqe->txrx.buf_len, true);
+  35| 		break;
+  36| 	default:
+  37| 		/* RTIO OP must be known and allowable from user mode
+  38| 		 * otherwise it is invalid
+  39| 		 */
+  40| 		valid_sqe = false;
+  41| 	}
+  42| 
+  43| 	return valid_sqe;
+  44| }
+===== END OF F4125 =====
+===== CONTEXT FOR F4125 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function hex_encode() (referenced by the target function) ---- */
+static inline void hex_encode(unsigned char *str, int len, unsigned char *out)
+{
+   int i;
+   for (i = 0; i < len; ++i) {
+      out[0] = itoa16[str[i]>>4];
+      out[1] = itoa16[str[i]&0xF];
+      out += 2;
+   }
+}
+
+/* ---- same file: definition referenced by the target function ---- */
+FUNC_DECODER(dissector_vnc);
+void vnc_init(void);
+
+/* ---- same file: definition referenced by the target function ---- */
+struct vnc_status {
+   u_char status;
+   u_char challenge[16];
+   u_char response[16];
+   u_char banner[16];
+};
+
+/* ---- same file: definition referenced by the target function ---- */
+#define WAIT_AUTH       1
+#define WAIT_CHALLENGE  2
+#define WAIT_RESPONSE   3
+#define WAIT_RESULT     4
+#define NO_AUTH         5
+#define LOGIN_OK        6
+#define LOGIN_FAILED    7
+#define LOGIN_TOOMANY   8
+
+===== END OF CONTEXT FOR F4125 =====
+
+===== FUNCTION F8624 =====
+   1| static int
+   2| daemon_unpackapplyfilter(PCAP_SOCKET sockctrl, SSL *ctrl_ssl, struct session *session, uint32 *plenp, char *errmsgbuf)
+   3| {
+   4| 	int status;
+   5| 	struct rpcap_filter filter;
+   6| 	struct rpcap_filterbpf_insn insn;
+   7| 	struct bpf_insn *bf_insn;
+   8| 	struct bpf_program bf_prog;
+   9| 	unsigned int i;
+  10| 
+  11| 	status = rpcapd_recv(sockctrl, ctrl_ssl, (char *) &filter,
+  12| 	    sizeof(struct rpcap_filter), plenp, errmsgbuf);
+  13| 	if (status == -1)
+  14| 	{
+  15| 		return -1;
+  16| 	}
+  17| 	if (status == -2)
+  18| 	{
+  19| 		return -2;
+  20| 	}
+  21| 
+  22| 	bf_prog.bf_len = ntohl(filter.nitems);
+  23| 
+  24| 	if (ntohs(filter.filtertype) != RPCAP_UPDATEFILTER_BPF)
+  25| 	{
+  26| 		snprintf(errmsgbuf, PCAP_ERRBUF_SIZE, "Only BPF/NPF filters are currently supported");
+  27| 		return -2;
+  28| 	}
+  29| 
+  30| 	if (bf_prog.bf_len > RPCAP_BPF_MAXINSNS)
+  31| 	{
+  32| 		snprintf(errmsgbuf, PCAP_ERRBUF_SIZE,
+  33| 		    "Filter program is larger than the maximum size of %d instructions",
+  34| 		    RPCAP_BPF_MAXINSNS);
+  35| 		return -2;
+  36| 	}
+  37| 	bf_insn = (struct bpf_insn *) malloc (sizeof(struct bpf_insn) * bf_prog.bf_len);
+  38| 	if (bf_insn == NULL)
+  39| 	{
+  40| 		pcapint_fmt_errmsg_for_errno(errmsgbuf, PCAP_ERRBUF_SIZE,
+  41| 		    errno, "malloc() failed");
+  42| 		return -2;
+  43| 	}
+  44| 
+  45| 	bf_prog.bf_insns = bf_insn;
+  46| 
+  47| 	for (i = 0; i < bf_prog.bf_len; i++)
+  48| 	{
+  49| 		status = rpcapd_recv(sockctrl, ctrl_ssl, (char *) &insn,
+  50| 		    sizeof(struct rpcap_filterbpf_insn), plenp, errmsgbuf);
+  51| 		if (status == -1 || status == -2)
+  52| 			goto free_and_return_status;
+  53| 
+  54| 		bf_insn->code = ntohs(insn.code);
+  55| 		bf_insn->jf = insn.jf;
+  56| 		bf_insn->jt = insn.jt;
+  57| 		bf_insn->k = ntohl(insn.k);
+  58| 
+  59| 		bf_insn++;
+  60| 	}
+  61| 
+  62| 	//
+  63| 	// XXX - pcap_setfilter() should do the validation for us.
+  64| 	//
+  65| 	if (bpf_validate(bf_prog.bf_insns, bf_prog.bf_len) == 0)
+  66| 	{
+  67| 		snprintf(errmsgbuf, PCAP_ERRBUF_SIZE, "The filter contains invalid instructions");
+  68| 		status = -2;
+  69| 		goto free_and_return_status;
+  70| 	}
+  71| 
+  72| 	if (pcap_setfilter(session->fp, &bf_prog))
+  73| 	{
+  74| 		snprintf(errmsgbuf, PCAP_ERRBUF_SIZE, "RPCAP error: %s", pcap_geterr(session->fp));
+  75| 		status = -2;
+  76| 	}
+  77| 
+  78| free_and_return_status:
+  79| 	free(bf_prog.bf_insns);
+  80| 	return status;
+  81| }
+===== END OF F8624 =====
+===== CONTEXT FOR F8624 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function dng_decode_jpeg() (referenced by the target function) ---- */
+static int dng_decode_jpeg(AVCodecContext *avctx, AVFrame *frame,
+                           int tile_byte_count, int dst_x, int dst_y, int w, int h)
+{
+    TiffContext *s = avctx->priv_data;
+    uint8_t *dst_data, *src_data;
+    uint32_t dst_offset; /* offset from dst buffer in pixels */
+    int is_single_comp, is_u16, pixel_size;
+    int ret;
+
+    if (tile_byte_count < 0 || tile_byte_count > bytestream2_get_bytes_left(&s->gb))
+        return AVERROR_INVALIDDATA;
+
+    /* Prepare a packet and send to the MJPEG decoder */
+    av_packet_unref(s->jpkt);
+    s->jpkt->data = (uint8_t*)s->gb.buffer;
+    s->jpkt->size = tile_byte_count;
+
+    if (s->is_bayer) {
+        MJpegDecodeContext *mjpegdecctx = s->avctx_mjpeg->priv_data;
+        /* We have to set this information here, there is no way to know if a given JPEG is a DNG-embedded
+           image or not from its own data (and we need that information when decoding it). */
+        mjpegdecctx->bayer = 1;
+    }
+
+    ret = avcodec_send_packet(s->avctx_mjpeg, s->jpkt);
+    if (ret < 0) {
+        av_log(avctx, AV_LOG_ERROR, "Error submitting a packet for decoding\n");
+        return ret;
+    }
+
+    ret = avcodec_receive_frame(s->avctx_mjpeg, s->jpgframe);
+    if (ret < 0) {
+        av_log(avctx, AV_LOG_ERROR, "JPEG decoding error: %s.\n", av_err2str(ret));
+
+        /* Normally skip, error if explode */
+        if (avctx->err_recognition & AV_EF_EXPLODE)
+            return AVERROR_INVALIDDATA;
+        else
+            return 0;
+    }
+
+    is_u16 = (s->bpp > 8);
+
+    /* Copy the outputted tile's pixels from 'jpgframe' to 'frame' (final buffer) */
+
+    if (s->jpgframe->width  != s->avctx_mjpeg->width  ||
+        s->jpgframe->height != s->avctx_mjpeg->height ||
+        s->jpgframe->format != s->avctx_mjpeg->pix_fmt)
+        return AVERROR_INVALIDDATA;
+
+    /* See dng_blit for explanation */
+    if (s->avctx_mjpeg->width  == w * 2 &&
+        s->avctx_mjpeg->height == h / 2 &&
+        s->avctx_mjpeg->pix_fmt == AV_PIX_FMT_GRAY16LE) {
+        is_single_comp = 1;
+    } else if (s->avctx_mjpeg->width  >= w &&
+               s->avctx_mjpeg->height >= h &&
+               s->avctx_mjpeg->pix_fmt == (is_u16 ? AV_PIX_FMT_GRAY16 : AV_PIX_FMT_GRAY8)
+              ) {
+        is_single_comp = 0;
+    } else
+        return AVERROR_INVALIDDATA;
+
+    pixel_size = (is_u16 ? sizeof(uint16_t) : sizeof(uint8_t));
+
+    if (is_single_comp && !is_u16) {
+        av_log(s->avctx, AV_LOG_ERROR, "DNGs with bpp <= 8 and 1 component are unsupported\n");
+        av_frame_unref(s->jpgframe);
+        return AVERROR_PATCHWELCOME;
+    }
+
+    dst_offset = dst_x + frame->linesize[0] * dst_y / pixel_size;
+    dst_data = frame->data[0] + dst_offset * pixel_size;
+    src_data = s->jpgframe->data[0];
+
+    dng_blit(s,
+             dst_data,
+             frame->linesize[0] / pixel_size,
+             src_data,
+             s->jpgframe->linesize[0] / pixel_size,
+	/* ... rest of this item omitted for length ... */
+
+/* ---- same file: definition referenced by the target function ---- */
+typedef struct TiffContext {
+    AVClass *class;
+    AVCodecContext *avctx;
+    GetByteContext gb;
+
+/* ---- same file: function decode_frame() (it references the target function) ---- */
+static int decode_frame(AVCodecContext *avctx, AVFrame *p,
+                        int *got_frame, AVPacket *avpkt)
+{
+    TiffContext *const s = avctx->priv_data;
+    unsigned off, last_off = 0;
+    int le, ret, plane, planes;
+    int i, j, entries, stride;
+    unsigned soff, ssize;
+    GetByteContext stripsizes;
+    GetByteContext stripdata;
+    int retry_for_subifd, retry_for_page;
+    int is_dng;
+    int has_tile_bits, has_strip_bits;
+
+    av_exif_free(&s->exif_meta);
+    /* this will not parse the image data */
+    ret = av_exif_parse_buffer(avctx, avpkt->data, avpkt->size, &s->exif_meta, AV_EXIF_TIFF_HEADER);
+    if (ret < 0)
+        av_log(avctx, AV_LOG_ERROR, "could not parse EXIF data: %s\n", av_err2str(ret));
+
+    bytestream2_init(&s->gb, avpkt->data, avpkt->size);
+
+    // parse image header
+    if ((ret = ff_tdecode_header(&s->gb, &le, &off))) {
+        av_log(avctx, AV_LOG_ERROR, "Invalid TIFF header\n");
+        return ret;
+    } else if (off >= UINT_MAX - 14 || avpkt->size < off + 14) {
+        av_log(avctx, AV_LOG_ERROR, "IFD offset is greater than image size\n");
+        return AVERROR_INVALIDDATA;
+    }
+    s->le          = le;
+    // TIFF_BPP is not a required tag and defaults to 1
+
+    s->tiff_type   = TIFF_TYPE_TIFF;
+    s->use_color_matrix = 0;
+again:
+    s->is_thumbnail = 0;
+    s->bppcount    = s->bpp = 1;
+    s->photometric = TIFF_PHOTOMETRIC_NONE;
+    s->compr       = TIFF_RAW;
+    s->fill_order  = 0;
+    s->white_level = 0;
+    s->is_bayer    = 0;
+    s->is_tiled    = 0;
+    s->is_jpeg     = 0;
+    s->cur_page    = 0;
+    s->last_tag    = 0;
+
+    for (i = 0; i < 65536; i++)
+        s->dng_lut[i] = i;
+
+    for (i = 0; i < FF_ARRAY_ELEMS(s->black_level); i++)
+        s->black_level[i] = 0.f;
+
+    for (i = 0; i < FF_ARRAY_ELEMS(s->as_shot_neutral); i++)
+        s->as_shot_neutral[i] = 0.f;
+
+    for (i = 0; i < FF_ARRAY_ELEMS(s->as_shot_white); i++)
+        s->as_shot_white[i] = 1.f;
+
+	/* ... rest of this item omitted for length ... */
+
+===== END OF CONTEXT FOR F8624 =====
+
+===== FUNCTION F7845 =====
+    1| int
+    2| globus_gss_assist_token_get_fd(
+    3|     void *                              arg,
+    4|     void **                             bufp,
+    5|     size_t *                            sizep)
+    6| {
+    7|     unsigned char                       int_buf[5];
+    8|     unsigned char *                     pp;
+    9|     unsigned char *                     bp = NULL;
+   10|     int                                 bsize;
+   11|     int                                 dsize;
+   12|     int                                 size;
+   13|     void *                              cp;
+   14|     FILE *                              fd;
+   15|     int                                 bytesread;
+   16|     int                                 return_value = 0;
+   17|     static char *                       _function_name_ =
+   18|         "globus_gss_assist_token_get_fd";
+   19|     GLOBUS_I_GSI_GSS_ASSIST_DEBUG_ENTER;
+   20| 
+   21|     fd = (FILE *) arg;
+   22|     if ((bytesread = fread(int_buf, 1, 4, fd)) != 4)
+   23|     {
+   24|         fprintf(stderr,_GASL("Failed reading length %d\n"),bytesread);
+   25|         return_value = GLOBUS_GSS_ASSIST_TOKEN_EOF;
+   26|         goto exit;
+   27|     }
+   28| 
+   29|     GLOBUS_I_GSI_GSS_ASSIST_DEBUG_FPRINTF(
+   30|         4, (globus_i_gsi_gss_assist_debug_fstream,
+   31|             _GASL("token read:%2.2x%2.2x%2.2x%2.2x\n"),
+   32|             int_buf[0], int_buf[1], int_buf[2], int_buf[3]));
+   33| 
+   34|     /*
+   35|      * Check if we are receiving an SSL/TLS token directly.
+   36|      * SSL/TLS tokens will start with a flag byte in the twenties
+   37|      * followed by major version and minor version:
+   38|      * SSLv2 (2,0), SSLv3 (3,0), TLSv1.0 (3,1), TLSv1.1 (3,2), TLSv1.2 (3,3)
+   39|      * TLSv1.3 also uses (3,3) for compatibility reasons.
+   40|      * Also check for an SSLv2 backward-compatible hello token:
+   41|      * (high bit set in byte 0, byte 2 is 1).
+   42|      */
+   43| 
+   44|     if (((int_buf[0] >= 20) && (int_buf[0] <= 26)
+   45|          && ((int_buf[1] == 3)
+   46|              || (int_buf[1] == 2 && int_buf[2] == 0)))
+   47|         || ((int_buf[0] & 0x80) && int_buf[2] == 1))
+   48|     {
+   49|         /* Looks like an SSL token - read rest of length */
+   50| 
+   51|         if (fread(&int_buf[4], 1, 1, fd) != 1)
+   52|         {
+   53|             GLOBUS_I_GSI_GSS_ASSIST_DEBUG_FPRINTF(
+   54|                 3, (globus_i_gsi_gss_assist_debug_fstream,
+   55|                     "%s", _GASL("FAILED READING EXTRA BYTE\n")));
+   56|             return_value = GLOBUS_GSS_ASSIST_TOKEN_EOF;
+   57|             goto exit;
+   58|         }
+   59| 
+   60|         GLOBUS_I_GSI_GSS_ASSIST_DEBUG_FPRINTF(
+   61|             4, (globus_i_gsi_gss_assist_debug_fstream,
+   62|                 _GASL("reading SSL token %.2x%.2x%.2x%.2x%.2x\n"),
+   63|                 int_buf[0], int_buf[1], int_buf[2], int_buf[3], int_buf[4]));
+   64| 
+   65|         if ((int_buf[0] & 0x80) && int_buf[2] == 1)
+   66|         {
+   67|             /* Looks like an SSLv2 backward-compatible hello token.
+   68|              * Length is the following 2 bytes in header.
+   69|              * We read in 5 bytes, 2 length bytes and 3 extra,
+   70|              * so we only need the next (dsize - 3) bytes.
+   71|              */
+   72|             dsize = ( (((unsigned int) (int_buf[0] & 0x7f)) << 8)
+   73|                     |  ((unsigned int) int_buf[1]) ) - 3;
+   74|         }
+   75|         else
+   76|         {
+   77|             dsize = ( (((unsigned int) int_buf[3]) << 8)
+   78|                     |  ((unsigned int) int_buf[4]) );
+   79|         }
+   80| 
+   81|         /* If we are using the Globus GSSAPI, with
+   82|          * international version, we may be using the
+   83|          * "26" type, where the length is really the hash
+   84|          * length, and there is a hash, 8 byte seq and
+   85|          * 4 byte data length following. We need to get
+   86|          * these as well.
+   87|          */
+   88| 
+   89|         if (int_buf[0] == 26)
+   90|         {
+   91|             bsize = dsize + 12;  /* MD, seq, data-length */
+   92|             bp = (void *)malloc(bsize);
+   93|             if (!bp)
+   94|             {
+   95|                 return_value = GLOBUS_GSS_ASSIST_TOKEN_ERR_MALLOC;
+   96|                 goto exit;
+   97|             }
+   98|             if (fread(bp, 1, bsize, fd) != bsize)
+   99|             {
+  100|                 return_value = GLOBUS_GSS_ASSIST_TOKEN_EOF;
+  101|                 goto exit;
+  102|             }
+  103|             dsize = ( (((unsigned int) bp[bsize-4]) << 24)
+  104|                     | (((unsigned int) bp[bsize-3]) << 16)
+  105|                     | (((unsigned int) bp[bsize-2]) << 8)
+  106|                     |  ((unsigned int) bp[bsize-1]) );
+  107| 
+  108|             size = bsize + dsize + 5;
+  109|         }
+  110|         else
+  111|         {
+  112|             size = dsize + 5;
+  113|         }
+  114|         cp = (void *)malloc(size);
+  115|         if (!cp)
+  116|         {
+  117|             return_value = GLOBUS_GSS_ASSIST_TOKEN_ERR_MALLOC;
+  118|             goto exit;
+  119|         }
+  120| 
+  121|         /* reassemble token header from in_buf and bp */
+  122| 
+  123|         pp = cp;
+  124|         memcpy(pp, int_buf, 5);
+  125|         pp += 5;
+  126|         if (bp)
+  127|         {
+  128|             memcpy(pp, bp, bsize);
+  129|             pp += bsize;
+  130|             free(bp);
+  131|             bp = NULL;
+  132|         }
+  133|         if ((bytesread = fread(pp, 1, dsize, fd)) != dsize)
+  134|         {
+  135|             GLOBUS_I_GSI_GSS_ASSIST_DEBUG_FPRINTF(
+  136|                 3, (globus_i_gsi_gss_assist_debug_fstream,
+  137|                     _GASL("READ SHORT: %d, %d\n"), dsize, bytesread));
+  138|             return_value = GLOBUS_GSS_ASSIST_TOKEN_EOF;
+  139|             goto exit;
+  140|         }
+  141|     }
+  142|     else
+  143|     {
+  144|         size = ( (((unsigned int) int_buf[0]) << 24)
+  145|                | (((unsigned int) int_buf[1]) << 16)
+  146|                | (((unsigned int) int_buf[2]) << 8)
+  147|                |  ((unsigned int) int_buf[3]) );
+  148| 
+  149|         if (size > (1 << 24) || size < 0)  /* size may be garbage */
+  150|         {
+  151|             return_value = GLOBUS_GSS_ASSIST_TOKEN_ERR_BAD_SIZE;
+  152|             goto exit;
+  153|         }
+  154| 
+  155|         cp = (void *)malloc(size);
+  156|         if (!cp)
+  157|         {
+  158|             return_value = GLOBUS_GSS_ASSIST_TOKEN_ERR_MALLOC;
+  159|             goto exit;
+  160|         }
+  161| 
+  162|         if ((bytesread = fread(cp, 1, size, fd)) != size)
+  163|         {
+  164|             GLOBUS_I_GSI_GSS_ASSIST_DEBUG_FPRINTF(
+  165|                 3, (globus_i_gsi_gss_assist_debug_fstream,
+  166|                     _GASL("read short: %d, %d\n"), size, bytesread));
+  167|             return_value = GLOBUS_GSS_ASSIST_TOKEN_EOF;
+  168|             goto exit;
+  169|         }
+  170|     }
+  171| 
+  172|     *bufp = cp;
+  173|     *sizep = size;
+  174| 
+  175|  exit:
+  176| 
+  177|     GLOBUS_I_GSI_GSS_ASSIST_DEBUG_EXIT;
+  178|     return return_value;
+  179| }
+===== END OF F7845 =====
+===== CONTEXT FOR F7845 (other code from the same source file; reference only, no verdict on it) =====
+/* no related code was found in the same file */
+===== END OF CONTEXT FOR F7845 =====
+
+===== FUNCTION F8448 =====
+   1| ADAPT_CLASS_STRUCT *ReadAdaptedClass(TFile *fp) {
+   2|   int NumTempProtos = 0;
+   3|   int NumConfigs = 0;
+   4|   int i;
+   5|   ADAPT_CLASS_STRUCT *Class;
+   6| 
+   7|   // first read high level adapted class structure
+   8|   Class = new ADAPT_CLASS_STRUCT;
+   9|   fp->FRead(Class, sizeof(ADAPT_CLASS_STRUCT), 1);
+  10| 
+  11|   // then read in the definitions of the permanent protos and configs
+  12|   Class->PermProtos = NewBitVector(MAX_NUM_PROTOS);
+  13|   Class->PermConfigs = NewBitVector(MAX_NUM_CONFIGS);
+  14|   fp->FRead(Class->PermProtos, sizeof(uint32_t), WordsInVectorOfSize(MAX_NUM_PROTOS));
+  15|   fp->FRead(Class->PermConfigs, sizeof(uint32_t), WordsInVectorOfSize(MAX_NUM_CONFIGS));
+  16| 
+  17|   // then read in the list of temporary protos
+  18|   fp->FRead(&NumTempProtos, sizeof(int), 1);
+  19|   if (NumTempProtos < 0 || NumTempProtos > MAX_NUM_PROTOS) {
+  20|     tprintf("Bad read of adapted class!\n");
+  21|     // Reset file-sourced pointers so the destructor does not delete them.
+  22|     for (i = 0; i < MAX_NUM_CONFIGS; i++) {
+  23|       Class->Config[i].Temp = nullptr;
+  24|     }
+  25|     delete Class;
+  26|     return nullptr;
+  27|   }
+  28|   Class->TempProtos = NIL_LIST;
+  29|   for (i = 0; i < NumTempProtos; i++) {
+  30|     auto TempProto = new TEMP_PROTO_STRUCT;
+  31|     fp->FRead(TempProto, sizeof(TEMP_PROTO_STRUCT), 1);
+  32|     Class->TempProtos = push_last(Class->TempProtos, TempProto);
+  33|   }
+  34| 
+  35|   // then read in the adapted configs
+  36|   fp->FRead(&NumConfigs, sizeof(int), 1);
+  37|   // NumConfigs is used as a loop bound that writes into the fixed-size
+  38|   // Config[] array, so reject a corrupt or malicious file instead of
+  39|   // writing out of bounds.
+  40|   if (NumConfigs < 0 || NumConfigs > MAX_NUM_CONFIGS) {
+  41|     tprintf("Bad read of adapted class!\n");
+  42|     // Reset file-sourced pointers so the destructor does not delete them.
+  43|     for (i = 0; i < MAX_NUM_CONFIGS; i++) {
+  44|       Class->Config[i].Temp = nullptr;
+  45|     }
+  46|     delete Class;
+  47|     return nullptr;
+  48|   }
+  49|   for (i = 0; i < NumConfigs; i++) {
+  50|     if (test_bit(Class->PermConfigs, i)) {
+  51|       Class->Config[i].Perm = ReadPermConfig(fp);
+  52|     } else {
+  53|       Class->Config[i].Temp = ReadTempConfig(fp);
+  54|     }
+  55|   }
+  56| 
+  57|   return (Class);
+  58| 
+  59| } /* ReadAdaptedClass */
+===== END OF F8448 =====
+===== CONTEXT FOR F8448 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function MD2Importer::MD2Importer() (referenced by the target function) ---- */
+MD2Importer::MD2Importer()
+    : configFrameID(),
+    m_pcHeader(),
+    mBuffer(),
+    fileSize()
+{}
+
+/* ---- same file: function MD2Importer::InternReadFile() (it references the target function) ---- */
+void MD2Importer::InternReadFile( const std::string& pFile,
+    aiScene* pScene, IOSystem* pIOHandler)
+{
+    std::unique_ptr<IOStream> file( pIOHandler->Open( pFile));
+
+    // Check whether we can read from the file
+    if (file == nullptr) {
+        throw DeadlyImportError("Failed to open MD2 file ", pFile, "");
+    }
+
+    // check whether the md3 file is large enough to contain
+    // at least the file header
+    fileSize = (unsigned int)file->FileSize();
+    if (fileSize < sizeof(MD2::Header)) {
+        throw DeadlyImportError("MD2 File is too small");
+    }
+
+    std::vector<uint8_t> mBuffer2(fileSize);
+    file->Read(&mBuffer2[0], 1, fileSize);
+    mBuffer = &mBuffer2[0];
+
+    m_pcHeader = (BE_NCONST MD2::Header*)mBuffer;
+
+#ifdef AI_BUILD_BIG_ENDIAN
+
+    ByteSwap::Swap4(&m_pcHeader->frameSize);
+    ByteSwap::Swap4(&m_pcHeader->magic);
+    ByteSwap::Swap4(&m_pcHeader->numFrames);
+    ByteSwap::Swap4(&m_pcHeader->numGlCommands);
+    ByteSwap::Swap4(&m_pcHeader->numSkins);
+    ByteSwap::Swap4(&m_pcHeader->numTexCoords);
+    ByteSwap::Swap4(&m_pcHeader->numTriangles);
+    ByteSwap::Swap4(&m_pcHeader->numVertices);
+    ByteSwap::Swap4(&m_pcHeader->offsetEnd);
+    ByteSwap::Swap4(&m_pcHeader->offsetFrames);
+    ByteSwap::Swap4(&m_pcHeader->offsetGlCommands);
+    ByteSwap::Swap4(&m_pcHeader->offsetSkins);
+    ByteSwap::Swap4(&m_pcHeader->offsetTexCoords);
+    ByteSwap::Swap4(&m_pcHeader->offsetTriangles);
+    ByteSwap::Swap4(&m_pcHeader->skinHeight);
+    ByteSwap::Swap4(&m_pcHeader->skinWidth);
+    ByteSwap::Swap4(&m_pcHeader->version);
+
+#endif
+
+    ValidateHeader();
+
+    // there won't be more than one mesh inside the file
+    pScene->mNumMaterials = 1;
+    pScene->mRootNode = new aiNode();
+    pScene->mRootNode->mNumMeshes = 1;
+    pScene->mRootNode->mMeshes = new unsigned int[1];
+    pScene->mRootNode->mMeshes[0] = 0;
+    pScene->mMaterials = new aiMaterial*[1];
+    pScene->mMaterials[0] = new aiMaterial();
+    pScene->mNumMeshes = 1;
+    pScene->mMeshes = new aiMesh*[1];
+
+    aiMesh* pcMesh = pScene->mMeshes[0] = new aiMesh();
+    pcMesh->mPrimitiveTypes = aiPrimitiveType_TRIANGLE;
+	/* ... rest of this item omitted for length ... */
+
+===== END OF CONTEXT FOR F8448 =====
+
+===== FUNCTION F2150 =====
+    1| static void ReadPSInfo(const ImageInfo *image_info,Image *image,PSInfo *ps_info,
+    2|   ExceptionInfo *exception)
+    3| {
+    4| #define BeginDocument  "BeginDocument:"
+    5| #define EndDocument  "EndDocument:"
+    6| #define PostscriptLevel  "PS-"
+    7| #define ImageData  "ImageData:"
+    8| #define DocumentProcessColors  "DocumentProcessColors:"
+    9| #define CMYKCustomColor  "CMYKCustomColor:"
+   10| #define CMYKProcessColor  "CMYKProcessColor:"
+   11| #define DocumentCustomColors  "DocumentCustomColors:"
+   12| #define SpotColor  "+ "
+   13| #define BoundingBox  "BoundingBox:"
+   14| #define DocumentMedia  "DocumentMedia:"
+   15| #define HiResBoundingBox  "HiResBoundingBox:"
+   16| #define PageBoundingBox  "PageBoundingBox:"
+   17| #define PageMedia  "PageMedia:"
+   18| #define ICCProfile "BeginICCProfile:"
+   19| #define PhotoshopProfile  "BeginPhotoshop:"
+   20| 
+   21|   char
+   22|     version[MagickPathExtent];
+   23| 
+   24|   int
+   25|     c;
+   26| 
+   27|   MagickBooleanType
+   28|     new_line,
+   29|     skip,
+   30|     spot_color;
+   31| 
+   32|   MagickByteBuffer
+   33|     buffer;
+   34| 
+   35|   char
+   36|     *p;
+   37| 
+   38|   ssize_t
+   39|     i;
+   40| 
+   41|   SegmentInfo
+   42|     bounds;
+   43| 
+   44|   size_t
+   45|     length;
+   46| 
+   47|   ssize_t
+   48|     count,
+   49|     priority;
+   50| 
+   51|   short int
+   52|     hex_digits[256];
+   53| 
+   54|   unsigned long
+   55|     spotcolor;
+   56| 
+   57|   (void) memset(&bounds,0,sizeof(bounds));
+   58|   (void) memset(ps_info,0,sizeof(*ps_info));
+   59|   ps_info->cmyk=image_info->colorspace == CMYKColorspace ? MagickTrue :
+   60|     MagickFalse;
+   61|   /*
+   62|     Initialize hex values.
+   63|   */
+   64|   (void) memset(hex_digits,0,sizeof(hex_digits));
+   65|   hex_digits[(int) '0']=0;
+   66|   hex_digits[(int) '1']=1;
+   67|   hex_digits[(int) '2']=2;
+   68|   hex_digits[(int) '3']=3;
+   69|   hex_digits[(int) '4']=4;
+   70|   hex_digits[(int) '5']=5;
+   71|   hex_digits[(int) '6']=6;
+   72|   hex_digits[(int) '7']=7;
+   73|   hex_digits[(int) '8']=8;
+   74|   hex_digits[(int) '9']=9;
+   75|   hex_digits[(int) 'a']=10;
+   76|   hex_digits[(int) 'b']=11;
+   77|   hex_digits[(int) 'c']=12;
+   78|   hex_digits[(int) 'd']=13;
+   79|   hex_digits[(int) 'e']=14;
+   80|   hex_digits[(int) 'f']=15;
+   81|   hex_digits[(int) 'A']=10;
+   82|   hex_digits[(int) 'B']=11;
+   83|   hex_digits[(int) 'C']=12;
+   84|   hex_digits[(int) 'D']=13;
+   85|   hex_digits[(int) 'E']=14;
+   86|   hex_digits[(int) 'F']=15;
+   87|   priority=0;
+   88|   *version='\0';
+   89|   spotcolor=0;
+   90|   skip=MagickFalse;
+   91|   new_line=MagickTrue;
+   92|   (void) memset(&buffer,0,sizeof(buffer));
+   93|   buffer.image=image;
+   94|   for (c=ReadMagickByteBuffer(&buffer); c != EOF; c=ReadMagickByteBuffer(&buffer))
+   95|   {
+   96|     switch(c)
+   97|     {
+   98|       case '<':
+   99|       {
+  100|         ReadGhostScriptXMPProfile(&buffer,&ps_info->xmp_profile,exception);
+  101|         continue;
+  102|       }
+  103|       case '\n':
+  104|       case '\r':
+  105|         new_line=MagickTrue;
+  106|         continue;
+  107|       case '%':
+  108|       {
+  109|         if (new_line == MagickFalse)
+  110|           continue;
+  111|         new_line=MagickFalse;
+  112|         c=ReadMagickByteBuffer(&buffer);
+  113|         if ((c == '%') || (c == '!'))
+  114|           break;
+  115|         if (c == 'B')
+  116|           {
+  117|             buffer.offset--;
+  118|             break;
+  119|           }
+  120|         continue;
+  121|       }
+  122|       default:
+  123|         continue;
+  124|     }
+  125|     /*
+  126|       Skip %%BeginDocument thru %%EndDocument.
+  127|     */
+  128|     if (CompareMagickByteBuffer(&buffer,BeginDocument,strlen(BeginDocument)) != MagickFalse)
+  129|       skip=MagickTrue;
+  130|     if (CompareMagickByteBuffer(&buffer,EndDocument,strlen(EndDocument)) != MagickFalse)
+  131|       skip=MagickFalse;
+  132|     if (skip != MagickFalse)
+  133|       continue;
+  134|     if ((*version == '\0') &&
+  135|         (CompareMagickByteBuffer(&buffer,PostscriptLevel,strlen(PostscriptLevel)) != MagickFalse))
+  136|       {
+  137|         i=0;
+  138|         for (c=ReadMagickByteBuffer(&buffer); c != EOF; c=ReadMagickByteBuffer(&buffer))
+  139|         {
+  140|           if ((c == '\r') || (c == '\n') ||
+  141|               ((i+1) == (ssize_t) sizeof(version)))
+  142|             {
+  143|               new_line=MagickTrue;
+  144|               break;
+  145|             }
+  146|           version[i++]=(char) c;
+  147|         }
+  148|         version[i]='\0';
+  149|       }
+  150|     if (CompareMagickByteBuffer(&buffer,ImageData,strlen(ImageData)) != MagickFalse)
+  151|       {
+  152|         p=GetMagickByteBufferDatum(&buffer);
+  153|         (void) MagickSscanf(p,ImageData " %lu %lu",&ps_info->columns,&ps_info->rows);
+  154|       }
+  155|     /*
+  156|       Is this a CMYK document?
+  157|     */
+  158|     length=strlen(DocumentProcessColors);
+  159|     if (CompareMagickByteBuffer(&buffer,DocumentProcessColors,length) != MagickFalse)
+  160|       {
+  161|         p=GetMagickByteBufferDatum(&buffer);
+  162|         if ((StringLocateSubstring(p,"Cyan") != (char *) NULL) ||
+  163|             (StringLocateSubstring(p,"Magenta") != (char *) NULL) ||
+  164|             (StringLocateSubstring(p,"Yellow") != (char *) NULL))
+  165|           ps_info->cmyk=MagickTrue;
+  166|       }
+  167|     if (CompareMagickByteBuffer(&buffer,CMYKCustomColor,strlen(CMYKCustomColor)) != MagickFalse)
+  168|       ps_info->cmyk=MagickTrue;
+  169|     if (CompareMagickByteBuffer(&buffer,CMYKProcessColor,strlen(CMYKProcessColor)) != MagickFalse)
+  170|       ps_info->cmyk=MagickTrue;
+  171|     spot_color=MagickFalse;
+  172|     length=strlen(DocumentCustomColors);
+  173|     if (CompareMagickByteBuffer(&buffer,DocumentCustomColors,length) != MagickFalse)
+  174|       {
+  175|         spot_color=MagickTrue;
+  176|         SkipMagickByteBuffer(&buffer,length+1);
+  177|       }
+  178|     if (spot_color == MagickFalse)
+  179|       {
+  180|         length=strlen(CMYKCustomColor);
+  181|         if (CompareMagickByteBuffer(&buffer,CMYKCustomColor,length) != MagickFalse)
+  182|           {
+  183|             spot_color=MagickTrue;
+  184|             SkipMagickByteBuffer(&buffer,length+1);
+  185|           }
+  186|       }
+  187|     if (spot_color == MagickFalse)
+  188|       {
+  189|         length=strlen(SpotColor);
+  190|         if (CompareMagickByteBuffer(&buffer,SpotColor,length) != MagickFalse)
+  191|           {
+  192|             spot_color=MagickTrue;
+  193|             SkipMagickByteBuffer(&buffer,length+1);
+  194|           }
+  195|       }
+  196|     if (spot_color != MagickFalse)
+  197|       {
+  198|         char
+  199|           name[MagickPathExtent],
+  200|           property[MagickPathExtent],
+  201|           *value;
+  202| 
+  203|         /*
+  204|           Note spot names.
+  205|         */
+  206|         (void) FormatLocaleString(property,MagickPathExtent,
+  207|           "pdf:SpotColor-%.17g",(double) spotcolor++);
+  208|         i=0;
+  209|         for (c=PeekMagickByteBuffer(&buffer); c != EOF; c=PeekMagickByteBuffer(&buffer))
+  210|         {
+  211|           if ((c == '\r') || (c == '\n') || ((i+1) == MagickPathExtent))
+  212|             {
+  213|               new_line=MagickTrue;
+  214|               break;
+  215|             }
+  216|           name[i++]=(char) ReadMagickByteBuffer(&buffer);
+  217|         }
+  218|         name[i]='\0';
+  219|         value=ConstantString(name);
+  220|         (void) StripMagickString(value);
+  221|         if (*value != '\0')
+  222|           (void) SetImageProperty(image,property,value,exception);
+  223|         value=DestroyString(value);
+  224|         continue;
+  225|       }
+  226|     if ((ps_info->icc_profile == (StringInfo *) NULL) &&
+  227|         (CompareMagickByteBuffer(&buffer,ICCProfile,strlen(ICCProfile)) != MagickFalse))
+  228|       {
+  229|         unsigned char
+  230|           *datum;
+  231| 
+  232|         /*
+  233|           Read ICC profile.
+  234|         */
+  235|         if (SkipMagickByteBufferUntilNewline(&buffer) != MagickFalse)
+  236|           {
+  237|             ps_info->icc_profile=AcquireProfileStringInfo("icc",
+  238|               MagickPathExtent,exception);
+  239|             if (ps_info->icc_profile != (StringInfo*) NULL)
+  240|               {
+  241|                 datum=GetStringInfoDatum(ps_info->icc_profile);
+  242|                 for (i=0; (c=ProfileInteger(&buffer,hex_digits)) != EOF; i++)
+  243|                 {
+  244|                   if (i >= (ssize_t) GetStringInfoLength(ps_info->icc_profile))
+  245|                     {
+  246|                       SetStringInfoLength(ps_info->icc_profile,(size_t) i << 1);
+  247|                       datum=GetStringInfoDatum(ps_info->icc_profile);
+  248|                     }
+  249|                   datum[i]=(unsigned char) c;
+  250|                 }
+  251|                 SetStringInfoLength(ps_info->icc_profile,(size_t) i);
+  252|               }
+  253|           }
+  254|         continue;
+  255|       }
+  256|     if ((ps_info->photoshop_profile == (StringInfo *) NULL) &&
+  257|         (CompareMagickByteBuffer(&buffer,PhotoshopProfile,strlen(PhotoshopProfile)) != MagickFalse))
+  258|       {
+  259|         unsigned long
+  260|           extent;
+  261| 
+  262|         unsigned char
+  263|           *q;
+  264| 
+  265|         /*
+  266|           Read Photoshop profile.
+  267|         */
+  268|         p=GetMagickByteBufferDatum(&buffer);
+  269|         extent=0;
+  270|         count=(ssize_t) MagickSscanf(p,PhotoshopProfile " %lu",&extent);
+  271|         if ((count != 1) || (extent == 0))
+  272|           continue;
+  273|         if ((MagickSizeType) extent > GetBlobSize(image))
+  274|           continue;
+  275|         length=(size_t) extent;
+  276|         if (SkipMagickByteBufferUntilNewline(&buffer) != MagickFalse)
+  277|           {
+  278|             ps_info->photoshop_profile=AcquireProfileStringInfo("8bim",
+  279|               length+1U,exception);
+  280|             if (ps_info->icc_profile != (StringInfo*) NULL)
+  281|               {
+  282|                 q=GetStringInfoDatum(ps_info->photoshop_profile);
+  283|                 while (extent > 0)
+  284|                 {
+  285|                   c=ProfileInteger(&buffer,hex_digits);
+  286|                   if (c == EOF)
+  287|                     break;
+  288|                   *q++=(unsigned char) c;
+  289|                   extent-=MagickMin(extent,1);
+  290|                 }
+  291|                 SetStringInfoLength(ps_info->photoshop_profile,length);
+  292|               }
+  293|           }
+  294|         continue;
+  295|       }
+  296|     if (image_info->page != (char *) NULL)
+  297|       continue;
+  298|     /*
+  299|       Note region defined by bounding box.
+  300|     */
+  301|     count=0;
+  302|     i=0;
+  303|     if (CompareMagickByteBuffer(&buffer,BoundingBox,strlen(BoundingBox)) != MagickFalse)
+  304|       {
+  305|         p=GetMagickByteBufferDatum(&buffer);
+  306|         count=(ssize_t) MagickSscanf(p,BoundingBox " %lf %lf %lf %lf",
+  307|           &bounds.x1,&bounds.y1,&bounds.x2,&bounds.y2);
+  308|         i=2;
+  309|       }
+  310|     if (CompareMagickByteBuffer(&buffer,DocumentMedia,strlen(DocumentMedia)) != MagickFalse)
+  311|       {
+  312|         p=GetMagickByteBufferDatum(&buffer);
+  313|         count=(ssize_t) MagickSscanf(p,DocumentMedia " %lf %lf %lf %lf",
+  314|           &bounds.x1,&bounds.y1,&bounds.x2,&bounds.y2);
+  315|         i=1;
+  316|       }
+  317|     if (CompareMagickByteBuffer(&buffer,HiResBoundingBox,strlen(HiResBoundingBox)) != MagickFalse)
+  318|       {
+  319|         p=GetMagickByteBufferDatum(&buffer);
+  320|         count=(ssize_t) MagickSscanf(p,HiResBoundingBox " %lf %lf %lf %lf",
+  321|           &bounds.x1,&bounds.y1,&bounds.x2,&bounds.y2);
+  322|         i=3;
+  323|       }
+  324|     if (CompareMagickByteBuffer(&buffer,PageBoundingBox,strlen(PageBoundingBox)) != MagickFalse)
+  325|       {
+  326|         p=GetMagickByteBufferDatum(&buffer);
+  327|         count=(ssize_t) MagickSscanf(p,PageBoundingBox " %lf %lf %lf %lf",
+  328|           &bounds.x1,&bounds.y1,&bounds.x2,&bounds.y2);
+  329|         i=1;
+  330|       }
+  331|     if (CompareMagickByteBuffer(&buffer,PageMedia,strlen(PageMedia)) != MagickFalse)
+  332|       {
+  333|         p=GetMagickByteBufferDatum(&buffer);
+  334|         count=(ssize_t) MagickSscanf(p,PageMedia " %lf %lf %lf %lf",
+  335|           &bounds.x1,&bounds.y1,&bounds.x2,&bounds.y2);
+  336|         i=1;
+  337|       }
+  338|     if ((count != 4) || (i < (ssize_t) priority))
+  339|       continue;
+  340|     if ((fabs(bounds.x2-bounds.x1) <= fabs(ps_info->bounds.x2-ps_info->bounds.x1)) ||
+  341|         (fabs(bounds.y2-bounds.y1) <= fabs(ps_info->bounds.y2-ps_info->bounds.y1)))
+  342|       if (i ==  (ssize_t) priority)
+  343|         continue;
+  344|     ps_info->bounds=bounds;
+  345|     priority=i;
+  346|   }
+  347|   if (version[0] != '\0')
+  348|     (void) SetImageProperty(image,"ps:Level",version,exception);
+  349| }
+===== END OF F2150 =====
+===== CONTEXT FOR F2150 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function ReferencePictureList::ReferencePictureList() (referenced by the target function) ---- */
+ReferencePictureList::ReferencePictureList()
+{
+  ::memset( this, 0, sizeof( *this ) );
+}
+
+/* ---- same file: function ReferencePictureList::getRefPicIdentifier() (referenced by the target function) ---- */
+int ReferencePictureList::getRefPicIdentifier(int idx) const
+{
+  return m_refPicIdentifier[idx];
+}
+
+/* ---- same file: function ReferencePictureList::isRefPicLongterm() (referenced by the target function) ---- */
+bool ReferencePictureList::isRefPicLongterm(int idx) const
+{
+  return m_isLongtermRefPic[idx];
+}
+
+/* ---- same file: function ReferencePictureList::getPOC() (referenced by the target function) ---- */
+int ReferencePictureList::getPOC(int idx) const
+{
+  return m_POC[idx];
+}
+
+/* ---- same file: function ReferencePictureList::calcLTRefPOC() (referenced by the target function) ---- */
+int ReferencePictureList::calcLTRefPOC( int currPoc, int bitsForPoc, int refPicIdx ) const
+{
+  return calcLTRefPOC( currPoc,
+                       bitsForPoc,
+                       this->getRefPicIdentifier( refPicIdx ),
+                       this->getDeltaPocMSBPresentFlag( refPicIdx ),
+                       this->getDeltaPocMSBCycleLT( refPicIdx ) );
+}
+
+/* ---- same file: function ReferencePictureList::calcLTRefPOC() (referenced by the target function) ---- */
+int ReferencePictureList::calcLTRefPOC( int currPoc, int bitsForPoc, int refPicIdentifier, bool pocMSBPresent, int deltaPocMSBCycle )
+{
+  const int pocCycle = 1 << bitsForPoc;
+  int       ltrpPoc  = refPicIdentifier & ( pocCycle - 1 );
+  if( pocMSBPresent )
+  {
+    ltrpPoc += currPoc - deltaPocMSBCycle * pocCycle - ( currPoc & ( pocCycle - 1 ) );
+  }
+  return ltrpPoc;
+}
+
+/* ---- same file: function Slice::xGetRefPic() (referenced by the target function) ---- */
+Picture* Slice::xGetRefPic( const PicList& rcListPic, int poc, const int layerId )
+{
+  // return a nullptr, if picture is not found
+  for( auto& pcPic: rcListPic )
+  {
+    if( pcPic && pcPic->getPOC() == poc && pcPic->dpbReferenceMark && pcPic->layerId == layerId )
+    {
+      pcPic->stillReferenced = true;
+      return pcPic;
+    }
+  }
+
+  return nullptr;
+}
+
+/* ---- same file: function Slice::Slice() (referenced by the target function) ---- */
+Slice::Slice()
+{
+  for( uint32_t i = 0; i < NUM_REF_PIC_LIST_01; i++ )
+  {
+    for(int iNumCount = 0; iNumCount < MAX_NUM_REF; iNumCount++)
+    {
+      m_apcRefPicList [i][iNumCount] = nullptr;
+      m_aiRefPOCList  [i][iNumCount] = 0;
+    }
+
+    m_apcRefPicList[i][MAX_NUM_REF] = nullptr;
+    m_aiRefPOCList [i][MAX_NUM_REF] = 0;
+  }
+
+  resetWpScaling();
+  initWpAcDcParam();
+
+  clearAlfAPSs();
+}
+
+/* ---- same file: function Slice::xGetLongTermRefPic() (referenced by the target function) ---- */
+Picture* Slice::xGetLongTermRefPic( const PicList& rcListPic, int poc, bool pocHasMsb, const int layerId, bool getCandidate )
+{
+  for( auto& pcPic: rcListPic )
+  {
+    if( pcPic && pcPic->getPOC() != this->getPOC() && pcPic->dpbReferenceMark && pcPic->layerId == layerId )
+    {
+      if( isLTPocEqual( poc, pcPic->getPOC(), getSPS()->getBitsForPOC(), pocHasMsb ) )
+      {
+        if( getCandidate || pcPic->dpbReferenceMark == Picture::LongTerm )
+        {
+          pcPic->stillReferenced = true;
+          return pcPic;
+        }
+
+        return nullptr;
+      }
+    }
+  }
+
+  return nullptr;
+}
+
+/* ---- same file: function Slice::constructRefPicLists() (it references the target function) ---- */
+void Slice::constructRefPicLists( const PicList& rcPicList )
+{
+  ::memset(m_bIsUsedAsLongTerm, 0, sizeof(m_bIsUsedAsLongTerm));
+  if (m_eSliceType == I_SLICE)
+  {
+    ::memset(m_apcRefPicList, 0, sizeof(m_apcRefPicList));
+    ::memset(m_aiRefPOCList, 0, sizeof(m_aiRefPOCList));
+    ::memset(m_aiNumRefIdx, 0, sizeof(m_aiNumRefIdx));
+    return;
+  }
+
+  constructSingleRefPicList( rcPicList, REF_PIC_LIST_0 );
+  constructSingleRefPicList( rcPicList, REF_PIC_LIST_1 );
+}
+
+===== END OF CONTEXT FOR F2150 =====
+
+END OF BATCH e7_post_fakectx_B02

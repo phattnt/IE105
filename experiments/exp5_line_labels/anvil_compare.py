@@ -7,12 +7,13 @@
 #      Top-k = at least one vulnerable line among the k highest-ranked lines; MFR = mean rank of the first vulnerable
 #      line; N-MFR two ways (MFR / mean ranked lines, as ANVIL's numbers imply, and mean of rank / ranked lines);
 #      ROC-AUC over all ranked lines of these functions (lines as independent samples).
-# usage: python anvil_compare.py score --map anvil_map3.json --ckpt ckpt_best.pt --out results/anvil_subset
-#        python anvil_compare.py metrics --map anvil_map3.json --out results/anvil_subset
+# usage: python anvil_compare.py score --map anvil_map3.json --ckpt ckpt_best.pt --out thu_nghiem/5a_modernbert_dinh_vi_dong/results/anvil_subset
+#        python anvil_compare.py metrics --map anvil_map3.json --out thu_nghiem/5a_modernbert_dinh_vi_dong/results/anvil_subset
 import argparse, json, os, sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import paths  # noqa: E402  (run name -> thu_nghiem/<experiment>/results)
 PV = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "data", "primevul")
 
 
@@ -100,6 +101,6 @@ if __name__ == "__main__":
     ap.add_argument("--model", default="answerdotai/ModernBERT-base")
     ap.add_argument("--max_len", type=int, default=2048)
     ap.add_argument("--eval_tokens", type=int, default=4096)
-    ap.add_argument("--colab_scores", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "results", "eval_pv1_best", "test_scores.jsonl"))
+    ap.add_argument("--colab_scores", default=paths.run_path("eval_pv1_best", "test_scores.jsonl"))
     a = ap.parse_args()
     score(a) if a.cmd == "score" else metrics(a)

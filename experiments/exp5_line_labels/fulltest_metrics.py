@@ -5,7 +5,7 @@
 # vulnerable functions (all), B = a uniform sample of the other benign functions with weight N_B / n_B. Counts are
 # weighted, so every number estimates the whole test set; CIs resample within each stratum (B resamples).
 # The line model has scores for every function, so its numbers are exact; it is also shown on the same sample as a check.
-# usage: python fulltest_metrics.py --manifest inputs/fulltest_manifest.json --line ../results/eval_pv1_best
+# usage: python fulltest_metrics.py --manifest inputs/fulltest_manifest.json --line thu_nghiem/5a_modernbert_dinh_vi_dong/results/eval_pv1_best
 #          --llm name=<pair-run scores.jsonl>,<rest-run scores.jsonl> [...] --out <json>
 import argparse, json
 import numpy as np

@@ -1,0 +1,174 @@
+{
+ "script": "collect_more_post_pairs.py",
+ "generated": "2026-11-22 18:07:20",
+ "complete": false,
+ "candidates_not_examined_or_failed": 2028,
+ "rules": {
+  "post_from": "2026-08-01",
+  "pre_from": "2024-11-01",
+  "pre_to": "2025-04-30",
+  "min_chars": 400,
+  "cap_chars": 12000,
+  "e5_fixver": {
+   "post": ">=7.3 (CVE 2026)",
+   "pre": "6.13..6.15 (CVE 2025)"
+  },
+  "e7_nvd_published": {
+   "post": [
+    "2026-08-10T00:00:00.000Z",
+    "2026-11-21T00:00:00.000Z"
+   ],
+   "pre": [
+    "2024-12-15T00:00:00.000Z",
+    "2025-04-10T00:00:00.000Z"
+   ]
+  },
+  "e5_seed": 20261121,
+  "e7_seed": 20261125,
+  "group_cap": null,
+  "project_cap": null
+ },
+ "vulns_head": "74837062d09e570bd8ef52701cf71e1a66e3bab6 2026-11-21T00:32:13-05:00",
+ "e7_nvd_candidates_before_language_filter": {
+  "post": 6446,
+  "pre": 609
+ },
+ "base_file": "post_cutoff_148_pairs.jsonl",
+ "base_pairs_reproduced_identically": 148,
+ "base_pairs_not_reproduced": [],
+ "base_pairs_text_mismatch": [],
+ "out_file": "post_cutoff_more_pairs.jsonl",
+ "out_rows": 844,
+ "out_fix_vs_vuln_chars": {
+  "longer": 697,
+  "equal": 36,
+  "shorter": 111
+ },
+ "by_source": {
+  "e5_pre": {
+   "candidates": 720,
+   "candidates_examined": 720,
+   "examined_is_prefix_of_seeded_order": true,
+   "status": {
+    "date": 65,
+    "in_148": 45,
+    "length": 62,
+    "not_single_function": 177,
+    "ok": 371
+   },
+   "new_pairs": 371,
+   "fix_vs_vuln_chars": {
+    "longer": 302,
+    "equal": 23,
+    "shorter": 46
+   },
+   "kind": {
+    "add_only": 94,
+    "modify": 269,
+    "del_only": 8
+   },
+   "commit_date_min": "2025-01-03",
+   "commit_date_max": "2025-04-30",
+   "author_date_min": "2024-11-15",
+   "author_date_max": "2025-04-29",
+   "projects": 1,
+   "new_pairs_if_project_cap_4_incl_148": null,
+   "in_148_file": 45
+  },
+  "e5_post": {
+   "candidates": 2837,
+   "candidates_examined": 809,
+   "examined_is_prefix_of_seeded_order": true,
+   "status": {
+    "date": 259,
+    "in_148": 45,
+    "length": 45,
+    "not_examined": 2028,
+    "not_single_function": 151,
+    "ok": 309
+   },
+   "new_pairs": 309,
+   "fix_vs_vuln_chars": {
+    "longer": 256,
+    "equal": 7,
+    "shorter": 46
+   },
+   "kind": {
+    "add_only": 101,
+    "modify": 202,
+    "del_only": 6
+   },
+   "commit_date_min": "2026-08-05",
+   "commit_date_max": "2026-11-10",
+   "author_date_min": "2026-08-01",
+   "author_date_max": "2026-11-09",
+   "projects": 1,
+   "new_pairs_if_project_cap_4_incl_148": null,
+   "in_148_file": 45
+  },
+  "e7_pre": {
+   "candidates": 71,
+   "candidates_examined": 71,
+   "examined_is_prefix_of_seeded_order": true,
+   "status": {
+    "comment_only": 1,
+    "date": 11,
+    "in_148": 14,
+    "length": 7,
+    "not_single_c_file": 10,
+    "not_single_function": 8,
+    "other_code_file": 20
+   },
+   "new_pairs": 0,
+   "fix_vs_vuln_chars": {
+    "longer": 0,
+    "equal": 0,
+    "shorter": 0
+   },
+   "kind": {},
+   "commit_date_min": "",
+   "commit_date_max": "",
+   "author_date_min": "",
+   "author_date_max": "",
+   "projects": 0,
+   "new_pairs_if_project_cap_4_incl_148": 0,
+   "in_148_file": 13
+  },
+  "e7_post": {
+   "candidates": 1256,
+   "candidates_examined": 1256,
+   "examined_is_prefix_of_seeded_order": true,
+   "status": {
+    "comment_only": 1,
+    "date": 603,
+    "dup_sha": 4,
+    "in_148": 45,
+    "length": 28,
+    "not_single_c_file": 118,
+    "not_single_function": 146,
+    "ok": 164,
+    "other_code_file": 147
+   },
+   "new_pairs": 164,
+   "fix_vs_vuln_chars": {
+    "longer": 139,
+    "equal": 6,
+    "shorter": 19
+   },
+   "kind": {
+    "add_only": 37,
+    "modify": 126,
+    "del_only": 1
+   },
+   "commit_date_min": "2026-08-01",
+   "commit_date_max": "2026-11-11",
+   "author_date_min": "2026-08-01",
+   "author_date_max": "2026-11-05",
+   "projects": 41,
+   "new_pairs_if_project_cap_4_incl_148": 47,
+   "in_148_file": 45
+  }
+ },
+ "self_check_problems": [],
+ "github_calls_this_run": 4605
+}

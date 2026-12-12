@@ -23,7 +23,11 @@ import os
 import random
 import re
 import statistics
+import sys
 from collections import Counter
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import paths  # noqa: E402  (run name -> thu_nghiem/<experiment>/results)
 
 TRIVIAL_KINDS = ("blank", "comment", "brace", "punct", "else")
 _PUNCT = set("()[];,")
@@ -298,7 +302,7 @@ def examples(train, k=10, seed=0, max_density=0.5):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", required=True, help="secvul_lines dir (unfiltered)")
-    ap.add_argument("--out", default="results")
+    ap.add_argument("--out", default=str(paths.results_root(paths.A_MODERNBERT)))
     a = ap.parse_args()
     splits = {s: [json.loads(l) for l in open(f"{a.data}/{s}.jsonl", encoding="utf-8")] for s in ("train", "valid", "test")}
     stats = {s: split_stats(r) for s, r in splits.items()}

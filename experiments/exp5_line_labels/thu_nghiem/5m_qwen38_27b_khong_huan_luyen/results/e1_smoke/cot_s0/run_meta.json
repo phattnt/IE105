@@ -1,0 +1,26 @@
+{
+ "branch": "cot",
+ "model": "RedHatAI/Qwen3.8-27B-INT4",
+ "vllm": "0.35.0",
+ "functions": 20,
+ "smoke_pairs": 10,
+ "sets": null,
+ "seed": 0,
+ "think_budget": 2048,
+ "effort": "medium",
+ "lm_only": true,
+ "load_seconds": 49.2,
+ "gen_seconds": 395.6,
+ "gen_tokens": 23345,
+ "valid_prob_share": 100.0,
+ "yes_missing": 0,
+ "no_missing": 0,
+ "top1_tokens": [
+  "NO",
+  "YES"
+ ],
+ "think_forced_share": 20.0,
+ "think_tokens_mean": 1166.2,
+ "seconds_per_function": 19.78,
+ "cu_per_100_functions_L4": 1.5
+}

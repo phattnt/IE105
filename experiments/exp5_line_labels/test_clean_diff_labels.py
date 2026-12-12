@@ -1,8 +1,10 @@
 import unittest
 
 from clean_diff_labels import (
+    baseline_line_scores,
     diff_flaw_lines_clean,
     diverse_topk_order,
+    first_hit_ranks,
     secvul_flaw_lines_fixed,
     variable_collar_lines,
 )
@@ -104,6 +106,39 @@ class CleanDiffLabelsTest(unittest.TestCase):
         order = diverse_topk_order(func, scores, radius=2, mask_trivial=True)
         self.assertEqual(order[:2], [1, 5])
         self.assertEqual(set(order[-2:]), {4, 6})
+
+    def test_baseline_line_scores_and_first_hit_ranks(self):
+        func = "int f() {\n  call_a_long_function_name(x, y, z);\n  y++;\n}"
+        self.assertEqual(baseline_line_scores(func, "longest"), [9.0, 35.0, 4.0, 1.0])
+        r1 = baseline_line_scores(func, "random", seed="3:17")
+        self.assertEqual(r1, baseline_line_scores(func, "random", seed="3:17"))
+        self.assertNotEqual(r1, baseline_line_scores(func, "random", seed="4:17"))
+        self.assertEqual(len(r1), 4)
+        with self.assertRaises(ValueError):
+            baseline_line_scores(func, "anchor")
+
+        # order ranks line 9 first, then 0, 5, 2; the flaw is line 3
+        self.assertEqual(first_hit_ranks([9, 0, 5, 2, 3], [3], tol=2), (4, 2))
+        self.assertEqual(first_hit_ranks([9, 0], [3], tol=2), (2, 2))
+        self.assertEqual(first_hit_ranks([3, 9], [3, 30], tol=2), (0, 0))
+
+    def test_nms_lifts_hunk_recall_of_a_model_free_control(self):
+        # Three long lines sit together at the top; the flaw (line 12) is a shorter line far below.
+        # Raw `longest` spends its top-3 on the cluster, `longest`+NMS reaches the flaw hunk at rank 2.
+        # So Hunk±2 gains from NMS are not evidence about the scorer: compare model+NMS with control+NMS.
+        body = ["  very_long_call_number_one(alpha, beta, gamma, delta);",
+                "  very_long_call_number_two(alpha, beta, gamma, delta);",
+                "  very_long_call_number_three(alpha, beta, gamma, delta);"]
+        body += [f"  s{i} = {i};" for i in range(8)]
+        body += ["  buf[len] = value_of(src);"]
+        func = "\n".join(["void g(char *buf, int len) {"] + body + ["}"])
+        flaw = [12]
+        sc = baseline_line_scores(func, "longest")
+        raw_order = sorted(range(len(sc)), key=lambda i: (-sc[i], i))
+        nms_order = diverse_topk_order(func, sc, radius=3, mask_trivial=True)
+        self.assertEqual(set(raw_order[:3]), {1, 2, 3})
+        self.assertGreaterEqual(first_hit_ranks(raw_order, flaw, tol=2)[1], 3)
+        self.assertLess(first_hit_ranks(nms_order, flaw, tol=2)[1], 3)
 
 
 if __name__ == "__main__":

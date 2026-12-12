@@ -1,0 +1,999 @@
+BATCH e7_post_code_B07: 9 functions. IDs in order: D5895, D2138, D5882, D7460, D8225, D5122, D1679, D6030, D1030
+
+===== FUNCTION D5895 =====
+    1| switch_status_t rtmp_rtmp2rtpH264(rtmp2rtp_helper_t  *read_helper, uint8_t* data, uint32_t len)
+    2| {
+    3| 	switch_status_t status = SWITCH_STATUS_SUCCESS;
+    4| 	uint8_t *end = data + len;
+    5| 
+    6| 	if (data[0] == 0x17 && data[1] == 0) {
+    7| 		switch_byte_t *pdata = data + 2;
+    8| 		int cfgVer = pdata[3];
+    9| 		if (cfgVer == 1) {
+   10| 			int i = 0;
+   11| 			int numSPS = 0;
+   12| 			int numPPS = 0;
+   13| 			int lenSize = (pdata[7] & 0x03) + 1;
+   14| 			int lenSPS;
+   15| 			int lenPPS;
+   16| 			//sps
+   17| 			numSPS = pdata[8] & 0x1f;
+   18| 			pdata += 9;
+   19| 			for (i = 0; i < numSPS; i++) {
+   20| 				lenSPS = ntohs(*(uint16_t *)pdata);
+   21| 				pdata += 2;
+   22| 
+   23| 				if (lenSPS > end - pdata) {
+   24| 					switch_log_printf(SWITCH_CHANNEL_LOG, SWITCH_LOG_ERROR, "corrupted data\n");
+   25| 					return SWITCH_STATUS_FALSE;
+   26| 				}
+   27| 
+   28| 				if (read_helper->sps == NULL) {
+   29| 					read_helper->sps = amf0_string_new(pdata, lenSPS);
+   30| 				}
+   31| 				pdata += lenSPS;
+   32| 			}
+   33| 			//pps
+   34| 			numPPS = pdata[0];
+   35| 			pdata += 1;
+   36| 			for (i = 0; i < numPPS; i++) {
+   37| 				lenPPS = ntohs(*(uint16_t *)pdata);
+   38| 				pdata += 2;
+   39| 				if (lenPPS > end - pdata) {
+   40| 					switch_log_printf(SWITCH_CHANNEL_LOG, SWITCH_LOG_ERROR, "corrupted data\n");
+   41| 					return SWITCH_STATUS_FALSE;
+   42| 				}
+   43| 
+   44| 				if (read_helper->pps == NULL) {
+   45| 					read_helper->pps = amf0_string_new(pdata, lenPPS);
+   46| 				}
+   47| 				pdata += lenPPS;
+   48| 			}
+   49| 
+   50| 			read_helper->lenSize = lenSize;
+   51| 
+   52| 			// add sps to list
+   53| 			if (read_helper->sps != NULL) {
+   54| 				amf0_data *sps = amf0_string_new(
+   55| 					amf0_string_get_uint8_ts(read_helper->sps),
+   56| 					amf0_string_get_size(read_helper->sps));
+   57| 
+   58| 				amf0_array_push(read_helper->nal_list, sps);
+   59| 
+   60| 			}
+   61| 			// add pps to list
+   62| 			if (read_helper->pps != NULL) {
+   63| 				amf0_data *pps = amf0_string_new(
+   64| 				amf0_string_get_uint8_ts(read_helper->pps),
+   65| 				amf0_string_get_size(read_helper->pps));
+   66| 				amf0_array_push(read_helper->nal_list, pps);
+   67| 			}
+   68| 
+   69| 		} else {
+   70| 			switch_log_printf(SWITCH_CHANNEL_LOG, SWITCH_LOG_ERROR,"Unsuported cfgVer=%d" , cfgVer);
+   71| 		}
+   72| 	} else if ((data[0] == 0x17 || data[0] == 0x27) && data[1] == 1) {
+   73| 		if (read_helper->sps && read_helper->pps) {
+   74| 			switch_byte_t * pdata = data + 5;
+   75| 			uint32_t  pdata_len = len - 5;
+   76| 			uint32_t  lenSize = read_helper->lenSize;
+   77| 			switch_byte_t  *nal_buf = NULL;
+   78| 			uint32_t        nal_len = 0;
+   79| 
+   80| 			while (pdata_len > 0) {
+   81| 				uint32_t nalSize = 0;
+   82| 				switch (lenSize) {
+   83| 				case 1:
+   84| 					nalSize = pdata[lenSize - 1] & 0xff;
+   85| 					break;
+   86| 				case 2:
+   87| 					nalSize = ((pdata[lenSize - 2] & 0xff) << 8) | (pdata[lenSize - 1] & 0xff);
+   88| 					break;
+   89| 				case 4:
+   90| 					nalSize = (pdata[lenSize - 4] & 0xff) << 24 |
+   91| 						(pdata[lenSize - 3] & 0xff) << 16 |
+   92| 						(pdata[lenSize - 2] & 0xff) << 8  |
+   93| 						(pdata[lenSize - 1] & 0xff);
+   94| 					break;
+   95| 				default:
+   96| 					switch_log_printf(SWITCH_CHANNEL_LOG, SWITCH_LOG_ERROR, "Invalid length size: %d" , lenSize);
+   97| 					return SWITCH_STATUS_FALSE;
+   98| 				}
+   99| 
+  100| 				nal_buf = pdata + lenSize;
+  101| 				nal_len = nalSize;
+  102| 
+  103| 				//next nal
+  104| 				pdata = pdata + lenSize + nalSize;
+  105| 				pdata_len -= (lenSize + nalSize);
+  106| 			}
+  107| 
+  108| 			if ((nal_len > 0 && nal_len < len) && nal_buf != NULL) {
+  109| 
+  110| 				switch_byte_t * remaining = nal_buf;
+  111| 				int32_t  remaining_len = nal_len;
+  112| 				int nalType = remaining[0] & 0x1f;
+  113| 				int nri = remaining[0] & 0x60;
+  114| 
+  115| 				if (nalType == 5 || nalType == 1) {
+  116| 					if (remaining_len < MAX_RTP_PAYLOAD_SIZE) {
+  117| 						amf0_array_push(read_helper->nal_list,  amf0_string_new(remaining, remaining_len));
+  118| 					} else {
+  119| 						switch_byte_t start = (uint8_t) 0x80;
+  120| 						remaining += 1;
+  121| 						remaining_len -= 1;
+  122| 
+  123| 						while (remaining_len > 0) {
+  124| 							int32_t payload_len = (MAX_RTP_PAYLOAD_SIZE - 2) < remaining_len ? (MAX_RTP_PAYLOAD_SIZE - 2) : remaining_len;
+  125| 
+  126| 							switch_byte_t payload[MAX_RTP_PAYLOAD_SIZE];
+  127| 							switch_byte_t end;
+  128| 
+  129| 							memcpy(payload + 2, remaining, payload_len);
+  130| 							remaining_len -= payload_len;
+  131| 							remaining += payload_len;
+  132| 
+  133| 							end = (switch_byte_t) ((remaining_len > 0) ? 0 : 0x40);
+  134| 							payload[0] = nri | 28; // FU-A
+  135| 							payload[1] = start | end | nalType;
+  136| 
+  137| 							amf0_array_push(read_helper->nal_list, amf0_string_new(payload, payload_len + 2));
+  138| 
+  139| 							start = 0;
+  140| 						}
+  141| 					}
+  142| 				}
+  143| 
+  144| 			}
+  145| 		}
+  146| 	} else {
+  147| 		switch_log_printf(SWITCH_CHANNEL_LOG, SWITCH_LOG_ERROR, "Missing rtmp data\n");
+  148| 	}
+  149| 
+  150| 	return status;
+  151| }
+===== END OF D5895 =====
+
+===== FUNCTION D2138 =====
+   1| ADAPT_CLASS_STRUCT *ReadAdaptedClass(TFile *fp) {
+   2|   int NumTempProtos = 0;
+   3|   int NumConfigs = 0;
+   4|   int i;
+   5|   ADAPT_CLASS_STRUCT *Class;
+   6| 
+   7|   // first read high level adapted class structure
+   8|   Class = new ADAPT_CLASS_STRUCT;
+   9|   // The FRead below overwrites the whole struct, including the PermProtos and
+  10|   // PermConfigs pointers the constructor just allocated; release those
+  11|   // allocations first or the clobbering leaks them.
+  12|   FreeBitVector(Class->PermProtos);
+  13|   FreeBitVector(Class->PermConfigs);
+  14|   fp->FRead(Class, sizeof(ADAPT_CLASS_STRUCT), 1);
+  15|   // The read above overwrote every member with file bytes, including the
+  16|   // pointer-bearing ones (the TempProtos list and the Config[] union
+  17|   // pointers). The destructor unconditionally destroys all MAX_NUM_CONFIGS
+  18|   // Config entries and walks TempProtos, so neutralise the file-sourced
+  19|   // pointers before any exit path can reach it; the members are then filled
+  20|   // with real allocations below.
+  21|   Class->TempProtos = NIL_LIST;
+  22|   for (i = 0; i < MAX_NUM_CONFIGS; i++) {
+  23|     Class->Config[i].Temp = nullptr;
+  24|   }
+  25| 
+  26|   // then read in the definitions of the permanent protos and configs
+  27|   Class->PermProtos = NewBitVector(MAX_NUM_PROTOS);
+  28|   Class->PermConfigs = NewBitVector(MAX_NUM_CONFIGS);
+  29|   fp->FRead(Class->PermProtos, sizeof(uint32_t), WordsInVectorOfSize(MAX_NUM_PROTOS));
+  30|   fp->FRead(Class->PermConfigs, sizeof(uint32_t), WordsInVectorOfSize(MAX_NUM_CONFIGS));
+  31| 
+  32|   // then read in the list of temporary protos
+  33|   fp->FRead(&NumTempProtos, sizeof(int), 1);
+  34|   if (NumTempProtos < 0 || NumTempProtos > MAX_NUM_PROTOS) {
+  35|     tprintf("Bad read of adapted class!\n");
+  36|     delete Class;
+  37|     return nullptr;
+  38|   }
+  39|   for (i = 0; i < NumTempProtos; i++) {
+  40|     auto TempProto = new TEMP_PROTO_STRUCT;
+  41|     fp->FRead(TempProto, sizeof(TEMP_PROTO_STRUCT), 1);
+  42|     Class->TempProtos = push_last(Class->TempProtos, TempProto);
+  43|   }
+  44| 
+  45|   // then read in the adapted configs
+  46|   fp->FRead(&NumConfigs, sizeof(int), 1);
+  47|   // NumConfigs is used as a loop bound that writes into the fixed-size
+  48|   // Config[] array, so reject a corrupt or malicious file instead of
+  49|   // writing out of bounds.
+  50|   if (NumConfigs < 0 || NumConfigs > MAX_NUM_CONFIGS) {
+  51|     tprintf("Bad read of adapted class!\n");
+  52|     delete Class;
+  53|     return nullptr;
+  54|   }
+  55|   for (i = 0; i < NumConfigs; i++) {
+  56|     if (test_bit(Class->PermConfigs, i)) {
+  57|       Class->Config[i].Perm = ReadPermConfig(fp);
+  58|     } else {
+  59|       Class->Config[i].Temp = ReadTempConfig(fp);
+  60|     }
+  61|   }
+  62| 
+  63|   return (Class);
+  64| 
+  65| } /* ReadAdaptedClass */
+===== END OF D2138 =====
+
+===== FUNCTION D5882 =====
+    1| int __snd_ctl_ascii_elem_id_parse(snd_ctl_elem_id_t *dst, const char *str,
+    2| 				  const char **ret_ptr)
+    3| {
+    4| 	char buf[64];
+    5| 	int c, size;
+    6| 	int err = -EINVAL;
+    7| 	long l;
+    8| 	char *ptr;
+    9| 
+   10| 	while (isspace(*str))
+   11| 		str++;
+   12| 	if (!(*str))
+   13| 		goto out;
+   14| 	snd_ctl_elem_id_set_interface(dst, SND_CTL_ELEM_IFACE_MIXER);	/* default */
+   15| 	while (*str) {
+   16| 		if (!strncasecmp(str, "numid=", 6)) {
+   17| 			str += 6;
+   18| 			ptr = buf;
+   19| 			size = 0;
+   20| 			while (*str && *str != ',') {
+   21| 				if (size < (int)sizeof(buf) - 1) {
+   22| 					*ptr++ = *str;
+   23| 					size++;
+   24| 				}
+   25| 				str++;
+   26| 			}
+   27| 			*ptr = '\0';
+   28| 			if (safe_strtol(buf, &l) < 0)
+   29| 				l = -1;
+   30| 			if (l <= 0 || l >= INT32_MAX) {
+   31| 				snd_error(CONTROL, "Invalid numid %ld (%s)", l, buf);
+   32| 				goto out;
+   33| 			}
+   34| 			snd_ctl_elem_id_set_numid(dst, (int)l);
+   35| 			while (isdigit(*str))
+   36| 				str++;
+   37| 		} else if (!strncasecmp(str, "iface=", 6)) {
+   38| 			str += 6;
+   39| 			if (!strncasecmp(str, "card", 4)) {
+   40| 				snd_ctl_elem_id_set_interface(dst, SND_CTL_ELEM_IFACE_CARD);
+   41| 				str += 4;
+   42| 			} else if (!strncasecmp(str, "mixer", 5)) {
+   43| 				snd_ctl_elem_id_set_interface(dst, SND_CTL_ELEM_IFACE_MIXER);
+   44| 				str += 5;
+   45| 			} else if (!strncasecmp(str, "pcm", 3)) {
+   46| 				snd_ctl_elem_id_set_interface(dst, SND_CTL_ELEM_IFACE_PCM);
+   47| 				str += 3;
+   48| 			} else if (!strncasecmp(str, "rawmidi", 7)) {
+   49| 				snd_ctl_elem_id_set_interface(dst, SND_CTL_ELEM_IFACE_RAWMIDI);
+   50| 				str += 7;
+   51| 			} else if (!strncasecmp(str, "timer", 5)) {
+   52| 				snd_ctl_elem_id_set_interface(dst, SND_CTL_ELEM_IFACE_TIMER);
+   53| 				str += 5;
+   54| 			} else if (!strncasecmp(str, "sequencer", 9)) {
+   55| 				snd_ctl_elem_id_set_interface(dst, SND_CTL_ELEM_IFACE_SEQUENCER);
+   56| 				str += 9;
+   57| 			} else {
+   58| 				goto out;
+   59| 			}
+   60| 		} else if (!strncasecmp(str, "name=", 5)) {
+   61| 			str += 5;
+   62| 			ptr = buf;
+   63| 			size = 0;
+   64| 			if (*str == '\'' || *str == '\"') {
+   65| 				c = *str++;
+   66| 				while (*str && *str != c) {
+   67| 					if (size < (int)sizeof(buf)) {
+   68| 						*ptr++ = *str;
+   69| 						size++;
+   70| 					}
+   71| 					str++;
+   72| 				}
+   73| 				if (*str == c)
+   74| 					str++;
+   75| 			} else {
+   76| 				while (*str && *str != ',') {
+   77| 					if (size < (int)sizeof(buf)) {
+   78| 						*ptr++ = *str;
+   79| 						size++;
+   80| 					}
+   81| 					str++;
+   82| 				}
+   83| 			}
+   84| 			*ptr = '\0';
+   85| 			snd_ctl_elem_id_set_name(dst, buf);
+   86| 		} else if (!strncasecmp(str, "index=", 6)) {
+   87| 			str += 6;
+   88| 			snd_ctl_elem_id_set_index(dst, atoi(str));
+   89| 			while (isdigit(*str))
+   90| 				str++;
+   91| 		} else if (!strncasecmp(str, "device=", 7)) {
+   92| 			str += 7;
+   93| 			snd_ctl_elem_id_set_device(dst, atoi(str));
+   94| 			while (isdigit(*str))
+   95| 				str++;
+   96| 		} else if (!strncasecmp(str, "subdevice=", 10)) {
+   97| 			str += 10;
+   98| 			snd_ctl_elem_id_set_subdevice(dst, atoi(str));
+   99| 			while (isdigit(*str))
+  100| 				str++;
+  101| 		}
+  102| 		if (*str == ',') {
+  103| 			str++;
+  104| 		} else {
+  105| 			/* when ret_ptr is given, allow to terminate gracefully
+  106| 			 * at the next space letter
+  107| 			 */
+  108| 			if (ret_ptr && isspace(*str))
+  109| 				break;
+  110| 			if (*str)
+  111| 				goto out;
+  112| 		}
+  113| 	}
+  114| 	err = 0;
+  115| 
+  116|  out:
+  117| 	if (ret_ptr)
+  118| 		*ret_ptr = str;
+  119| 	return err;
+  120| }
+===== END OF D5882 =====
+
+===== FUNCTION D7460 =====
+   1| bool socket_t::impl::rdma_recv(void * data, size_t size) {
+   2|     rdma_conn * c = rdma.get();
+   3|     uint8_t * dst = (uint8_t *)data;
+   4|     size_t rem = size;
+   5|     while (rem > 0) {
+   6|         struct ibv_wc wc;
+   7|         if (!rdma_poll(c->rcq, &wc)) return false;
+   8| 
+   9|         int slot = (int)wc.wr_id;
+  10|         size_t got = wc.byte_len;
+  11|         memcpy(dst, c->rx_slot(slot), got);
+  12| 
+  13|         if (!c->post_rx(slot)) return false;
+  14| 
+  15|         dst += got;
+  16|         rem -= got;
+  17|     }
+  18|     return true;
+  19| }
+===== END OF D7460 =====
+
+===== FUNCTION D8225 =====
+    1| static void bt_hci_le_per_adv_report_common(struct net_buf *buf)
+    2| {
+    3| #if defined(CONFIG_BT_PER_ADV_SYNC_RSP)
+    4| 	struct bt_hci_evt_le_per_advertising_report_v2 *evt;
+    5| #else
+    6| 	struct bt_hci_evt_le_per_advertising_report *evt;
+    7| #endif /* defined(CONFIG_BT_PER_ADV_SYNC_RSP) */
+    8| 
+    9| 	struct bt_le_per_adv_sync *per_adv_sync;
+   10| 	struct bt_le_per_adv_sync_recv_info info;
+   11| 
+   12| 	if (buf->len < sizeof(*evt)) {
+   13| 		LOG_ERR("Unexpected end of buffer");
+   14| 		return;
+   15| 	}
+   16| 
+   17| 	evt = net_buf_pull_mem(buf, sizeof(*evt));
+   18| 
+   19| 	per_adv_sync = bt_hci_per_adv_sync_lookup_handle(sys_le16_to_cpu(evt->handle));
+   20| 
+   21| 	if (!per_adv_sync) {
+   22| 		LOG_ERR("Unknown handle 0x%04X for periodic advertising report",
+   23| 			sys_le16_to_cpu(evt->handle));
+   24| 		return;
+   25| 	}
+   26| 
+   27| 	if (atomic_test_bit(per_adv_sync->flags, BT_PER_ADV_SYNC_RECV_DISABLED)) {
+   28| 		LOG_ERR("Received PA adv report when receive disabled");
+   29| 		return;
+   30| 	}
+   31| 
+   32| 	info.tx_power = evt->tx_power;
+   33| 	info.rssi = evt->rssi;
+   34| 	info.cte_type = bt_get_df_cte_type(evt->cte_type);
+   35| 	info.addr = &per_adv_sync->addr;
+   36| 	info.sid = per_adv_sync->sid;
+   37| 
+   38| #if defined(CONFIG_BT_PER_ADV_SYNC_RSP)
+   39| 	info.periodic_event_counter = sys_le16_to_cpu(evt->periodic_event_counter);
+   40| 	info.subevent = evt->subevent;
+   41| #endif /* CONFIG_BT_PER_ADV_SYNC_RSP */
+   42| 
+   43| 	if (!per_adv_sync->report_truncated) {
+   44| #if CONFIG_BT_PER_ADV_SYNC_BUF_SIZE > 0
+   45| 		if (evt->length > buf->len) {
+   46| 			/* The event does not carry the data it claims. Drop the report */
+   47| 			LOG_WRN("Periodic adv report corrupted (wants %u out of %u)", evt->length,
+   48| 				buf->len);
+   49| 
+   50| 			per_adv_sync->report_truncated = true;
+   51| 			net_buf_simple_reset(&per_adv_sync->reassembly);
+   52| 			return;
+   53| 		}
+   54| 
+   55| 		if (net_buf_simple_tailroom(&per_adv_sync->reassembly) < evt->length) {
+   56| 			/* The buffer is too small for the entire report. Drop it */
+   57| 			LOG_WRN("Buffer is too small to reassemble the report. "
+   58| 				"Use CONFIG_BT_PER_ADV_SYNC_BUF_SIZE to change "
+   59| 				"the buffer size.");
+   60| 
+   61| 			per_adv_sync->report_truncated = true;
+   62| 			net_buf_simple_reset(&per_adv_sync->reassembly);
+   63| 			return;
+   64| 		}
+   65| 
+   66| 		if (evt->data_status == BT_HCI_LE_ADV_EVT_TYPE_DATA_STATUS_COMPLETE) {
+   67| 			if (per_adv_sync->reassembly.len == 0) {
+   68| 				/* We have not received any partial data before.
+   69| 				 * This buffer can be forwarded without an extra copy.
+   70| 				 */
+   71| 				bt_hci_le_per_adv_report_recv(per_adv_sync, &buf->b, &info);
+   72| 			} else {
+   73| 				net_buf_simple_add_mem(&per_adv_sync->reassembly, buf->data,
+   74| 						       evt->length);
+   75| 				bt_hci_le_per_adv_report_recv(per_adv_sync,
+   76| 							      &per_adv_sync->reassembly, &info);
+   77| 				net_buf_simple_reset(&per_adv_sync->reassembly);
+   78| 			}
+   79| 		} else if (evt->data_status == BT_HCI_LE_ADV_EVT_TYPE_DATA_STATUS_INCOMPLETE) {
+   80| 			LOG_DBG("Received incomplete advertising data. "
+   81| 				"Advertising report dropped.");
+   82| 
+   83| 			net_buf_simple_reset(&per_adv_sync->reassembly);
+   84| 
+   85| 		} else if (evt->data_status == BT_HCI_LE_ADV_EVT_TYPE_DATA_STATUS_PARTIAL) {
+   86| 			net_buf_simple_add_mem(&per_adv_sync->reassembly, buf->data, evt->length);
+   87| #if defined(CONFIG_BT_PER_ADV_SYNC_RSP)
+   88| 		} else if (evt->data_status == BT_HCI_LE_ADV_EVT_TYPE_DATA_STATUS_RX_FAILED &&
+   89| 			   per_adv_sync->num_subevents) {
+   90| 			bt_hci_le_per_adv_report_recv_failure(per_adv_sync, &info);
+   91| #endif /* CONFIG_BT_PER_ADV_SYNC_RSP */
+   92| 		} else {
+   93| 			__ASSERT(false, "Invalid data status 0x%02X", evt->data_status);
+   94| 		}
+   95| #else  /* CONFIG_BT_PER_ADV_SYNC_BUF_SIZE > 0 */
+   96| 		if (evt->data_status == BT_HCI_LE_ADV_EVT_TYPE_DATA_STATUS_COMPLETE) {
+   97| 			bt_hci_le_per_adv_report_recv(per_adv_sync, &buf->b, &info);
+   98| 		} else {
+   99| 			per_adv_sync->report_truncated = true;
+  100| 		}
+  101| #endif /* CONFIG_BT_PER_ADV_SYNC_BUF_SIZE > 0 */
+  102| 	} else if (evt->data_status == BT_HCI_LE_ADV_EVT_TYPE_DATA_STATUS_COMPLETE) {
+  103| 		per_adv_sync->report_truncated = false;
+  104| 	}
+  105| }
+===== END OF D8225 =====
+
+===== FUNCTION D5122 =====
+    1| FUNC_DECODER(dissector_mysql)
+    2| {
+    3|    DECLARE_DISP_PTR_END(ptr, end);
+    4|    struct ec_session *s = NULL;
+    5|    void *ident = NULL;
+    6|    char tmp[MAX_ASCII_ADDR_LEN];
+    7|    int old_mysql = 0;
+    8|    unsigned char input[20];
+    9|    unsigned char output[41];
+   10|    int has_password = 0;
+   11| 
+   12|    /* don't complain about unused var */
+   13|    (void) DECODE_DATA; 
+   14|    (void) DECODE_DATALEN;
+   15|    (void) DECODED_LEN;
+   16|    
+   17|    /* Skip ACK packets */
+   18|    if (PACKET->DATA.len == 0)
+   19|       return NULL;
+   20|    
+   21|    dissect_create_ident(&ident, PACKET, DISSECT_CODE(dissector_mysql));
+   22| 
+   23|    /* Packets coming from the server */
+   24|    if (FROM_SERVER("mysql", PACKET)) {
+   25| 
+   26|       /* if the session does not exist... */
+   27|       if (session_get(&s, ident, DISSECT_IDENT_LEN) == -E_NOTFOUND) {
+   28|          u_int index = 5;
+   29| 
+   30|          /* Check magic numbers and catch the banner */
+   31|          if (!memcmp(ptr + 1, "\x00\x00\x00\x0a\x33\x2e", 6)) {
+   32|             DEBUG_MSG("\tdissector_mysql BANNER");
+   33|             PACKET->DISSECTOR.banner = strdup("MySQL v3.xx.xx");
+   34|             old_mysql = 1;
+   35|          } else if (!memcmp(ptr + 1, "\x00\x00\x00\x0a\x34\x2e", 6)) {
+   36|             DEBUG_MSG("\tdissector_mysql BANNER");
+   37|             PACKET->DISSECTOR.banner = strdup("MySQL v4.xx.xx");
+   38|             old_mysql = 1;
+   39|          } else if (PACKET->DATA.len - 4 == ptr[0] && ptr[3] == 0 && ptr[4] == 10) {
+   40|             /* check Packet Length + Packet Number + Protocol */
+   41|             DEBUG_MSG("\tdissector_mysql BANNER");
+   42|             PACKET->DISSECTOR.banner = strdup("MySQL v5.xx.xx");
+   43|          }
+   44|          else {
+   45|             SAFE_FREE(ident);
+   46|             return NULL;
+   47|          }
+   48| 
+   49|          if(old_mysql) {
+   50|             /* Search for 000 padding */
+   51|             while( (ptr + index) < end && ((ptr[index] != 0) && (ptr[index - 1] != 0) && (ptr[index - 2] != 0)) )
+   52|                index++;
+   53|          }
+   54| 
+   55|          /* create the new session */
+   56|          dissect_create_session(&s, PACKET, DISSECT_CODE(dissector_mysql));
+   57|          s->flag = 0;
+   58| 
+   59|          if(old_mysql) {
+   60|             /* Save the seed */
+   61|             s->data = strdup((const char*)ptr + index + 1);
+   62|             s->flag = 1;
+   63|          }
+   64|          else {
+   65|             int length;
+   66|             unsigned char seed[20];
+   67|             ptr += 5; /* skip over Packet Length +  Packet Number + protocol_version*/
+   68|             length = strlen((const char*)ptr);
+   69|             ptr += (length +  1 + 4); /* skip over Version + Thread ID */
+   70|             s->data = malloc(41);
+   71|            if (s->data == NULL) { /* oops, couldn't get memory */
+   72|                DEBUG_MSG("\tUnable to allocate memory in Dissector...");
+   73|                return NULL;
+   74|            }
+   75|             memcpy(seed, ptr, 8);
+   76|             ptr += (8 + 1 + 2 + 1 + 2 + 13);
+   77|             memcpy(seed + 8, ptr, 12);
+   78|             hex_encode(seed, 20, output);
+   79|             output[40] = 0;
+   80|             memcpy(s->data, output ,41);
+   81|          }
+   82|          /* save the session */
+   83|          session_put(s);
+   84|       } 
+   85|    } else { /* Packets coming from the client */
+   86|       /* Only if we catched the connection from the beginning */
+   87|       if (session_get(&s, ident, DISSECT_IDENT_LEN) == E_SUCCESS) {
+   88|          if(!s->flag) {
+   89|             DEBUG_MSG("\tDissector_mysq DUMP ENCRYPTED");
+   90|             /* Reach and save the username */
+   91|             ptr += 36;
+   92|             PACKET->DISSECTOR.user = strdup((const char*)ptr);
+   93|             /* Reach the encrypted password */
+   94|             ptr += (strlen(PACKET->DISSECTOR.user) + 1 + 1);
+   95|             if(ptr < end) {
+   96|                memcpy(input, ptr, 20);
+   97|                hex_encode(input, 20, output);
+   98|                output[40] = 0;
+   99|                has_password = 1;
+  100|                int length = strlen(s->data) + 256;
+  101|                SAFE_CALLOC(PACKET->DISSECTOR.pass, length, sizeof(char));
+  102|                snprintf(PACKET->DISSECTOR.pass, length, "Seed:%s Encrypted:%s", (char *)s->data, output);
+  103|             }
+  104|             else {
+  105|                PACKET->DISSECTOR.pass = strdup("No Password!!!");
+  106|             }
+  107|             DISSECT_MSG("MYSQL : %s:%d -> USER:%s %s\n", ip_addr_ntoa(&PACKET->L3.dst, tmp),
+  108|                             ntohs(PACKET->L4.dst),
+  109|                             PACKET->DISSECTOR.user,
+  110|                             PACKET->DISSECTOR.pass);
+  111|             if(has_password) {
+  112|                /* output format for JtR */
+  113|                DISSECT_MSG("%s*%d*%s:$mysqlna$%s*%s\n", ip_addr_ntoa(&PACKET->L3.dst, tmp),
+  114|                                ntohs(PACKET->L4.dst),
+  115|                                PACKET->DISSECTOR.user,
+  116|                                (char*)s->data, output);
+  117|             }
+  118|             dissect_wipe_session(PACKET, DISSECT_CODE(dissector_mysql));
+  119|          }
+  120|          else {
+  121|             DEBUG_MSG("\tDissector_mysql DUMP ENCRYPTED");
+  122|             /* Reach the username */
+  123|             ptr += 9;
+  124|             /* save the username */
+  125|             PACKET->DISSECTOR.user = strdup((const char*)ptr);
+  126|             /* Reach the encrypted password */
+  127|             ptr += strlen(PACKET->DISSECTOR.user) + 1;
+  128|             if (ptr < end && strlen((const char*)ptr) != 0) {
+  129|                int length = strlen(s->data) + strlen((const char*)ptr) + 128;
+  130|                SAFE_CALLOC(PACKET->DISSECTOR.pass, length, sizeof(char));
+  131|                snprintf(PACKET->DISSECTOR.pass, length, "Seed:%s Encrypted:%s", (char *)s->data, ptr);
+  132|             } else {
+  133|                PACKET->DISSECTOR.pass = strdup("No Password!!!");
+  134|             }
+  135|             
+  136|             DISSECT_MSG("MYSQL : %s:%d -> USER:%s %s\n", ip_addr_ntoa(&PACKET->L3.dst, tmp),
+  137|                             ntohs(PACKET->L4.dst),
+  138|                             PACKET->DISSECTOR.user,
+  139|                             PACKET->DISSECTOR.pass);
+  140|             dissect_wipe_session(PACKET, DISSECT_CODE(dissector_mysql));
+  141|          }
+  142|       }
+  143|    }
+  144|    SAFE_FREE(ident);
+  145|    return NULL;
+  146| }
+===== END OF D5122 =====
+
+===== FUNCTION D1679 =====
+    1| int
+    2| dwarf_debug_addr_table(Dwarf_Debug dbg,
+    3|     Dwarf_Unsigned    dw_section_offset,
+    4|     Dwarf_Debug_Addr_Table *dw_table_header,
+    5|     Dwarf_Unsigned   *dw_length,
+    6|     Dwarf_Half       *dw_version,
+    7|     Dwarf_Small      *dw_address_size,
+    8|     Dwarf_Unsigned   *dw_at_addr_base,
+    9|     Dwarf_Unsigned   *dw_entry_count,
+   10|     Dwarf_Unsigned   *dw_next_table_offset,
+   11|     Dwarf_Error      *error)
+   12| {
+   13|     int res = 0;
+   14|     struct Dwarf_Debug_Addr_Table_s tab;
+   15|     Dwarf_Unsigned section_size = 0;
+   16|     Dwarf_Small   *end_data = 0;
+   17|     Dwarf_Small   *data = 0;
+   18|     Dwarf_Small   *section_start = 0;
+   19|     Dwarf_Unsigned arealen = 0;
+   20|     Dwarf_Unsigned tablelen = 0;
+   21|     Dwarf_Unsigned net_end_offset = 0;
+   22|     Dwarf_Half     offset_size = 0;
+   23|     Dwarf_Half     exten_size = 0;
+   24|     Dwarf_Small    address_size = 0;
+   25|     Dwarf_Small    segment_selector_size = 0;
+   26|     Dwarf_Half     version = 0;
+   27|     Dwarf_Unsigned curlocaloffset = 0;
+   28|     Dwarf_Unsigned offset_one_past_end = 0;
+   29|     /* we will instantiate this below */
+   30|     Dwarf_Debug_Addr_Table newad = 0;
+   31| 
+   32|     CHECK_DBG(dbg,error,"dwarf_debug_addr_table()");
+   33|     res = _dwarf_load_section(dbg, &dbg->de_debug_addr,error);
+   34|     if (res == DW_DLV_NO_ENTRY) {
+   35|         return res;
+   36|     }
+   37|     if (res == DW_DLV_ERROR) {
+   38|         if (error) {
+   39|             Dwarf_Error e = *error;
+   40| 
+   41|             /* Lets append info to the error string! */
+   42|             if (e->er_static_alloc != DE_STATIC) {
+   43|                 dwarfstring *em = (dwarfstring*)(e->er_msg);
+   44|                 dwarfstring_append(em, "Unable to open "
+   45|                     ".debug_addr section, serious error");
+   46|             }
+   47|         }
+   48|         return DW_DLV_ERROR;
+   49|     }
+   50|     memset(&tab,0,sizeof(tab));
+   51|     tab.da_magic = DW_ADDR_TABLE_MAGIC;
+   52|     section_size = dbg->de_debug_addr.dss_size;
+   53|     section_start = dbg->de_debug_addr.dss_data;
+   54|     end_data   = section_start + section_size;
+   55|     tab.da_section_size = section_size;
+   56|     if (dw_section_offset >= section_size) {
+   57|         return DW_DLV_NO_ENTRY;
+   58|     }
+   59|     if (dbg->de_debug_addr_version == DW_CU_VERSION4) {
+   60|         /*  Create a table from what we know. */
+   61|         address_size = (Dwarf_Small)dbg->de_debug_addr_address_size;
+   62|         offset_size = dbg->de_debug_addr_offset_size;
+   63|         tab.da_address_size = address_size;
+   64|         tab.da_length_size = (Dwarf_Small)offset_size;
+   65|         tab.da_length = section_size;
+   66|         tab.da_version = dbg->de_debug_addr_version;
+   67|         end_data = section_start + section_size;
+   68|         tab.da_end_table = end_data;
+   69|         /*  Must be zero. */
+   70|         if (dw_section_offset) {
+   71|             _dwarf_error_string(dbg,error,DW_DLE_DEBUG_ADDR_ERROR,
+   72|                 "DW_DLE_DEBUG_ADDR_ERROR: DWARF4 extension "
+   73|                 ".debug_addr has non-zero offset. Impossible");
+   74|             return DW_DLV_ERROR;
+   75|         }
+   76|         tab.da_table_section_offset = dw_section_offset;
+   77|         tab.da_data_entries = section_start;
+   78|         tab.da_entry_count= section_size/tab.da_address_size;
+   79|         /*  One past end of this Debug Addr Table */
+   80|         tab.da_end_table = end_data;
+   81|         if (tab.da_address_size != 4 && tab.da_address_size != 8 &&
+   82|             tab.da_address_size != 2) {
+   83|             dwarfstring m;
+   84|             dwarfstring_constructor(&m);
+   85|             dwarfstring_append_printf_u(&m,
+   86|                 " DW_DLE_ADDRESS_SIZE_ERROR: The "
+   87|                 " .debug_addr DWARF4 address size "
+   88|                 "of %u is not supported.",address_size);
+   89|             _dwarf_error_string(dbg,error,DW_DLE_ADDRESS_SIZE_ERROR,
+   90|                 dwarfstring_string(&m));
+   91|             dwarfstring_destructor(&m);
+   92|             return DW_DLV_ERROR;
+   93|         }
+   94|         offset_one_past_end = section_size;
+   95|         tab.da_dbg = dbg;
+   96|     } else {
+   97|         /* all other cases, assume DWARF5 table. */
+   98|         curlocaloffset = 0;
+   99|         data = section_start + dw_section_offset;
+  100|         READ_AREA_LENGTH_CK(dbg,arealen,Dwarf_Unsigned,
+  101|             data,offset_size,exten_size,
+  102|             error,
+  103|             section_size,end_data);
+  104|         net_end_offset = dw_section_offset +
+  105|             arealen + offset_size + exten_size; 
+  106|         /*  Ensure no overflow */
+  107|         if (net_end_offset < dw_section_offset ||
+  108|             net_end_offset < arealen ||
+  109|             net_end_offset < offset_size || 
+  110|             net_end_offset < exten_size) {
+  111| 
+  112|             dwarfstring m;
+  113|             dwarfstring_constructor(&m);
+  114|             dwarfstring_append_printf_u(&m,
+  115|                 "DW_DLE_SECTION_SIZE_ERROR: A .debug_addr "
+  116|                 "area size of 0x%x ",arealen);
+  117|             dwarfstring_append_printf_u(&m,
+  118|                 "at offset 0x%x ",dw_section_offset);
+  119|             dwarfstring_append_printf_u(&m,
+  120|                 "overflowed in its computation of end offset "
+  121|                 "0x%x. Corrupt DWARF.",net_end_offset);
+  122|             _dwarf_error_string(dbg,error,
+  123|                 DW_DLE_SECTION_SIZE_ERROR,
+  124|                 dwarfstring_string(&m));
+  125|             dwarfstring_destructor(&m);
+  126|             return DW_DLV_ERROR;
+  127|         }
+  128|         if (net_end_offset > section_size) {
+  129| 
+  130|             dwarfstring m;
+  131|             dwarfstring_constructor(&m);
+  132|             dwarfstring_append_printf_u(&m,
+  133|                 "DW_DLE_SECTION_SIZE_ERROR: A .debug_addr "
+  134|                 "area size of 0x%x ",arealen);
+  135|             dwarfstring_append_printf_u(&m,
+  136|                 "at offset 0x%x ",dw_section_offset);
+  137|             dwarfstring_append_printf_u(&m,
+  138|                 "is larger than the entire section size of "
+  139|                 "0x%x. Corrupt DWARF.",section_size);
+  140|             _dwarf_error_string(dbg,error,
+  141|                 DW_DLE_SECTION_SIZE_ERROR,
+  142|                 dwarfstring_string(&m));
+  143|             dwarfstring_destructor(&m);
+  144|             return DW_DLV_ERROR;
+  145|         }
+  146|         tab.da_dbg = dbg;
+  147|         tablelen = 0;
+  148|         if (arealen <= 4) {
+  149|             _dwarf_error_string(dbg,error,
+  150|                 DW_DLE_SECTION_SIZE_ERROR,
+  151|                 "DW_DLE_SECTION_SIZE_ERROR: "
+  152|                 "The end of a .debug_addr header record is missing, "
+  153|                 "corrupt DWARF");
+  154|             return DW_DLV_ERROR;
+  155|         }
+  156|         tablelen = arealen - 4; /* 4: the rest of the header */
+  157|         tab.da_length = tablelen;
+  158|         curlocaloffset = offset_size + exten_size;
+  159|         offset_one_past_end = dw_section_offset
+  160|             + curlocaloffset + 4 /*rest of header */
+  161|             + tablelen;
+  162|         if (net_end_offset != offset_one_past_end) {
+  163|             dwarfstring m;
+  164| 
+  165|             dwarfstring_constructor(&m);
+  166|             dwarfstring_append_printf_u(&m,
+  167|                 "DW_DLE_SECTION_SIZE_ERROR: offset calculation "
+  168|                 "yields 0x%x ",net_end_offset);
+  169|             dwarfstring_append_printf_u(&m,
+  170|                 " versus yields 0x%x ",offset_one_past_end);
+  171|             _dwarf_error_string(dbg,error,
+  172|                 DW_DLE_SECTION_SIZE_ERROR,
+  173|                 dwarfstring_string(&m));
+  174|             dwarfstring_destructor(&m);
+  175|             return DW_DLV_ERROR;
+  176|         }
+  177|         end_data = section_start + offset_one_past_end;
+  178|         tab.da_end_table = end_data;
+  179|         READ_UNALIGNED_CK(dbg,version,Dwarf_Half,data,
+  180|             SIZEOFT16,error,end_data);
+  181|         if (version != DW_CU_VERSION5) {
+  182|             dwarfstring m;
+  183|             dwarfstring_constructor(&m);
+  184|             dwarfstring_append_printf_u(&m,
+  185|                 "DW_DLE_VERSION_STAMP_ERROR: "
+  186|                 "The .debug_addr version should be 5 "
+  187|                 "but we find %u instead.",version);
+  188|             _dwarf_error_string(dbg,error,
+  189|                 DW_DLE_VERSION_STAMP_ERROR,
+  190|                 dwarfstring_string(&m));
+  191|             dwarfstring_destructor(&m);
+  192|             return DW_DLV_ERROR;
+  193|         }
+  194|         tab.da_version = version;
+  195|         data += SIZEOFT16;
+  196|         curlocaloffset += SIZEOFT16;
+  197|         READ_UNALIGNED_CK(dbg,address_size,Dwarf_Small,data,
+  198|             1,error,end_data);
+  199|         if (address_size != 4 && address_size != 8 &&
+  200|             address_size != 2) {
+  201|             dwarfstring m;
+  202|             dwarfstring_constructor(&m);
+  203|             dwarfstring_append_printf_u(&m,
+  204|                 " DW_DLE_ADDRESS_SIZE_ERROR: The "
+  205|                 " .debug_addr address size "
+  206|                 "of %u is not supported.",address_size);
+  207|             _dwarf_error_string(dbg,error,DW_DLE_ADDRESS_SIZE_ERROR,
+  208|                 dwarfstring_string(&m));
+  209|             dwarfstring_destructor(&m);
+  210|             return DW_DLV_ERROR;
+  211|         }
+  212|         tab.da_address_size = address_size;
+  213|         data++;
+  214|         curlocaloffset++;
+  215| 
+  216|         READ_UNALIGNED_CK(dbg,segment_selector_size,Dwarf_Small,data,
+  217|             1,error,end_data);
+  218|         if (segment_selector_size != 0) {
+  219|             dwarfstring m;
+  220|             dwarfstring_constructor(&m);
+  221|             dwarfstring_append(&m,
+  222|                 " DW_DLE_DEBUG_ADDR_ERROR: The "
+  223|                 " .debug_addr segment selector size "
+  224|                 "of non-zero is not supported.");
+  225|             _dwarf_error_string(dbg,error,DW_DLE_DEBUG_ADDR_ERROR,
+  226|                 dwarfstring_string(&m));
+  227|             dwarfstring_destructor(&m);
+  228|             return DW_DLV_ERROR;
+  229|         }
+  230|         /*  We do not record segment selector size,
+  231|             as it is not supported. */
+  232|         curlocaloffset++;
+  233|         data++;
+  234|         tab.da_data_entries = data;
+  235|     }
+  236|     /*  Now we are at the beginning of the actual table */
+  237|     {
+  238|         Dwarf_Unsigned entry_count = 0;
+  239|         /*  Two byte version and two byte flags preceed the
+  240|             actual table */
+  241|         Dwarf_Unsigned table_len_bytes = tab.da_length;
+  242| 
+  243|         if (table_len_bytes%(Dwarf_Unsigned)address_size) {
+  244|             dwarfstring m;
+  245|             dwarfstring_constructor(&m);
+  246|             dwarfstring_append_printf_u(&m,
+  247|                 " DW_DLE_DEBUG_ADDR_ERROR: The "
+  248|                 " .debug_addr address array "
+  249|                 "length of %u not a multiple of "
+  250|                 "address_size.",table_len_bytes);
+  251|             _dwarf_error_string(dbg,error,
+  252|                 DW_DLE_DEBUG_ADDR_ERROR,
+  253|                 dwarfstring_string(&m));
+  254|             dwarfstring_destructor(&m);
+  255|             return DW_DLV_ERROR;
+  256|         }
+  257|         entry_count = table_len_bytes/address_size;
+  258|         tab.da_entry_count = entry_count;
+  259|     }
+  260|     tab.da_table_section_offset = dw_section_offset;
+  261|     tab.da_addr_base =  dw_section_offset + curlocaloffset;
+  262|     /*  Do alloc as late as possible to avoid
+  263|         any concern about missing a dealloc in
+  264|         case of error. */
+  265|     newad = (Dwarf_Debug_Addr_Table)
+  266|         _dwarf_get_alloc(dbg,DW_DLA_DEBUG_ADDR,1);
+  267|     if (!newad) {
+  268|         _dwarf_error_string(dbg, error,
+  269|             DW_DLE_ALLOC_FAIL,
+  270|             "DW_DLE_ALLOC_FAIL: "
+  271|             "allocating a Dwarf_Debug_Addr_Table "
+  272|             "record.");
+  273|         return DW_DLV_ERROR;
+  274|     }
+  275|     /*  Copy structure itself */
+  276|     *newad = tab;
+  277|     *dw_table_header = newad;
+  278|     if (dw_length) {
+  279|         *dw_length =  newad->da_length;
+  280|     }
+  281|     if (dw_version) {
+  282|         *dw_version = newad->da_version;
+  283|     }
+  284|     if (dw_address_size) {
+  285|         *dw_address_size = newad->da_address_size;
+  286|     }
+  287|     if (dw_at_addr_base) {
+  288|         *dw_at_addr_base = newad->da_addr_base;
+  289|     }
+  290|     if (dw_entry_count) {
+  291|         *dw_entry_count = newad->da_entry_count;
+  292|     }
+  293|     if (dw_next_table_offset) {
+  294|         *dw_next_table_offset = offset_one_past_end;
+  295|     }
+  296|     return DW_DLV_OK;
+  297| }
+===== END OF D1679 =====
+
+===== FUNCTION D6030 =====
+   1| template <>
+   2| bool TYPVAL<double>::SetValue_char(const char *p, int n)
+   3| {
+   4|   if (p && n > 0) {
+   5|     char buf[64];
+   6| 
+   7|     for (; n > 0 && *p == ' '; p++)
+   8|       n--;
+   9| 
+  10|     memcpy(buf, p, MY_MIN(n, 31));
+  11|     buf[n] = '\0';
+  12|     Tval = atof(buf);
+  13| 
+  14|     if (trace(2))
+  15|       htrc(" setting double: '%s' -> %lf\n", buf, Tval);
+  16| 
+  17|     Null = false;
+  18|   } else {
+  19|     Reset();
+  20|     Null = Nullable;
+  21|   } // endif p
+  22| 
+  23|   return false;
+  24| } // end of SetValue
+===== END OF D6030 =====
+
+===== FUNCTION D1030 =====
+   1| static void fts5MergeRowidLists(
+   2|   Fts5Index *p,                   /* FTS5 backend object */
+   3|   Fts5Buffer *p1,                 /* First list to merge */
+   4|   int nBuf,                       /* Number of entries in apBuf[] */
+   5|   Fts5Buffer *aBuf                /* Array of other lists to merge into p1 */
+   6| ){
+   7|   int i1 = 0;
+   8|   int i2 = 0;
+   9|   i64 iRowid1 = 0;
+  10|   i64 iRowid2 = 0;
+  11|   i64 iOut = 0;
+  12|   Fts5Buffer *p2 = &aBuf[0];
+  13|   Fts5Buffer out;
+  14| 
+  15|   (void)nBuf;
+  16|   memset(&out, 0, sizeof(out));
+  17|   assert( nBuf==1 );
+  18|   sqlite3Fts5BufferSize(&p->rc, &out, p1->n + p2->n + 9);
+  19|   if( p->rc ) return;
+  20| 
+  21|   fts5NextRowid(p1, &i1, &iRowid1);
+  22|   fts5NextRowid(p2, &i2, &iRowid2);
+  23|   while( i1>=0 || i2>=0 ){
+  24|     if( i1>=0 && (i2<0 || iRowid1<iRowid2) ){
+  25|       assert( iOut==0 || iRowid1>iOut );
+  26|       fts5BufferSafeAppendVarint(&out, (u64)iRowid1 - (u64)iOut);
+  27|       iOut = iRowid1;
+  28|       fts5NextRowid(p1, &i1, &iRowid1);
+  29|     }else{
+  30|       assert( iOut==0 || iRowid2>iOut );
+  31|       fts5BufferSafeAppendVarint(&out, (u64)iRowid2 - (u64)iOut);
+  32|       iOut = iRowid2;
+  33|       if( i1>=0 && iRowid1==iRowid2 ){
+  34|         fts5NextRowid(p1, &i1, &iRowid1);
+  35|       }
+  36|       fts5NextRowid(p2, &i2, &iRowid2);
+  37|     }
+  38|   }
+  39| 
+  40|   fts5BufferSwap(&out, p1);
+  41|   fts5BufferFree(&out);
+  42| }
+===== END OF D1030 =====
+
+END OF BATCH e7_post_code_B07

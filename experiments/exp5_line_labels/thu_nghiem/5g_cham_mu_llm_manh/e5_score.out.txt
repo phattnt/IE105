@@ -1,0 +1,30 @@
+################ giám khảo fable: 180/180 hàm có phán quyết
+
+== nhóm pre: TRƯỚC mốc (2024-12..2025-04), 45 cặp đủ hai bản
+   theo verdict : P-C 75.6 | P-V 4.4 | P-B 20.0 | P-R 0.0 | Net +75.6 [+62.2; +86.7]
+   ngưỡng p>=15 (trung vị chung): P-C 57.8 | P-V 31.1 | P-B 6.7 | P-R 4.4 | Net +53.3
+   xếp hạng theo p (bản lỗi > bản vá): 84.4 [74.4; 93.3]
+   báo lỗi: bản lỗi 80.0% / bản vá 4.4% | p trung bình: bản lỗi 61.4 / bản vá 15.8
+   tự khai nhận ra: {'cve': 48, 'project': 42} | needs=none 53.3%
+   định vị: trong 36 bản lỗi bị báo, dòng nghi ngờ nằm trong vùng vá ±2: 86.1% | P-C 'đúng lý do' 64.4% số cặp
+   kiểu add_only n=16: P-C 75.0 | P-V 12.5 | P-B 12.5 | P-R 0.0 | Net +75.0
+   kiểu modify   n=28: P-C 78.6 | P-V 0.0 | P-B 21.4 | P-R 0.0 | Net +78.6
+   có bản tự khai 'cve'       n=33: Net +90.9
+   không bản nào khai 'cve'   n=12: Net +33.3
+
+== nhóm post: SAU mốc (2026-08..2026-10), 45 cặp đủ hai bản
+   theo verdict : P-C 8.9 | P-V 0.0 | P-B 88.9 | P-R 2.2 | Net +6.7 [-2.2; +15.6]
+   ngưỡng p>=15 (trung vị chung): P-C 24.4 | P-V 35.6 | P-B 20.0 | P-R 20.0 | Net +4.4
+   xếp hạng theo p (bản lỗi > bản vá): 55.6 [41.1; 68.9]
+   báo lỗi: bản lỗi 8.9% / bản vá 2.2% | p trung bình: bản lỗi 20.3 / bản vá 15.6
+   tự khai nhận ra: {'project': 87, 'cve': 3} | needs=none 44.4%
+   định vị: trong 4 bản lỗi bị báo, dòng nghi ngờ nằm trong vùng vá ±2: 25.0% | P-C 'đúng lý do' 2.2% số cặp
+   kiểu add_only n=13: P-C 15.4 | P-V 0.0 | P-B 84.6 | P-R 0.0 | Net +15.4
+   kiểu modify   n=30: P-C 6.7 | P-V 0.0 | P-B 93.3 | P-R 0.0 | Net +6.7
+   không bản nào khai 'cve'   n=42: Net +7.1
+
+== Net(pre) - Net(post) = +68.9 [+53.3; +84.4]  (cỡ hiệu ứng ghi nhớ trong cùng một nguồn)
+== Rank(pre) - Rank(post) = +28.9 [+12.2; +46.7]
+== theo luật đã ghi trước: GIỚI HẠN THÔNG TIN đứng vững (Net(post) <= +15)
+   mốc 'bản ngắn hơn là bản lỗi' (pre): xếp hạng 84.4
+   mốc 'bản ngắn hơn là bản lỗi' (post): xếp hạng 87.8

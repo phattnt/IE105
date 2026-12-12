@@ -4,7 +4,7 @@ Resamples PROJECTS (the unit of the test split) with replacement, so the interva
 numbers depend on which unseen projects happen to be in the test set. For two runs scored on the same
 functions it also reports the paired difference (run B - run A) and its interval.
 
-    python bootstrap_ci.py --data <secvul_lines dir> --runs results/A results/B [--n 2000]
+    python bootstrap_ci.py --data <secvul_lines dir> --runs thu_nghiem/5a_modernbert_dinh_vi_dong/results/A thu_nghiem/5a_modernbert_dinh_vi_dong/results/B [--n 2000]
 Each run dir needs test_scores.jsonl (idx, target, pair_idx, flaw_lines, line_scores).
 """
 import argparse

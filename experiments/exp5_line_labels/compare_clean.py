@@ -1,6 +1,6 @@
 """Clean-label run vs original run on the SAME SecVulEval test (CPU, no torch): one markdown report with the verdict.
 
-Reads results.json / test_scores.jsonl / primevul_results.json of both runs, results/controls.json, and the json
+Reads results.json / test_scores.jsonl / primevul_results.json of both runs, thu_nghiem/5a_modernbert_dinh_vi_dong/results/controls.json, and the json
 outputs of bootstrap_ci.py (--runs BASE NEW, so the difference is NEW - BASE) and debias_length.py. Adds the
 within-function Spearman correlation between line score and line length (characters after strip), averaged over
 test functions, with a project bootstrap of the paired difference.
@@ -9,17 +9,21 @@ Verdict rule (fixed before the run): "nhãn sạch giúp" only if the Top-10 CI 
 side AND the length correlation of NEW is not higher than BASE's (point estimate of the difference <= 0, labelled
 vulnerable functions). Otherwise: "không có bằng chứng nhiễu nhãn thừa là nút thắt".
 
-    python compare_clean.py --data ../../data/secvul_lines --base results/<_conv> --new results/<_conv_clean> \
+    python compare_clean.py --data ../../data/secvul_lines --base thu_nghiem/5a_modernbert_dinh_vi_dong/results/<_conv> --new thu_nghiem/5a_modernbert_dinh_vi_dong/results/<_conv_clean> \
         --bootstrap ../../data/bootstrap_conv_vs_clean.json --debias ../../data/debias_conv_clean.json \
-        --out results/compare_conv_clean.md
+        --out thu_nghiem/5a_modernbert_dinh_vi_dong/results/cmp_conv_clean.md
 """
 import argparse
 import json
 import os
+import sys
 from collections import defaultdict
 
 import numpy as np
 from scipy.stats import spearmanr
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import paths  # noqa: E402  (run name -> thu_nghiem/<experiment>/results)
 
 
 def load_jsonl(p):
@@ -70,7 +74,7 @@ def main():
     ap.add_argument("--data", required=True, help="UNFILTERED secvul_lines dir (test.jsonl is the same in both)")
     ap.add_argument("--base", required=True)
     ap.add_argument("--new", required=True)
-    ap.add_argument("--controls", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "results", "controls.json"))
+    ap.add_argument("--controls", default=paths.run_path("controls.json"))
     ap.add_argument("--bootstrap", required=True, help="bootstrap_ci.py --runs BASE NEW --out <this>")
     ap.add_argument("--debias", default=None, help="debias_length.py --runs BASE NEW --out <this>")
     ap.add_argument("--out", required=True)

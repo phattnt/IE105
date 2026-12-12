@@ -1,0 +1,1923 @@
+BATCH B47: 9 functions. IDs in order: F2736, F1946, F2594, F1037, F2635, F5594, F1161, F9008, F4072
+
+===== FUNCTION F2736 =====
+   1| static void get_exponent_dynamic(NellyMoserEncodeContext *s, float *cand, int *idx_table)
+   2| {
+   3|     int i, j, band, best_idx;
+   4|     float power_candidate, best_val;
+   5| 
+   6|     float  (*opt )[OPT_SIZE] = s->opt ;
+   7|     uint8_t(*path)[OPT_SIZE] = s->path;
+   8| 
+   9|     for (i = 0; i < NELLY_BANDS * OPT_SIZE; i++) {
+  10|         opt[0][i] = INFINITY;
+  11|     }
+  12| 
+  13|     for (i = 0; i < 64; i++) {
+  14|         opt[0][ff_nelly_init_table[i]] = distance(cand[0], ff_nelly_init_table[i], 0);
+  15|         path[0][ff_nelly_init_table[i]] = i;
+  16|     }
+  17| 
+  18|     for (band = 1; band < NELLY_BANDS; band++) {
+  19|         int q, c = 0;
+  20|         float tmp;
+  21|         int idx_min, idx_max, idx;
+  22|         power_candidate = cand[band];
+  23|         for (q = 1000; !c && q < OPT_SIZE; q <<= 2) {
+  24|             idx_min = FFMAX(0, cand[band] - q);
+  25|             idx_max = FFMIN(OPT_SIZE - 1, cand[band - 1] + q);
+  26|             for (i = FFMAX(0, cand[band - 1] - q); i < FFMIN(OPT_SIZE, cand[band - 1] + q); i++) {
+  27|                 if ( isinf(opt[band - 1][i]) )
+  28|                     continue;
+  29|                 for (j = 0; j < 32; j++) {
+  30|                     idx = i + ff_nelly_delta_table[j];
+  31|                     if (idx > idx_max)
+  32|                         break;
+  33|                     if (idx >= idx_min) {
+  34|                         tmp = opt[band - 1][i] + distance(idx, power_candidate, band);
+  35|                         if (opt[band][idx] > tmp) {
+  36|                             opt[band][idx] = tmp;
+  37|                             path[band][idx] = j;
+  38|                             c = 1;
+  39|                         }
+  40|                     }
+  41|                 }
+  42|             }
+  43|         }
+  44|         av_assert1(c); //FIXME
+  45|     }
+  46| 
+  47|     best_val = INFINITY;
+  48|     best_idx = -1;
+  49|     band = NELLY_BANDS - 1;
+  50|     for (i = 0; i < OPT_SIZE; i++) {
+  51|         if (best_val > opt[band][i]) {
+  52|             best_val = opt[band][i];
+  53|             best_idx = i;
+  54|         }
+  55|     }
+  56|     for (band = NELLY_BANDS - 1; band >= 0; band--) {
+  57|         idx_table[band] = path[band][best_idx];
+  58|         if (band) {
+  59|             best_idx -= ff_nelly_delta_table[path[band][best_idx]];
+  60|         }
+  61|     }
+  62| }
+===== END OF F2736 =====
+===== CONTEXT FOR F2736 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function socket_t::socket_t() (referenced by the target function) ---- */
+socket_t::socket_t(std::unique_ptr<impl> p) : pimpl(std::move(p)) {}
+
+/* ---- same file: function socket_t::impl::rdma_poll() (referenced by the target function) ---- */
+bool socket_t::impl::rdma_poll(struct ibv_cq * cq, struct ibv_wc * wc) {
+    rdma_conn * c = rdma.get();
+    bool armed = false;
+    for (uint64_t s = 1; ; s++) {
+        int n = ibv_poll_cq(cq, 1, wc);
+        if (n > 0) {
+            c->last_active = std::chrono::steady_clock::now();
+            if (wc->status != IBV_WC_SUCCESS) {
+                LOG_ERROR("RDMA CQ wc error: status=%d (%s) vendor_err=0x%x\n",
+                    wc->status, ibv_wc_status_str(wc->status), wc->vendor_err);
+            }
+            return wc->status == IBV_WC_SUCCESS;
+        }
+        if (n < 0) return false;
+        if (armed) {
+            // armed and still empty: sleep until the next completion
+            if (!rdma_wait_event()) {
+                return false;
+            }
+            armed = false;
+            continue;
+        }
+        // spin while the connection is busy, arm the CQ once it has been idle for RDMA_SPIN_TIME
+        // a completion that arrives before arming raises no event, so poll once more after arming
+        if (c->ch && (s & 0x3FF) == 0 && std::chrono::steady_clock::now() - c->last_active > RDMA_SPIN_TIME) {
+            if (ibv_req_notify_cq(cq, 0) != 0) {
+                return false;
+            }
+            armed = true;
+            continue;
+        }
+        if ((s & 0xFFFFF) == 0) {
+            if (tcp_peer_closed()) {
+                return false;
+            }
+        }
+    }
+}
+
+/* ---- same file: definition referenced by the target function ---- */
+struct rdma_conn {
+    struct ibv_context * ctx = nullptr;
+    struct ibv_pd * pd  = nullptr;
+    struct ibv_cq * scq = nullptr;   // send completions
+    struct ibv_cq * rcq = nullptr;   // recv completions
+    struct ibv_qp * qp  = nullptr;
+    struct ibv_comp_channel * ch = nullptr; // CQ events, so an idle connection can sleep instead of spinning
+
+/* ---- same file: definition referenced by the target function ---- */
+#  ifdef GGML_RPC_RDMA_APPLE
+    std::unique_ptr<apple_rdma> rdma;
+#  else
+    bool rdma_probe();
+    bool rdma_send(const void * data, size_t size);
+    bool rdma_recv(void * data, size_t size);
+    bool tcp_peer_closed();
+    bool rdma_activate(uint32_t remote_qpn, uint32_t remote_psn, const uint8_t * remote_gid);
+    bool rdma_poll(struct ibv_cq * cq, struct ibv_wc * wc);
+    bool rdma_wait_event();
+
+/* ---- same file: function socket_t::impl::recv_data() (it references the target function) ---- */
+bool socket_t::impl::recv_data(void * data, size_t size) {
+    LOG_DBG3("[%s] transport: %s, size: %s\n", __func__, use_rdma ? "RDMA" : "TCP", rpc_log_format_size(size).c_str());
+#ifdef GGML_RPC_RDMA_APPLE
+    if (use_rdma) {
+        return rdma->recv(data, size);
+    }
+#elif defined(GGML_RPC_RDMA)
+    if (use_rdma) {
+        return rdma_recv(data, size);
+    }
+#endif
+    size_t bytes_recv = 0;
+    while (bytes_recv < size) {
+        size_t size_to_recv = std::min(size - bytes_recv, MAX_CHUNK_SIZE);
+        ssize_t n = recv(fd, (char *)data + bytes_recv, size_to_recv, 0);
+        if (n < 0) {
+            LOG_ERROR("recv failed (bytes_recv=%zu, size_to_recv=%zu)\n",
+                           bytes_recv, size_to_recv);
+            return false;
+        }
+        if (n == 0) {
+            LOG_WARN("recv returned 0 (peer closed?)\n");
+            return false;
+        }
+        bytes_recv += (size_t)n;
+    }
+    return true;
+}
+
+===== END OF CONTEXT FOR F2736 =====
+
+===== FUNCTION F1946 =====
+    1| switch_status_t rtmp_rtmp2rtpH264(rtmp2rtp_helper_t  *read_helper, uint8_t* data, uint32_t len)
+    2| {
+    3| 	switch_status_t status = SWITCH_STATUS_SUCCESS;
+    4| 	uint8_t *end = data + len;
+    5| 
+    6| 	if (data[0] == 0x17 && data[1] == 0) {
+    7| 		switch_byte_t *pdata = data + 2;
+    8| 		int cfgVer;
+    9| 
+   10| 		if (len < 11) {
+   11| 			switch_log_printf(SWITCH_CHANNEL_LOG, SWITCH_LOG_ERROR, "corrupted data\n");
+   12| 
+   13| 			return SWITCH_STATUS_FALSE;
+   14| 		}
+   15| 
+   16| 		cfgVer = pdata[3];
+   17| 		if (cfgVer == 1) {
+   18| 			int i = 0;
+   19| 			int numSPS = 0;
+   20| 			int numPPS = 0;
+   21| 			int lenSize = (pdata[7] & 0x03) + 1;
+   22| 			int lenSPS;
+   23| 			int lenPPS;
+   24| 			//sps
+   25| 			numSPS = pdata[8] & 0x1f;
+   26| 			pdata += 9;
+   27| 			for (i = 0; i < numSPS; i++) {
+   28| 				if (end - pdata < 2) {
+   29| 					switch_log_printf(SWITCH_CHANNEL_LOG, SWITCH_LOG_ERROR, "corrupted data\n");
+   30| 
+   31| 					return SWITCH_STATUS_FALSE;
+   32| 				}
+   33| 
+   34| 				lenSPS = ntohs(*(uint16_t *)pdata);
+   35| 				pdata += 2;
+   36| 
+   37| 				if (lenSPS > end - pdata) {
+   38| 					switch_log_printf(SWITCH_CHANNEL_LOG, SWITCH_LOG_ERROR, "corrupted data\n");
+   39| 					return SWITCH_STATUS_FALSE;
+   40| 				}
+   41| 
+   42| 				if (read_helper->sps == NULL) {
+   43| 					read_helper->sps = amf0_string_new(pdata, lenSPS);
+   44| 				}
+   45| 				pdata += lenSPS;
+   46| 			}
+   47| 			//pps
+   48| 			if (end - pdata < 1) {
+   49| 				switch_log_printf(SWITCH_CHANNEL_LOG, SWITCH_LOG_ERROR, "corrupted data\n");
+   50| 
+   51| 				return SWITCH_STATUS_FALSE;
+   52| 			}
+   53| 
+   54| 			numPPS = pdata[0];
+   55| 			pdata += 1;
+   56| 			for (i = 0; i < numPPS; i++) {
+   57| 				if (end - pdata < 2) {
+   58| 					switch_log_printf(SWITCH_CHANNEL_LOG, SWITCH_LOG_ERROR, "corrupted data\n");
+   59| 
+   60| 					return SWITCH_STATUS_FALSE;
+   61| 				}
+   62| 
+   63| 				lenPPS = ntohs(*(uint16_t *)pdata);
+   64| 				pdata += 2;
+   65| 				if (lenPPS > end - pdata) {
+   66| 					switch_log_printf(SWITCH_CHANNEL_LOG, SWITCH_LOG_ERROR, "corrupted data\n");
+   67| 					return SWITCH_STATUS_FALSE;
+   68| 				}
+   69| 
+   70| 				if (read_helper->pps == NULL) {
+   71| 					read_helper->pps = amf0_string_new(pdata, lenPPS);
+   72| 				}
+   73| 				pdata += lenPPS;
+   74| 			}
+   75| 
+   76| 			read_helper->lenSize = lenSize;
+   77| 
+   78| 			// add sps to list
+   79| 			if (read_helper->sps != NULL) {
+   80| 				amf0_data *sps = amf0_string_new(
+   81| 					amf0_string_get_uint8_ts(read_helper->sps),
+   82| 					amf0_string_get_size(read_helper->sps));
+   83| 
+   84| 				amf0_array_push(read_helper->nal_list, sps);
+   85| 
+   86| 			}
+   87| 			// add pps to list
+   88| 			if (read_helper->pps != NULL) {
+   89| 				amf0_data *pps = amf0_string_new(
+   90| 				amf0_string_get_uint8_ts(read_helper->pps),
+   91| 				amf0_string_get_size(read_helper->pps));
+   92| 				amf0_array_push(read_helper->nal_list, pps);
+   93| 			}
+   94| 
+   95| 		} else {
+   96| 			switch_log_printf(SWITCH_CHANNEL_LOG, SWITCH_LOG_ERROR,"Unsuported cfgVer=%d" , cfgVer);
+   97| 		}
+   98| 	} else if ((data[0] == 0x17 || data[0] == 0x27) && data[1] == 1) {
+   99| 		if (read_helper->sps && read_helper->pps) {
+  100| 			switch_byte_t * pdata = data + 5;
+  101| 			uint32_t  pdata_len;
+  102| 			uint32_t  lenSize = read_helper->lenSize;
+  103| 			switch_byte_t  *nal_buf = NULL;
+  104| 			uint32_t        nal_len = 0;
+  105| 
+  106| 			if (len < 5) {
+  107| 				switch_log_printf(SWITCH_CHANNEL_LOG, SWITCH_LOG_ERROR, "corrupted data\n");
+  108| 
+  109| 				return SWITCH_STATUS_FALSE;
+  110| 			}
+  111| 
+  112| 			pdata_len = len - 5;
+  113| 
+  114| 			while (pdata_len > lenSize) {
+  115| 				uint32_t nalSize = 0;
+  116| 				switch (lenSize) {
+  117| 				case 1:
+  118| 					nalSize = pdata[lenSize - 1] & 0xff;
+  119| 					break;
+  120| 				case 2:
+  121| 					nalSize = ((pdata[lenSize - 2] & 0xff) << 8) | (pdata[lenSize - 1] & 0xff);
+  122| 					break;
+  123| 				case 4:
+  124| 					nalSize = (pdata[lenSize - 4] & 0xff) << 24 |
+  125| 						(pdata[lenSize - 3] & 0xff) << 16 |
+  126| 						(pdata[lenSize - 2] & 0xff) << 8  |
+  127| 						(pdata[lenSize - 1] & 0xff);
+  128| 					break;
+  129| 				default:
+  130| 					switch_log_printf(SWITCH_CHANNEL_LOG, SWITCH_LOG_ERROR, "Invalid length size: %d" , lenSize);
+  131| 					return SWITCH_STATUS_FALSE;
+  132| 				}
+  133| 
+  134| 				/* reject a NAL that claims more bytes than remain after its length prefix */
+  135| 				if (nalSize > pdata_len - lenSize) {
+  136| 					switch_log_printf(SWITCH_CHANNEL_LOG, SWITCH_LOG_ERROR, "corrupted data\n");
+  137| 
+  138| 					return SWITCH_STATUS_FALSE;
+  139| 				}
+  140| 
+  141| 				nal_buf = pdata + lenSize;
+  142| 				nal_len = nalSize;
+  143| 
+  144| 				//next nal
+  145| 				pdata = pdata + lenSize + nalSize;
+  146| 				pdata_len -= (lenSize + nalSize);
+  147| 			}
+  148| 
+  149| 			if ((nal_len > 0 && nal_len < len) && nal_buf != NULL) {
+  150| 
+  151| 				switch_byte_t * remaining = nal_buf;
+  152| 				int32_t  remaining_len = nal_len;
+  153| 				int nalType = remaining[0] & 0x1f;
+  154| 				int nri = remaining[0] & 0x60;
+  155| 
+  156| 				if (nalType == 5 || nalType == 1) {
+  157| 					if (remaining_len < MAX_RTP_PAYLOAD_SIZE) {
+  158| 						amf0_array_push(read_helper->nal_list,  amf0_string_new(remaining, remaining_len));
+  159| 					} else {
+  160| 						switch_byte_t start = (uint8_t) 0x80;
+  161| 						remaining += 1;
+  162| 						remaining_len -= 1;
+  163| 
+  164| 						while (remaining_len > 0) {
+  165| 							int32_t payload_len = (MAX_RTP_PAYLOAD_SIZE - 2) < remaining_len ? (MAX_RTP_PAYLOAD_SIZE - 2) : remaining_len;
+  166| 
+  167| 							switch_byte_t payload[MAX_RTP_PAYLOAD_SIZE];
+  168| 							switch_byte_t end;
+  169| 
+  170| 							memcpy(payload + 2, remaining, payload_len);
+  171| 							remaining_len -= payload_len;
+  172| 							remaining += payload_len;
+  173| 
+  174| 							end = (switch_byte_t) ((remaining_len > 0) ? 0 : 0x40);
+  175| 							payload[0] = nri | 28; // FU-A
+  176| 							payload[1] = start | end | nalType;
+  177| 
+  178| 							amf0_array_push(read_helper->nal_list, amf0_string_new(payload, payload_len + 2));
+  179| 
+  180| 							start = 0;
+  181| 						}
+  182| 					}
+  183| 				}
+  184| 
+  185| 			}
+  186| 		}
+  187| 	} else {
+  188| 		switch_log_printf(SWITCH_CHANNEL_LOG, SWITCH_LOG_ERROR, "Missing rtmp data\n");
+  189| 	}
+  190| 
+  191| 	return status;
+  192| }
+===== END OF F1946 =====
+===== CONTEXT FOR F1946 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function pcx_decode_frame() (it references the target function) ---- */
+static int pcx_decode_frame(AVCodecContext *avctx, AVFrame *p,
+                            int *got_frame, AVPacket *avpkt)
+{
+    GetByteContext gb;
+    int compressed, xmin, ymin, xmax, ymax;
+    int ret;
+    unsigned int w, h, bits_per_pixel, bytes_per_line, nplanes, y, x,
+                 bytes_per_scanline;
+    uint8_t *ptr, *scanline;
+    ptrdiff_t stride;
+
+    if (avpkt->size < PCX_HEADER_SIZE) {
+        av_log(avctx, AV_LOG_ERROR, "Packet too small\n");
+        return AVERROR_INVALIDDATA;
+    }
+
+    bytestream2_init(&gb, avpkt->data, avpkt->size);
+
+    if (bytestream2_get_byteu(&gb) != 0x0a || bytestream2_get_byteu(&gb) > 5) {
+        av_log(avctx, AV_LOG_ERROR, "this is not PCX encoded data\n");
+        return AVERROR_INVALIDDATA;
+    }
+
+    compressed                     = bytestream2_get_byteu(&gb);
+    bits_per_pixel                 = bytestream2_get_byteu(&gb);
+    xmin                           = bytestream2_get_le16u(&gb);
+    ymin                           = bytestream2_get_le16u(&gb);
+    xmax                           = bytestream2_get_le16u(&gb);
+    ymax                           = bytestream2_get_le16u(&gb);
+    avctx->sample_aspect_ratio.num = bytestream2_get_le16u(&gb);
+    avctx->sample_aspect_ratio.den = bytestream2_get_le16u(&gb);
+
+    if (xmax < xmin || ymax < ymin) {
+        av_log(avctx, AV_LOG_ERROR, "invalid image dimensions\n");
+        return AVERROR_INVALIDDATA;
+    }
+
+    w = xmax - xmin + 1;
+    h = ymax - ymin + 1;
+
+    bytestream2_skipu(&gb, 49);
+    nplanes            = bytestream2_get_byteu(&gb);
+    bytes_per_line     = bytestream2_get_le16u(&gb);
+    bytes_per_scanline = nplanes * bytes_per_line;
+
+    if (bytes_per_scanline < (w * bits_per_pixel * nplanes + 7) / 8 ||
+        (!compressed && bytes_per_scanline > bytestream2_get_bytes_left(&gb) / h)) {
+        av_log(avctx, AV_LOG_ERROR, "PCX data is corrupted\n");
+        return AVERROR_INVALIDDATA;
+    }
+
+    switch ((nplanes << 8) + bits_per_pixel) {
+    case 0x0308:
+        avctx->pix_fmt = AV_PIX_FMT_RGB24;
+        break;
+    case 0x0108:
+    case 0x0104:
+    case 0x0102:
+    case 0x0101:
+    case 0x0401:
+	/* ... rest of this item omitted for length ... */
+
+===== END OF CONTEXT FOR F1946 =====
+
+===== FUNCTION F2594 =====
+    1| int
+    2| dwarf_debug_addr_table(Dwarf_Debug dbg,
+    3|     Dwarf_Unsigned    dw_section_offset,
+    4|     Dwarf_Debug_Addr_Table *dw_table_header,
+    5|     Dwarf_Unsigned   *dw_length,
+    6|     Dwarf_Half       *dw_version,
+    7|     Dwarf_Small      *dw_address_size,
+    8|     Dwarf_Unsigned   *dw_at_addr_base,
+    9|     Dwarf_Unsigned   *dw_entry_count,
+   10|     Dwarf_Unsigned   *dw_next_table_offset,
+   11|     Dwarf_Error      *error)
+   12| {
+   13|     int res = 0;
+   14|     struct Dwarf_Debug_Addr_Table_s tab;
+   15|     Dwarf_Unsigned section_size = 0;
+   16|     Dwarf_Small   *end_data = 0;
+   17|     Dwarf_Small   *data = 0;
+   18|     Dwarf_Small   *section_start = 0;
+   19|     Dwarf_Unsigned arealen = 0;
+   20|     Dwarf_Unsigned tablelen = 0;
+   21|     int            offset_size = 0;
+   22|     int            exten_size = 0;
+   23|     Dwarf_Small    address_size = 0;
+   24|     Dwarf_Small    segment_selector_size = 0;
+   25|     Dwarf_Half     version = 0;
+   26|     Dwarf_Unsigned curlocaloffset = 0;
+   27|     Dwarf_Unsigned offset_one_past_end = 0;
+   28|     /* we will instantiate this below */
+   29|     Dwarf_Debug_Addr_Table newad = 0;
+   30| 
+   31|     CHECK_DBG(dbg,error,"dwarf_debug_addr_table()");
+   32|     res = _dwarf_load_section(dbg, &dbg->de_debug_addr,error);
+   33|     if (res == DW_DLV_NO_ENTRY) {
+   34|         return res;
+   35|     }
+   36|     if (res == DW_DLV_ERROR) {
+   37|         if (error) {
+   38|             Dwarf_Error e = *error;
+   39| 
+   40|             /* Lets append info to the error string! */
+   41|             if (e->er_static_alloc != DE_STATIC) {
+   42|                 dwarfstring *em = (dwarfstring*)(e->er_msg);
+   43|                 dwarfstring_append(em, "Unable to open "
+   44|                     ".debug_addr section, serious error");
+   45|             }
+   46|         }
+   47|         return DW_DLV_ERROR;
+   48|     }
+   49|     memset(&tab,0,sizeof(tab));
+   50|     tab.da_magic = DW_ADDR_TABLE_MAGIC;
+   51|     section_size = dbg->de_debug_addr.dss_size;
+   52|     section_start = dbg->de_debug_addr.dss_data;
+   53|     end_data   = section_start + section_size;
+   54|     tab.da_section_size = section_size;
+   55|     if (dw_section_offset >= section_size) {
+   56|         return DW_DLV_NO_ENTRY;
+   57|     }
+   58|     if (dbg->de_debug_addr_version == DW_CU_VERSION4) {
+   59|         /*  Create a table from what we know. */
+   60|         address_size = (Dwarf_Small)dbg->de_debug_addr_address_size;
+   61|         offset_size = dbg->de_debug_addr_offset_size;
+   62|         tab.da_address_size = address_size;
+   63|         tab.da_length_size = (Dwarf_Small)offset_size;
+   64|         tab.da_length = section_size;
+   65|         tab.da_version = dbg->de_debug_addr_version;
+   66|         end_data = section_start + section_size;
+   67|         tab.da_end_table = end_data;
+   68|         /*  Must be zero. */
+   69|         if (dw_section_offset) {
+   70|             _dwarf_error_string(dbg,error,DW_DLE_DEBUG_ADDR_ERROR,
+   71|                 "DW_DLE_DEBUG_ADDR_ERROR: DWARF4 extension "
+   72|                 ".debug_addr has non-zero offset. Impossible");
+   73|             return DW_DLV_ERROR;
+   74|         }
+   75|         tab.da_table_section_offset = dw_section_offset;
+   76|         tab.da_data_entries = section_start;
+   77|         tab.da_entry_count= section_size/tab.da_address_size;
+   78|         /*  One past end of this Debug Addr Table */
+   79|         tab.da_end_table = end_data;
+   80|         if (tab.da_address_size != 4 && tab.da_address_size != 8 &&
+   81|             tab.da_address_size != 2) {
+   82|             dwarfstring m;
+   83|             dwarfstring_constructor(&m);
+   84|             dwarfstring_append_printf_u(&m,
+   85|                 " DW_DLE_ADDRESS_SIZE_ERROR: The "
+   86|                 " .debug_addr DWARF4 address size "
+   87|                 "of %u is not supported.",address_size);
+   88|             _dwarf_error_string(dbg,error,DW_DLE_ADDRESS_SIZE_ERROR,
+   89|                 dwarfstring_string(&m));
+   90|             dwarfstring_destructor(&m);
+   91|             return DW_DLV_ERROR;
+   92|         }
+   93|         offset_one_past_end = section_size;
+   94|         tab.da_dbg = dbg;
+   95|     } else {
+   96|         /* all other cases, assume DWARF5 table. */
+   97|         curlocaloffset = 0;
+   98|         data = section_start + dw_section_offset;
+   99|         READ_AREA_LENGTH_CK(dbg,arealen,Dwarf_Unsigned,
+  100|             data,offset_size,exten_size,
+  101|             error,
+  102|             section_size,end_data);
+  103|         if (arealen > section_size ||
+  104|             (arealen + offset_size +exten_size) > section_size) {
+  105|             dwarfstring m;
+  106|             dwarfstring_constructor(&m);
+  107|             dwarfstring_append_printf_u(&m,
+  108|                 "DW_DLE_SECTION_SIZE_ERROR: A .debug_addr "
+  109|                 "area size of 0x%x ",arealen);
+  110|             dwarfstring_append_printf_u(&m,
+  111|                 "at offset 0x%x ",dw_section_offset);
+  112|             dwarfstring_append_printf_u(&m,
+  113|                 "is larger than the entire section size of "
+  114|                 "0x%x. Corrupt DWARF.",section_size);
+  115|             _dwarf_error_string(dbg,error,
+  116|                 DW_DLE_SECTION_SIZE_ERROR,
+  117|                 dwarfstring_string(&m));
+  118|             dwarfstring_destructor(&m);
+  119|             return DW_DLV_ERROR;
+  120|         }
+  121|         tab.da_dbg = dbg;
+  122|         tablelen = 0;
+  123|         if (arealen <= 4) {
+  124|             _dwarf_error_string(dbg,error,
+  125|                 DW_DLE_SECTION_SIZE_ERROR,
+  126|                 "DW_DLE_SECTION_SIZE_ERROR: "
+  127|                 "The end of a .debug_addr header record is missing, "
+  128|                 "corrupt DWARF");
+  129|             return DW_DLV_ERROR;
+  130|         }
+  131|         tablelen = arealen - 4; /* 4: the rest of the header */
+  132|         tab.da_length = tablelen;
+  133|         curlocaloffset = offset_size + exten_size;
+  134|         offset_one_past_end = dw_section_offset
+  135|             + curlocaloffset + 4 /*rest of header */
+  136|             + tablelen;
+  137|         end_data = section_start + offset_one_past_end;
+  138|         tab.da_end_table = end_data;
+  139|         READ_UNALIGNED_CK(dbg,version,Dwarf_Half,data,
+  140|             SIZEOFT16,error,end_data);
+  141|         if (version != DW_CU_VERSION5) {
+  142|             dwarfstring m;
+  143|             dwarfstring_constructor(&m);
+  144|             dwarfstring_append_printf_u(&m,
+  145|                 "DW_DLE_VERSION_STAMP_ERROR: "
+  146|                 "The .debug_addr version should be 5 "
+  147|                 "but we find %u instead.",version);
+  148|             _dwarf_error_string(dbg,error,
+  149|                 DW_DLE_VERSION_STAMP_ERROR,
+  150|                 dwarfstring_string(&m));
+  151|             dwarfstring_destructor(&m);
+  152|             return DW_DLV_ERROR;
+  153|         }
+  154|         tab.da_version = version;
+  155|         data += SIZEOFT16;
+  156|         curlocaloffset += SIZEOFT16;
+  157|         READ_UNALIGNED_CK(dbg,address_size,Dwarf_Small,data,
+  158|             1,error,end_data);
+  159|         if (address_size != 4 && address_size != 8 &&
+  160|             address_size != 2) {
+  161|             dwarfstring m;
+  162|             dwarfstring_constructor(&m);
+  163|             dwarfstring_append_printf_u(&m,
+  164|                 " DW_DLE_ADDRESS_SIZE_ERROR: The "
+  165|                 " .debug_addr address size "
+  166|                 "of %u is not supported.",address_size);
+  167|             _dwarf_error_string(dbg,error,DW_DLE_ADDRESS_SIZE_ERROR,
+  168|                 dwarfstring_string(&m));
+  169|             dwarfstring_destructor(&m);
+  170|             return DW_DLV_ERROR;
+  171|         }
+  172|         tab.da_address_size = address_size;
+  173|         data++;
+  174|         curlocaloffset++;
+  175| 
+  176|         READ_UNALIGNED_CK(dbg,segment_selector_size,Dwarf_Small,data,
+  177|             1,error,end_data);
+  178|         if (segment_selector_size != 0) {
+  179|             dwarfstring m;
+  180|             dwarfstring_constructor(&m);
+  181|             dwarfstring_append(&m,
+  182|                 " DW_DLE_DEBUG_ADDR_ERROR: The "
+  183|                 " .debug_addr segment selector size "
+  184|                 "of non-zero is not supported.");
+  185|             _dwarf_error_string(dbg,error,DW_DLE_DEBUG_ADDR_ERROR,
+  186|                 dwarfstring_string(&m));
+  187|             dwarfstring_destructor(&m);
+  188|             return DW_DLV_ERROR;
+  189|         }
+  190|         /*  We do not record segment selector size,
+  191|             as it is not supported. */
+  192|         curlocaloffset++;
+  193|         data++;
+  194|         tab.da_data_entries = data;
+  195|     }
+  196|     /*  Now we are at the beginning of the actual table */
+  197|     {
+  198|         Dwarf_Unsigned entry_count = 0;
+  199|         /*  Two byte version and two byte flags preceed the
+  200|             actual table */
+  201|         Dwarf_Unsigned table_len_bytes = tab.da_length;
+  202| 
+  203|         if (table_len_bytes%(Dwarf_Unsigned)address_size) {
+  204|             dwarfstring m;
+  205|             dwarfstring_constructor(&m);
+  206|             dwarfstring_append_printf_u(&m,
+  207|                 " DW_DLE_DEBUG_ADDR_ERROR: The "
+  208|                 " .debug_addr address array "
+  209|                 "length of %u not a multiple of "
+  210|                 "address_size.",table_len_bytes);
+  211|             _dwarf_error_string(dbg,error,
+  212|                 DW_DLE_DEBUG_ADDR_ERROR,
+  213|                 dwarfstring_string(&m));
+  214|             dwarfstring_destructor(&m);
+  215|             return DW_DLV_ERROR;
+  216|         }
+  217|         entry_count = table_len_bytes/address_size;
+  218|         tab.da_entry_count = entry_count;
+  219|     }
+  220|     tab.da_table_section_offset = dw_section_offset;
+  221|     tab.da_addr_base =  dw_section_offset + curlocaloffset;
+  222|     /*  Do alloc as late as possible to avoid
+  223|         any concern about missing a dealloc in
+  224|         case of error. */
+  225|     newad = (Dwarf_Debug_Addr_Table)
+  226|         _dwarf_get_alloc(dbg,DW_DLA_DEBUG_ADDR,1);
+  227|     if (!newad) {
+  228|         _dwarf_error_string(dbg, error,
+  229|             DW_DLE_ALLOC_FAIL,
+  230|             "DW_DLE_ALLOC_FAIL: "
+  231|             "allocating a Dwarf_Debug_Addr_Table "
+  232|             "record.");
+  233|         return DW_DLV_ERROR;
+  234|     }
+  235|     /*  Copy structure itself */
+  236|     *newad = tab;
+  237|     *dw_table_header = newad;
+  238|     if (dw_length) {
+  239|         *dw_length =  newad->da_length;
+  240|     }
+  241|     if (dw_version) {
+  242|         *dw_version = newad->da_version;
+  243|     }
+  244|     if (dw_address_size) {
+  245|         *dw_address_size = newad->da_address_size;
+  246|     }
+  247|     if (dw_at_addr_base) {
+  248|         *dw_at_addr_base = newad->da_addr_base;
+  249|     }
+  250|     if (dw_entry_count) {
+  251|         *dw_entry_count = newad->da_entry_count;
+  252|     }
+  253|     if (dw_next_table_offset) {
+  254|         *dw_next_table_offset = offset_one_past_end;
+  255|     }
+  256|     return DW_DLV_OK;
+  257| }
+===== END OF F2594 =====
+===== CONTEXT FOR F2594 (other code from the same source file; reference only, no verdict on it) =====
+/* no related code was found in the same file */
+===== END OF CONTEXT FOR F2594 =====
+
+===== FUNCTION F1037 =====
+   1| void
+   2| ipmgmt_handler(void *cookie, char *argp, size_t argsz, door_desc_t *dp,
+   3|     uint_t n_desc)
+   4| {
+   5| 	ipmgmt_door_info_t	*infop = NULL;
+   6| 	ipmgmt_retval_t		retval;
+   7| 	int			i;
+   8| 	uint_t			err;
+   9| 	ucred_t			*cred = NULL;
+  10| 
+  11| 	for (i = 0; i_ipmgmt_door_info_tbl[i].idi_cmd != 0; i++) {
+  12| 		if (i_ipmgmt_door_info_tbl[i].idi_cmd ==
+  13| 		    ((ipmgmt_arg_t *)(void *)argp)->ia_cmd) {
+  14| 			infop = &i_ipmgmt_door_info_tbl[i];
+  15| 			break;
+  16| 		}
+  17| 	}
+  18| 
+  19| 	if (infop == NULL) {
+  20| 		ipmgmt_log(LOG_ERR, "Invalid door command specified");
+  21| 		err = EINVAL;
+  22| 		goto fail;
+  23| 	}
+  24| 
+  25| 	/*
+  26| 	 * if not root, check for solaris.network.interface.config authorization
+  27| 	 */
+  28| 	if (infop->idi_set) {
+  29| 		uid_t		uid;
+  30| 		struct passwd	pwd;
+  31| 		char		buf[1024];
+  32| 
+  33| 		if (door_ucred(&cred) != 0) {
+  34| 			err = errno;
+  35| 			ipmgmt_log(LOG_ERR, "Could not get user credentials.");
+  36| 			goto fail;
+  37| 		}
+  38| 		uid = ucred_getruid(cred);
+  39| 		if ((int)uid < 0) {
+  40| 			err = errno;
+  41| 			ipmgmt_log(LOG_ERR, "Could not get user id.");
+  42| 			goto fail;
+  43| 		}
+  44| 
+  45| 		/*
+  46| 		 * Branded zones may have different auth, but root always
+  47| 		 * allowed.
+  48| 		 */
+  49| 		if (uid != 0) {
+  50| 			if (getpwuid_r(uid, &pwd, buf, sizeof (buf)) == NULL) {
+  51| 				err = errno;
+  52| 				ipmgmt_log(LOG_ERR,
+  53| 				    "Could not get password entry.");
+  54| 				goto fail;
+  55| 			}
+  56| 			if (chkauthattr(NETWORK_INTERFACE_CONFIG_AUTH,
+  57| 			    pwd.pw_name) != 1) {
+  58| 				err = EPERM;
+  59| 				ipmgmt_log(LOG_ERR,
+  60| 				    "Not authorized for operation.");
+  61| 				goto fail;
+  62| 			}
+  63| 		}
+  64| 		ucred_free(cred);
+  65| 	}
+  66| 
+  67| 	/* individual handlers take care of calling door_return */
+  68| 	infop->idi_handler((void *)argp);
+  69| 	return;
+  70| fail:
+  71| 	ucred_free(cred);
+  72| 	retval.ir_err = err;
+  73| 	(void) door_return((char *)&retval, sizeof (retval), NULL, 0);
+  74| }
+===== END OF F1037 =====
+===== CONTEXT FOR F1037 (other code from the same source file; reference only, no verdict on it) =====
+/* no related code was found in the same file */
+===== END OF CONTEXT FOR F1037 =====
+
+===== FUNCTION F2635 =====
+   1| static int FetchXLaw(WAV_TrackData *tdata, Uint8 *buffer, int buflen, const float *lut)
+   2| {
+   3|     int length = buflen;
+   4|     length = (int) SDL_ReadIO(tdata->io, buffer, (size_t)(length / 4));
+   5|     if (length % tdata->adata->framesize != 0) {
+   6|         length -= length % tdata->adata->framesize;
+   7|     }
+   8|     float *out = (float *) &buffer[(length - 1) * 4];
+   9|     for (int i = length - 1; i >= 0; i--) {
+  10|         out[i] = lut[buffer[i]];
+  11|     }
+  12|     return length * 4;
+  13| }
+===== END OF F2635 =====
+===== CONTEXT FOR F2635 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: definition referenced by the target function ---- */
+/* Size of header before each frame in wal */
+#define WAL_FRAME_HDRSIZE 24
+
+/* ---- same file: definition referenced by the target function ---- */
+/*
+** Return the offset of frame iFrame in the write-ahead log file,
+** assuming a database page size of szPage bytes. The offset returned
+** is to the start of the write-ahead log frame-header.
+*/
+#define walFrameOffset(iFrame, szPage) (                               \
+  WAL_HDRSIZE + ((iFrame)-1)*(i64)((szPage)+WAL_FRAME_HDRSIZE)         \
+)
+
+===== END OF CONTEXT FOR F2635 =====
+
+===== FUNCTION F5594 =====
+   1| char* get_peer_tag(const char* msg)
+   2| {
+   3|     static char   tag[MAX_HEADER_LEN];
+   4|     const char  * to_hdr;
+   5|     const char  * ptr;
+   6|     int           tag_i = 0;
+   7| 
+   8|     /* Find start of header */
+   9|     to_hdr = internal_find_header(msg, "To", "t", true);
+  10|     if (!to_hdr) {
+  11|         WARNING("No valid To: header in reply");
+  12|         return nullptr;
+  13|     }
+  14| 
+  15|     /* Skip past display-name */
+  16|     /* FIXME */
+  17| 
+  18|     /* Skip past LA/RA-quoted addr-spec if any */
+  19|     ptr = internal_hdrchr(to_hdr, '>');
+  20|     if (!ptr) {
+  21|         /* Maybe an addr-spec without quotes */
+  22|         ptr = to_hdr;
+  23|     }
+  24| 
+  25|     /* Find tag in this header */
+  26|     ptr = internal_find_param(ptr, "tag");
+  27|     if (!ptr) {
+  28|         return nullptr;
+  29|     }
+  30| 
+  31|     while (*ptr && *ptr != ' ' && *ptr != ';' && *ptr != '\t' &&
+  32|            *ptr != '\r' && *ptr != '\n') {
+  33|         tag[tag_i++] = *(ptr++);
+  34|     }
+  35|     tag[tag_i] = '\0';
+  36| 
+  37|     return tag;
+  38| }
+===== END OF F5594 =====
+===== CONTEXT FOR F5594 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function rtmp_send_message() (referenced by the target function) ---- */
+switch_status_t rtmp_send_message(rtmp_session_t *rsession, uint8_t amfnumber, uint32_t timestamp, uint8_t type, uint32_t stream_id, const unsigned char *message, switch_size_t len, uint32_t flags)
+{
+	switch_status_t status = SWITCH_STATUS_SUCCESS;
+	int window = rsession->send_ack_window;
+
+	// switch_log_printf(SWITCH_CHANNEL_LOG, SWITCH_LOG_ERROR, "%d send_ack=%d send=%d window=%d wait_ack=%d\n",
+	// 	type, rsession->send_ack, rsession->send, rsession->send_ack_window, rsession->send + 3073 - rsession->send_ack);
+
+	if (type != RTMP_TYPE_VIDEO) {
+		return _rtmp_send_message(rsession, amfnumber, timestamp, type, stream_id, message, len, flags);
+	}
+
+	if (rsession->media_debug & RTMP_MD_VIDEO_WRITE) {
+		switch_log_printf(SWITCH_CHANNEL_LOG, SWITCH_LOG_ERROR, "W V ts:%u data:0x%02x len:%" SWITCH_SIZE_T_FMT "\n", timestamp, *message, len);
+	}
+
+	window = window / 4 * 3;
+	// window = 65000;
+
+	if ((rsession->send_ack + window) < (rsession->send + 3073)) {
+		buffer_video_send(rsession, amfnumber, timestamp, type, stream_id, message, len, flags);
+		switch_log_printf(SWITCH_CHANNEL_LOG, SWITCH_LOG_ERROR, "queued %zu bytes, ts: %d, queue size:%d\n", len, timestamp, switch_queue_size(rsession->video_send_queue));
+		return SWITCH_STATUS_SUCCESS;
+	}
+
+	if (rsession->video_send_queue && switch_queue_size(rsession->video_send_queue)) {
+		if (*message == 0x17) { // key frame
+			switch_log_printf(SWITCH_CHANNEL_LOG, SWITCH_LOG_ERROR, "Got a key frame, flush video queue %d\n", switch_queue_size(rsession->video_send_queue));
+			flush_video_send_queue(rsession, SWITCH_TRUE);
+			return _rtmp_send_message(rsession, amfnumber, timestamp, type, stream_id, message, len, flags);
+		} else {
+			int x = 0;
+			void *pop = NULL;
+
+			buffer_video_send(rsession, amfnumber, timestamp, type, stream_id, message, len, flags);
+			switch_log_printf(SWITCH_CHANNEL_LOG, SWITCH_LOG_ERROR, "queued %zu bytes, ts: %d, queue size:%d\n", len, timestamp, switch_queue_size(rsession->video_send_queue));
+
+			again:
+			switch_mutex_lock(rsession->socket_mutex);
+			switch_queue_trypop(rsession->video_send_queue, &pop);
+			switch_mutex_unlock(rsession->socket_mutex);
+
+			if (pop) {
+				video_send_buffer_t *vbuf = (video_send_buffer_t *)pop;
+
+				amfnumber = vbuf->amfnumber;
+				// timestamp = vbuf->timestamp;
+				type = vbuf->type;
+				stream_id = vbuf->stream_id;
+				len = vbuf->len;
+				flags = vbuf->flags;
+				message = vbuf->message;
+
+				switch_log_printf(SWITCH_CHANNEL_LOG, SWITCH_LOG_ERROR, "pop len: %zu, ts: %d, queue size: %d\n", len, timestamp, switch_queue_size(rsession->video_send_queue));
+
+				status = _rtmp_send_message(rsession, amfnumber, timestamp, type, stream_id, message, len, flags);
+
+				free(vbuf->message);
+				free(vbuf);
+
+				if (status == SWITCH_STATUS_SUCCESS && ((rsession->send_ack + window) >= (rsession->send + 3073) && (++x < 3))) {
+					pop = NULL;
+					goto again;
+				}
+			}
+		}
+	} else {
+		return _rtmp_send_message(rsession, amfnumber, timestamp, type, stream_id, message, len, flags);
+	}
+
+	return status;
+}
+
+/* ---- same file: function rtmp_handle_data() (it references the target function) ---- */
+switch_status_t rtmp_handle_data(rtmp_session_t *rsession)
+{
+	uint8_t buf[RTMP_TCP_READ_BUF];
+	switch_size_t s = RTMP_TCP_READ_BUF;
+
+	if (rsession->state == RS_HANDSHAKE) {
+		s = 1537 - rsession->hspos;
+
+		if (rsession->profile->io->read(rsession, rsession->hsbuf + rsession->hspos, &s) != SWITCH_STATUS_SUCCESS) {
+			switch_log_printf(SWITCH_CHANNEL_UUID_LOG(rsession->uuid), SWITCH_LOG_NOTICE, "Disconnected from flash client\n");
+			return SWITCH_STATUS_FALSE;
+		}
+
+		rsession->hspos += s;
+
+		/* Receive C0 and C1 */
+		if (rsession->hspos < 1537) {
+			/* Not quite there yet */
+			return SWITCH_STATUS_SUCCESS;
+		}
+
+		/* Send reply (S0 + S1) */
+		memset(buf, 0, sizeof(buf));
+		//*buf = '\x03';
+		/* fix handshake for h264 */
+		{
+			handshake_helper_t shake_helper;
+			shake_helper.r_buf = rsession->hsbuf;
+			shake_helper.r_len = 2048;
+			shake_helper.r_pos = 0;
+			shake_helper.w_buf = buf;
+			shake_helper.w_len = sizeof(buf);
+			shake_helper.w_pos = 0;
+			SHandShake0(&shake_helper);
+		}
+
+		s = 1537;
+		rsession->profile->io->write(rsession, (unsigned char*)buf, &s);
+
+		/* Send S2 */
+		s = 1536;
+		//rsession->profile->io->write(rsession, rsession->hsbuf, &s);
+		rsession->profile->io->write(rsession,  (unsigned char*)buf + 1537, &s);
+
+		switch_log_printf(SWITCH_CHANNEL_UUID_LOG(rsession->uuid), SWITCH_LOG_DEBUG, "Sent handshake response\n");
+
+		rsession->state++;
+		rsession->hspos = 0;
+	} else if (rsession->state == RS_HANDSHAKE2) {
+		s = 1536 - rsession->hspos;
+
+		/* Receive C2 */
+		if (rsession->profile->io->read(rsession, rsession->hsbuf + rsession->hspos, &s) != SWITCH_STATUS_SUCCESS) {
+			switch_log_printf(SWITCH_CHANNEL_UUID_LOG(rsession->uuid), SWITCH_LOG_NOTICE, "Disconnected from flash client\n");
+			return SWITCH_STATUS_FALSE;
+		}
+
+		rsession->hspos += s;
+
+		if (rsession->hspos < 1536) {
+	/* ... rest of this item omitted for length ... */
+
+===== END OF CONTEXT FOR F5594 =====
+
+===== FUNCTION F1161 =====
+    1| int __snd_ctl_ascii_elem_id_parse(snd_ctl_elem_id_t *dst, const char *str,
+    2| 				  const char **ret_ptr)
+    3| {
+    4| 	char buf[64];
+    5| 	int c, size;
+    6| 	int err = -EINVAL;
+    7| 	long l;
+    8| 	char *ptr;
+    9| 
+   10| 	while (isspace(*str))
+   11| 		str++;
+   12| 	if (!(*str))
+   13| 		goto out;
+   14| 	snd_ctl_elem_id_set_interface(dst, SND_CTL_ELEM_IFACE_MIXER);	/* default */
+   15| 	while (*str) {
+   16| 		if (!strncasecmp(str, "numid=", 6)) {
+   17| 			str += 6;
+   18| 			ptr = buf;
+   19| 			size = 0;
+   20| 			while (*str && *str != ',') {
+   21| 				if (size < (int)sizeof(buf) - 1) {
+   22| 					*ptr++ = *str;
+   23| 					size++;
+   24| 				}
+   25| 				str++;
+   26| 			}
+   27| 			*ptr = '\0';
+   28| 			if (safe_strtol(buf, &l) < 0)
+   29| 				l = -1;
+   30| 			if (l <= 0 || l >= INT32_MAX) {
+   31| 				snd_error(CONTROL, "Invalid numid %ld (%s)", l, buf);
+   32| 				goto out;
+   33| 			}
+   34| 			snd_ctl_elem_id_set_numid(dst, (int)l);
+   35| 			while (isdigit(*str))
+   36| 				str++;
+   37| 		} else if (!strncasecmp(str, "iface=", 6)) {
+   38| 			str += 6;
+   39| 			if (!strncasecmp(str, "card", 4)) {
+   40| 				snd_ctl_elem_id_set_interface(dst, SND_CTL_ELEM_IFACE_CARD);
+   41| 				str += 4;
+   42| 			} else if (!strncasecmp(str, "mixer", 5)) {
+   43| 				snd_ctl_elem_id_set_interface(dst, SND_CTL_ELEM_IFACE_MIXER);
+   44| 				str += 5;
+   45| 			} else if (!strncasecmp(str, "pcm", 3)) {
+   46| 				snd_ctl_elem_id_set_interface(dst, SND_CTL_ELEM_IFACE_PCM);
+   47| 				str += 3;
+   48| 			} else if (!strncasecmp(str, "rawmidi", 7)) {
+   49| 				snd_ctl_elem_id_set_interface(dst, SND_CTL_ELEM_IFACE_RAWMIDI);
+   50| 				str += 7;
+   51| 			} else if (!strncasecmp(str, "timer", 5)) {
+   52| 				snd_ctl_elem_id_set_interface(dst, SND_CTL_ELEM_IFACE_TIMER);
+   53| 				str += 5;
+   54| 			} else if (!strncasecmp(str, "sequencer", 9)) {
+   55| 				snd_ctl_elem_id_set_interface(dst, SND_CTL_ELEM_IFACE_SEQUENCER);
+   56| 				str += 9;
+   57| 			} else {
+   58| 				goto out;
+   59| 			}
+   60| 		} else if (!strncasecmp(str, "name=", 5)) {
+   61| 			str += 5;
+   62| 			ptr = buf;
+   63| 			size = 0;
+   64| 			if (*str == '\'' || *str == '\"') {
+   65| 				c = *str++;
+   66| 				while (*str && *str != c) {
+   67| 					if (size < (int)sizeof(buf) - 1) {
+   68| 						*ptr++ = *str;
+   69| 						size++;
+   70| 					}
+   71| 					str++;
+   72| 				}
+   73| 				if (*str == c)
+   74| 					str++;
+   75| 			} else {
+   76| 				while (*str && *str != ',') {
+   77| 					if (size < (int)sizeof(buf) - 1) {
+   78| 						*ptr++ = *str;
+   79| 						size++;
+   80| 					}
+   81| 					str++;
+   82| 				}
+   83| 			}
+   84| 			*ptr = '\0';
+   85| 			snd_ctl_elem_id_set_name(dst, buf);
+   86| 		} else if (!strncasecmp(str, "index=", 6)) {
+   87| 			str += 6;
+   88| 			snd_ctl_elem_id_set_index(dst, atoi(str));
+   89| 			while (isdigit(*str))
+   90| 				str++;
+   91| 		} else if (!strncasecmp(str, "device=", 7)) {
+   92| 			str += 7;
+   93| 			snd_ctl_elem_id_set_device(dst, atoi(str));
+   94| 			while (isdigit(*str))
+   95| 				str++;
+   96| 		} else if (!strncasecmp(str, "subdevice=", 10)) {
+   97| 			str += 10;
+   98| 			snd_ctl_elem_id_set_subdevice(dst, atoi(str));
+   99| 			while (isdigit(*str))
+  100| 				str++;
+  101| 		}
+  102| 		if (*str == ',') {
+  103| 			str++;
+  104| 		} else {
+  105| 			/* when ret_ptr is given, allow to terminate gracefully
+  106| 			 * at the next space letter
+  107| 			 */
+  108| 			if (ret_ptr && isspace(*str))
+  109| 				break;
+  110| 			if (*str)
+  111| 				goto out;
+  112| 		}
+  113| 	}
+  114| 	err = 0;
+  115| 
+  116|  out:
+  117| 	if (ret_ptr)
+  118| 		*ret_ptr = str;
+  119| 	return err;
+  120| }
+===== END OF F1161 =====
+===== CONTEXT FOR F1161 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function FetchULaw() (it references the target function) ---- */
+static int FetchULaw(WAV_TrackData *tdata, Uint8 *buffer, int buflen)
+{
+    return FetchXLaw(tdata, buffer, buflen, MIX_ulawToFloat);
+}
+
+/* ---- same file: function FetchALaw() (it references the target function) ---- */
+static int FetchALaw(WAV_TrackData *tdata, Uint8 *buffer, int buflen)
+{
+    return FetchXLaw(tdata, buffer, buflen, MIX_alawToFloat);
+}
+
+===== END OF CONTEXT FOR F1161 =====
+
+===== FUNCTION F9008 =====
+    1| void common_chat_peg_mapper::map(const common_peg_ast_node & node) {
+    2|     // Handle reasoning/content tags
+    3|     bool is_reasoning = node.tag == common_chat_peg_builder::REASONING;
+    4|     bool is_content   = node.tag == common_chat_peg_builder::CONTENT;
+    5| 
+    6|     if (is_reasoning) { // GPT OSS can have more than 1 reasoning block, so concatenate here
+    7|         result.reasoning_content += node.sanitized_text();
+    8|     }
+    9| 
+   10|     if (is_content) {
+   11|         // Concatenate content from multiple content nodes (e.g., when reasoning markers
+   12|         // are preserved before content markers in reasoning_format=NONE mode)
+   13|         result.content += node.sanitized_text();
+   14|     }
+   15| 
+   16|     // Handle tool-related tags (supporting both JSON and tagged formats)
+   17|     bool is_tool_open  = node.tag == common_chat_peg_builder::TOOL_OPEN;
+   18|     bool is_tool_close = node.tag == common_chat_peg_builder::TOOL_CLOSE;
+   19|     bool is_tool_name  = node.tag == common_chat_peg_builder::TOOL_NAME;
+   20|     bool is_tool_id    = node.tag == common_chat_peg_builder::TOOL_ID;
+   21|     bool is_tool_args  = node.tag == common_chat_peg_builder::TOOL_ARGS;
+   22|     bool is_arg_open   = node.tag == common_chat_peg_builder::TOOL_ARG_OPEN;
+   23|     bool is_arg_close  = node.tag == common_chat_peg_builder::TOOL_ARG_CLOSE;
+   24|     bool is_arg_name         = node.tag == common_chat_peg_builder::TOOL_ARG_NAME;
+   25|     bool is_arg_value        = node.tag == common_chat_peg_builder::TOOL_ARG_VALUE;
+   26|     bool is_arg_string_value = node.tag == common_chat_peg_builder::TOOL_ARG_STRING_VALUE;
+   27| 
+   28|     if (is_tool_open) {
+   29|         pending_tool_call     = common_chat_tool_call();
+   30|         current_tool          = &pending_tool_call.value();
+   31|         arg_count             = 0;
+   32|         args_buffer.clear();
+   33|         closing_quote_pending = false;
+   34|     }
+   35| 
+   36|     if (is_tool_id && current_tool) {
+   37|         auto text = trim_trailing_space(node.text);
+   38|         if (text.size() >= 2 && text.front() == '"' && text.back() == '"') {
+   39|             text = text.substr(1, text.size() - 2);
+   40|         }
+   41|         current_tool->id = std::string(text);
+   42|     }
+   43| 
+   44|     if (is_tool_name && current_tool) {
+   45|         current_tool->name = std::string(trim_trailing_space(node.text));
+   46|         // Now that we have the name, populate the arguments from the buffer
+   47|         if (!args_buffer.empty()) {
+   48|             current_tool->arguments = args_buffer;
+   49|             args_buffer.clear();
+   50|         } else if (current_tool->arguments.empty()) {
+   51|             current_tool->arguments = "{";
+   52|         }
+   53|         // Add the tool call to results so streaming can see it
+   54|         if (pending_tool_call.has_value()) {
+   55|             result.tool_calls.push_back(pending_tool_call.value());
+   56|             pending_tool_call.reset();
+   57|             current_tool = &result.tool_calls.back();
+   58|         }
+   59|     }
+   60| 
+   61|     if (is_tool_args && current_tool) {
+   62|         // For JSON format: arguments come as a complete JSON object
+   63|         // For tagged format: built up from individual arg_name/arg_value nodes
+   64|         auto text = trim_trailing_space(node.text);
+   65|         if (!text.empty() && text.front() == '{') {
+   66|             args_target() = std::string(text);
+   67|         }
+   68|     }
+   69| 
+   70|     if (is_arg_open) {
+   71|         closing_quote_pending = false;
+   72|     }
+   73| 
+   74|     if (is_arg_name && current_tool) {
+   75|         std::string arg_entry;
+   76|         if (arg_count > 0) {
+   77|             arg_entry = ",";
+   78|         }
+   79|         arg_entry += ordered_json(trim(node.text)).dump() + ":";
+   80|         ++arg_count;
+   81| 
+   82|         auto & target = args_target();
+   83|         if (target.empty()) {
+   84|             target = "{";
+   85|         }
+   86|         target += arg_entry;
+   87|     }
+   88| 
+   89|     if ((is_arg_value || is_arg_string_value) && current_tool) {
+   90|         std::string value_content = std::string(node.text);
+   91| 
+   92|         std::string value_to_add;
+   93|         if (value_content.empty() && is_arg_string_value) {
+   94|             // Empty string value - arg_close will add the closing quote
+   95|             value_to_add          = "\"";
+   96|             closing_quote_pending = true;
+   97|         } else if (!value_content.empty() && is_arg_string_value) {
+   98|             // Schema declares this as string type - always treat as literal string value
+   99|             if (!closing_quote_pending) {
+  100|                 value_to_add          = "\"";
+  101|                 closing_quote_pending = true;
+  102|             }
+  103|             value_to_add += escape_json_string_inner(value_content);
+  104|         } else if (!value_content.empty()) {
+  105|             // Pythonic scalars/containers -> JSON.
+  106|             value_to_add += normalize_container_value(value_content);
+  107|         }
+  108| 
+  109|         args_target() += value_to_add;
+  110|     }
+  111| 
+  112|     if (is_arg_close && current_tool) {
+  113|         if (closing_quote_pending) {
+  114|             args_target() += "\"";
+  115|             closing_quote_pending = false;
+  116|         }
+  117|     }
+  118| 
+  119|     if (is_tool_close && current_tool) {
+  120|         // Flush buffer to arguments if tool name was never seen
+  121|         if (current_tool->name.empty() && !args_buffer.empty()) {
+  122|             current_tool->arguments = args_buffer;
+  123|             args_buffer.clear();
+  124|         }
+  125|         // Close any pending string quote
+  126|         if (closing_quote_pending) {
+  127|             current_tool->arguments += "\"";
+  128|             closing_quote_pending = false;
+  129|         }
+  130|         // Close any unclosed braces (accounts for nested objects)
+  131|         for (int d = json_brace_depth(current_tool->arguments); d > 0; d--) {
+  132|             current_tool->arguments += "}";
+  133|         }
+  134|         // Add tool call to results if named; otherwise discard
+  135|         if (pending_tool_call.has_value()) {
+  136|             if (!current_tool->name.empty()) {
+  137|                 result.tool_calls.push_back(pending_tool_call.value());
+  138|             }
+  139|             pending_tool_call.reset();
+  140|             current_tool = nullptr;
+  141|         }
+  142|     }
+  143| }
+===== END OF F9008 =====
+===== CONTEXT FOR F9008 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function do_read() (referenced by the target function) ---- */
+static inline int do_read(serviced_peer_t *sp, char *dst, int n)
+{
+#if OPENSSL_VERSION_NUMBER >= 0x10100000L
+	int cnt, ssl_err;
+	char *err_str;
+
+	if(sp->tls_conn) {
+		cdp_openssl_clear_errors();
+		cnt = SSL_read(sp->tls_conn, dst, n);
+		if(unlikely(cnt < 0)) {
+			ssl_err = SSL_get_error(sp->tls_conn, cnt);
+			err_str = ERR_error_string(ssl_err, NULL);
+			LM_ERR("TLS read error %s\n", err_str);
+		}
+	} else {
+		cnt = recv(sp->tcp_socket, dst, n, 0);
+	}
+#else
+	int cnt;
+
+	cnt = recv(sp->tcp_socket, dst, n, 0);
+#endif
+	return cnt;
+}
+
+/* ---- same file: function receive_message() (referenced by the target function) ---- */
+void receive_message(AAAMessage *msg, serviced_peer_t *sp)
+{
+	AAA_AVP *avp1, *avp2;
+	LM_DBG("[%.*s] Recv msg %d\n", sp->p ? sp->p->fqdn.len : 0,
+			sp->p ? sp->p->fqdn.s : 0, msg->commandCode);
+
+	if(!sp->p) {
+		switch(msg->commandCode) {
+			case Code_CE:
+				if(is_req(msg)) {
+					avp1 = AAAFindMatchingAVP(
+							msg, msg->avpList.head, AVP_Origin_Host, 0, 0);
+					avp2 = AAAFindMatchingAVP(
+							msg, msg->avpList.head, AVP_Origin_Realm, 0, 0);
+					if(avp1 && avp2) {
+						sp->p = get_peer_from_fqdn(avp1->data, avp2->data);
+					}
+					if(!sp->p) {
+						LM_ERR("Received CER from unknown peer "
+							   "(accept unknown=%d) -ignored\n",
+								config->accept_unknown_peers);
+						AAAFreeMessage(&msg);
+					} else {
+						LM_DBG("[%.*s] This receiver has no peer associated\n",
+								sp->p ? sp->p->fqdn.len : 0,
+								sp->p ? sp->p->fqdn.s : 0);
+						//set_peer_pipe();
+						make_send_pipe(sp);
+						sm_process(sp->p, R_Conn_CER, msg, 0, sp->tcp_socket);
+					}
+				} else {
+					LM_ERR("Received CEA from an unknown peer -ignored\n");
+					AAAFreeMessage(&msg);
+				}
+				break;
+			default:
+				LM_ERR("Received non-CE from an unknown peer -ignored\n");
+				AAAFreeMessage(&msg);
+		}
+	} else {
+		touch_peer(sp->p);
+		switch(sp->p->state) {
+			case Wait_I_CEA:
+				if(msg->commandCode != Code_CE || is_req(msg)) {
+					sm_process(sp->p, I_Rcv_Non_CEA, msg, 0, sp->tcp_socket);
+				} else
+					sm_process(sp->p, I_Rcv_CEA, msg, 0, sp->tcp_socket);
+				break;
+			case I_Open:
+				switch(msg->commandCode) {
+					case Code_CE:
+						if(is_req(msg))
+							sm_process(
+									sp->p, I_Rcv_CER, msg, 0, sp->tcp_socket);
+						else
+							sm_process(
+									sp->p, I_Rcv_CEA, msg, 0, sp->tcp_socket);
+						break;
+					case Code_DW:
+						if(is_req(msg))
+							sm_process(
+									sp->p, I_Rcv_DWR, msg, 0, sp->tcp_socket);
+						else
+							sm_process(
+									sp->p, I_Rcv_DWA, msg, 0, sp->tcp_socket);
+						break;
+					case Code_DP:
+						if(is_req(msg))
+							sm_process(
+									sp->p, I_Rcv_DPR, msg, 0, sp->tcp_socket);
+						else
+							sm_process(
+									sp->p, I_Rcv_DPA, msg, 0, sp->tcp_socket);
+						break;
+					default:
+						sm_process(
+								sp->p, I_Rcv_Message, msg, 0, sp->tcp_socket);
+				}
+				break;
+			case R_Open:
+	/* ... rest of this item omitted for length ... */
+
+/* ---- same file: function receive_loop() (referenced by the target function) ---- */
+int receive_loop(peer *original_peer)
+{
+	fd_set rfds, efds;
+	struct timeval tv;
+	int n, max = 0, cnt = 0;
+	AAAMessage *msg = 0;
+	serviced_peer_t *sp, *sp2;
+	peer *p;
+	int fd = -1;
+	int fd_exchange_pipe_local = 0;
+
+	if(original_peer)
+		fd_exchange_pipe_local = original_peer->fd_exchange_pipe_local;
+	else
+		fd_exchange_pipe_local = fd_exchange_pipe_unknown_local;
+
+	//	if (shutdownx) return -1;
+
+	while(shutdownx && !*shutdownx) {
+		n = 0;
+
+		while(!n) {
+			if(shutdownx && *shutdownx)
+				break;
+			cfg_update();
+
+			log_serviced_peers();
+
+			max = -1;
+
+			FD_ZERO(&rfds);
+			FD_ZERO(&efds);
+
+			FD_SET(fd_exchange_pipe_local, &rfds);
+			if(fd_exchange_pipe_local > max)
+				max = fd_exchange_pipe_local;
+
+			for(sp = serviced_peers; sp; sp = sp->next) {
+				if(sp->tcp_socket >= 0) {
+					FD_SET(sp->tcp_socket, &rfds);
+					FD_SET(sp->tcp_socket, &efds);
+					if(sp->tcp_socket > max)
+						max = sp->tcp_socket;
+				}
+				if(sp->send_pipe_fd >= 0) {
+					FD_SET(sp->send_pipe_fd, &rfds);
+					if(sp->send_pipe_fd > max)
+						max = sp->send_pipe_fd;
+				}
+			}
+
+			tv.tv_sec = 1;
+			tv.tv_usec = 0;
+
+			n = select(max + 1, &rfds, 0, &efds, &tv);
+			if(n == -1) {
+				if(shutdownx && *shutdownx)
+					return 0;
+				LM_ERR("%s\n", strerror(errno));
+				for(sp = serviced_peers; sp; sp = sp2) {
+					sp2 = sp->next;
+					disconnect_serviced_peer(sp, 0);
+					if(sp->p && sp->p->is_dynamic)
+						drop_serviced_peer(sp, 0);
+				}
+				sleep(1);
+				break;
+			} else if(n) {
+
+				if(FD_ISSET(fd_exchange_pipe_local, &rfds)) {
+					/* fd exchange */
+					LM_DBG("There is something on the fd "
+						   "exchange pipe\n");
+					p = 0;
+					fd = -1;
+					if(!receive_fd(fd_exchange_pipe_local, &fd, &p)) {
+						LM_ERR("Error reading from fd exchange "
+							   "pipe\n");
+					} else {
+						LM_DBG("fd exchange pipe says fd [%d] "
+	/* ... rest of this item omitted for length ... */
+
+===== END OF CONTEXT FOR F9008 =====
+
+===== FUNCTION F4072 =====
+    1| static int decode_frame(AVCodecContext *avctx, AVFrame *picture,
+    2|                         int *got_frame, AVPacket *avpkt)
+    3| {
+    4|     int ret;
+    5|     uint8_t *ptr;
+    6|     const uint8_t *ptr_data;
+    7|     int index_out, c, y, x, p;
+    8|     uint8_t eq_channel[4] = {2,0,1,3};/* RGBA -> GBRA channel order */
+    9|     uint8_t plane_number;
+   10| 
+   11|     PSDContext *s = avctx->priv_data;
+   12|     s->avctx            = avctx;
+   13|     s->channel_count    = 0;
+   14|     s->channel_depth    = 0;
+   15|     s->primary_channels = 0;
+   16|     s->tmp              = NULL;
+   17|     s->line_size        = 0;
+   18|     s->layer_count      = 0;
+   19| 
+   20|     bytestream2_init(&s->gb, avpkt->data, avpkt->size);
+   21| 
+   22|     if ((ret = decode_header(s)) < 0)
+   23|         return ret;
+   24| 
+   25|     s->pixel_size = s->channel_depth >> 3;/* in byte */
+   26|     s->line_size = s->width * s->pixel_size;
+   27| 
+   28|     switch (s->color_mode) {
+   29|     case PSD_BITMAP:
+   30|         if (s->channel_depth != 1 || s->channel_count < 1) {
+   31|             av_log(s->avctx, AV_LOG_ERROR,
+   32|                     "Invalid bitmap file (channel_depth %d, channel_count %d)\n",
+   33|                     s->channel_depth, s->channel_count);
+   34|             return AVERROR_INVALIDDATA;
+   35|         }
+   36|         s->line_size = s->width + 7 >> 3;
+   37|         s->primary_channels = 1;
+   38|         avctx->pix_fmt = AV_PIX_FMT_MONOWHITE;
+   39|         break;
+   40|     case PSD_INDEXED:
+   41|         if (s->channel_depth != 8 || s->channel_count < 1) {
+   42|             av_log(s->avctx, AV_LOG_ERROR,
+   43|                    "Invalid indexed file (channel_depth %d, channel_count %d)\n",
+   44|                    s->channel_depth, s->channel_count);
+   45|             return AVERROR_INVALIDDATA;
+   46|         }
+   47|         s->primary_channels = 1;
+   48|         avctx->pix_fmt = AV_PIX_FMT_PAL8;
+   49|         break;
+   50|     case PSD_CMYK:
+   51|         if (s->layer_count < 0 && s->channel_count >= 5) {
+   52|             if (s->channel_depth == 8) {
+   53|                 avctx->pix_fmt = AV_PIX_FMT_GBRAP;
+   54|             } else if (s->channel_depth == 16) {
+   55|                 avctx->pix_fmt = AV_PIX_FMT_GBRAP16BE;
+   56|             } else {
+   57|                 avpriv_report_missing_feature(avctx, "channel depth %d for cmyk", s->channel_depth);
+   58|                 return AVERROR_PATCHWELCOME;
+   59|             }
+   60|             s->primary_channels = 5;
+   61|         } else if (s->channel_count >= 4) {
+   62|             if (s->channel_depth == 8) {
+   63|                 avctx->pix_fmt = AV_PIX_FMT_GBRP;
+   64|             } else if (s->channel_depth == 16) {
+   65|                 avctx->pix_fmt = AV_PIX_FMT_GBRP16BE;
+   66|             } else {
+   67|                 avpriv_report_missing_feature(avctx, "channel depth %d for cmyk", s->channel_depth);
+   68|                 return AVERROR_PATCHWELCOME;
+   69|             }
+   70|             s->primary_channels = 4;
+   71|         } else {
+   72|             av_log(s->avctx, AV_LOG_ERROR,
+   73|                    "Invalid cmyk file (channel_count %d)\n",
+   74|                    s->channel_count);
+   75|             return AVERROR_INVALIDDATA;
+   76|         }
+   77|         break;
+   78|     case PSD_RGB:
+   79|         if (s->layer_count < 0 && s->channel_count >= 4) {
+   80|             if (s->channel_depth == 8) {
+   81|                 avctx->pix_fmt = AV_PIX_FMT_GBRAP;
+   82|             } else if (s->channel_depth == 16) {
+   83|                 avctx->pix_fmt = AV_PIX_FMT_GBRAP16BE;
+   84|             } else {
+   85|                 avpriv_report_missing_feature(avctx, "channel depth %d for rgb", s->channel_depth);
+   86|                 return AVERROR_PATCHWELCOME;
+   87|             }
+   88|             s->primary_channels = 4;
+   89|         } else if (s->channel_count >= 3) {
+   90|             if (s->channel_depth == 8) {
+   91|                 avctx->pix_fmt = AV_PIX_FMT_GBRP;
+   92|             } else if (s->channel_depth == 16) {
+   93|                 avctx->pix_fmt = AV_PIX_FMT_GBRP16BE;
+   94|             } else {
+   95|                 avpriv_report_missing_feature(avctx, "channel depth %d for rgb", s->channel_depth);
+   96|                 return AVERROR_PATCHWELCOME;
+   97|             }
+   98|             s->primary_channels = 3;
+   99|         } else {
+  100|             av_log(s->avctx, AV_LOG_ERROR,
+  101|                    "Invalid rgb file (channel_count %d)\n",
+  102|                    s->channel_count);
+  103|             return AVERROR_INVALIDDATA;
+  104|         }
+  105|         break;
+  106|     case PSD_DUOTONE:
+  107|         av_log(avctx, AV_LOG_WARNING, "ignoring unknown duotone specification.\n");
+  108|         av_fallthrough;
+  109|     case PSD_GRAYSCALE:
+  110|         if (s->layer_count < 0 && s->channel_count >= 2) {
+  111|             if (s->channel_depth == 8) {
+  112|                 avctx->pix_fmt = AV_PIX_FMT_YA8;
+  113|             } else if (s->channel_depth == 16) {
+  114|                 avctx->pix_fmt = AV_PIX_FMT_YA16BE;
+  115|             } else {
+  116|                 avpriv_report_missing_feature(avctx, "channel depth %d for grayscale", s->channel_depth);
+  117|                 return AVERROR_PATCHWELCOME;
+  118|             }
+  119|             s->primary_channels = 2;
+  120|         } else if (s->channel_count >= 1) {
+  121|             if (s->channel_depth == 8) {
+  122|                 avctx->pix_fmt = AV_PIX_FMT_GRAY8;
+  123|             } else if (s->channel_depth == 16) {
+  124|                 avctx->pix_fmt = AV_PIX_FMT_GRAY16BE;
+  125|             } else if (s->channel_depth == 32) {
+  126|                 avctx->pix_fmt = AV_PIX_FMT_GRAYF32BE;
+  127|             } else {
+  128|                 avpriv_report_missing_feature(avctx, "channel depth %d for grayscale", s->channel_depth);
+  129|                 return AVERROR_PATCHWELCOME;
+  130|             }
+  131|             s->primary_channels = 1;
+  132|         } else {
+  133|             av_log(s->avctx, AV_LOG_ERROR,
+  134|                    "Invalid grayscale file (channel_count %d)\n",
+  135|                    s->channel_count);
+  136|             return AVERROR_INVALIDDATA;
+  137|         }
+  138|         break;
+  139|     default:
+  140|         avpriv_report_missing_feature(avctx, "color mode %d", s->color_mode);
+  141|         return AVERROR_PATCHWELCOME;
+  142|     }
+  143| 
+  144|     s->uncompressed_size = s->line_size * s->height * s->channel_count;
+  145| 
+  146|     /* decode picture if need */
+  147|     if (s->compression == PSD_RLE) {
+  148|         s->tmp = av_malloc(s->uncompressed_size);
+  149|         if (!s->tmp)
+  150|             return AVERROR(ENOMEM);
+  151| 
+  152|         ret = decode_rle(s);
+  153| 
+  154|         if (ret < 0) {
+  155|             av_freep(&s->tmp);
+  156|             return ret;
+  157|         }
+  158| 
+  159|         ptr_data = s->tmp;
+  160|     } else {
+  161|         if (bytestream2_get_bytes_left(&s->gb) < s->uncompressed_size) {
+  162|             av_log(s->avctx, AV_LOG_ERROR, "Not enough data for raw image data section.\n");
+  163|             return AVERROR_INVALIDDATA;
+  164|         }
+  165|         ptr_data = s->gb.buffer;
+  166|     }
+  167| 
+  168|     if ((ret = ff_get_buffer(avctx, picture, 0)) < 0)
+  169|         return ret;
+  170| 
+  171|     /* Store data */
+  172|     if ((avctx->pix_fmt == AV_PIX_FMT_YA8)||(avctx->pix_fmt == AV_PIX_FMT_YA16BE)){/* Interleaved */
+  173|         ptr = picture->data[0];
+  174|         for (c = 0; c < 2; c++) {
+  175|             for (y = 0; y < s->height; y++) {
+  176|                 for (x = 0; x < s->width; x++) {
+  177|                     index_out = y * picture->linesize[0] + x * 2 * s->pixel_size + c * s->pixel_size;
+  178|                     for (p = 0; p < s->pixel_size; p++) {
+  179|                         ptr[index_out + p] = *ptr_data;
+  180|                         ptr_data ++;
+  181|                     }
+  182|                 }
+  183|             }
+  184|         }
+  185|     } else if (s->color_mode == PSD_CMYK) {
+  186|         uint8_t *dst[4] = { picture->data[0], picture->data[1], picture->data[2], picture->data[3] };
+  187|         const uint8_t *src[5] = { ptr_data };
+  188|         src[1] = src[0] + s->line_size * s->height;
+  189|         src[2] = src[1] + s->line_size * s->height;
+  190|         src[3] = src[2] + s->line_size * s->height;
+  191|         src[4] = src[3] + s->line_size * s->height;
+  192|         if (s->channel_depth == 8) {
+  193|             for (y = 0; y < s->height; y++) {
+  194|                 for (x = 0; x < s->width; x++) {
+  195|                     int k = src[3][x];
+  196|                     int r = src[0][x] * k;
+  197|                     int g = src[1][x] * k;
+  198|                     int b = src[2][x] * k;
+  199|                     dst[0][x] = g * 257 >> 16;
+  200|                     dst[1][x] = b * 257 >> 16;
+  201|                     dst[2][x] = r * 257 >> 16;
+  202|                 }
+  203|                 dst[0] += picture->linesize[0];
+  204|                 dst[1] += picture->linesize[1];
+  205|                 dst[2] += picture->linesize[2];
+  206|                 src[0] += s->line_size;
+  207|                 src[1] += s->line_size;
+  208|                 src[2] += s->line_size;
+  209|                 src[3] += s->line_size;
+  210|             }
+  211|             if (avctx->pix_fmt == AV_PIX_FMT_GBRAP) {
+  212|                 for (y = 0; y < s->height; y++) {
+  213|                     memcpy(dst[3], src[4], s->line_size);
+  214|                     src[4] += s->line_size;
+  215|                     dst[3] += picture->linesize[3];
+  216|                 }
+  217|             }
+  218|         } else {
+  219|             for (y = 0; y < s->height; y++) {
+  220|                 for (x = 0; x < s->width; x++) {
+  221|                     int64_t k = AV_RB16(&src[3][x * 2]);
+  222|                     int64_t r = AV_RB16(&src[0][x * 2]) * k;
+  223|                     int64_t g = AV_RB16(&src[1][x * 2]) * k;
+  224|                     int64_t b = AV_RB16(&src[2][x * 2]) * k;
+  225|                     AV_WB16(&dst[0][x * 2], g * 65537 >> 32);
+  226|                     AV_WB16(&dst[1][x * 2], b * 65537 >> 32);
+  227|                     AV_WB16(&dst[2][x * 2], r * 65537 >> 32);
+  228|                 }
+  229|                 dst[0] += picture->linesize[0];
+  230|                 dst[1] += picture->linesize[1];
+  231|                 dst[2] += picture->linesize[2];
+  232|                 src[0] += s->line_size;
+  233|                 src[1] += s->line_size;
+  234|                 src[2] += s->line_size;
+  235|                 src[3] += s->line_size;
+  236|             }
+  237|             if (avctx->pix_fmt == AV_PIX_FMT_GBRAP16BE) {
+  238|                 for (y = 0; y < s->height; y++) {
+  239|                     memcpy(dst[3], src[4], s->line_size);
+  240|                     src[4] += s->line_size;
+  241|                     dst[3] += picture->linesize[3];
+  242|                 }
+  243|             }
+  244|         }
+  245|     } else {/* Planar */
+  246|         if (s->primary_channels == 1)/* bitmap, indexed, grayscale */
+  247|             eq_channel[0] = 0;/* assign first channel, to first plane */
+  248| 
+  249|         for (c = 0; c < s->primary_channels; c++) {
+  250|             plane_number = eq_channel[c];
+  251|             ptr = picture->data[plane_number];/* get the right plane */
+  252|             for (y = 0; y < s->height; y++) {
+  253|                 memcpy(ptr, ptr_data, s->line_size);
+  254|                 ptr += picture->linesize[plane_number];
+  255|                 ptr_data += s->line_size;
+  256|             }
+  257|         }
+  258|     }
+  259| 
+  260|     if (s->color_mode == PSD_INDEXED) {
+  261|         memcpy(picture->data[1], s->palette, AVPALETTE_SIZE);
+  262|     }
+  263| 
+  264|     av_freep(&s->tmp);
+  265| 
+  266|     picture->pict_type = AV_PICTURE_TYPE_I;
+  267|     *got_frame = 1;
+  268| 
+  269|     return avpkt->size;
+  270| }
+===== END OF F4072 =====
+===== CONTEXT FOR F4072 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function do_read() (referenced by the target function) ---- */
+static inline int do_read(serviced_peer_t *sp, char *dst, int n)
+{
+#if OPENSSL_VERSION_NUMBER >= 0x10100000L
+	int cnt, ssl_err;
+	char *err_str;
+
+	if(sp->tls_conn) {
+		cdp_openssl_clear_errors();
+		cnt = SSL_read(sp->tls_conn, dst, n);
+		if(unlikely(cnt < 0)) {
+			ssl_err = SSL_get_error(sp->tls_conn, cnt);
+			err_str = ERR_error_string(ssl_err, NULL);
+			LM_ERR("TLS read error %s\n", err_str);
+		}
+	} else {
+		cnt = recv(sp->tcp_socket, dst, n, 0);
+	}
+#else
+	int cnt;
+
+	cnt = recv(sp->tcp_socket, dst, n, 0);
+#endif
+	return cnt;
+}
+
+/* ---- same file: function receive_message() (referenced by the target function) ---- */
+void receive_message(AAAMessage *msg, serviced_peer_t *sp)
+{
+	AAA_AVP *avp1, *avp2;
+	LM_DBG("[%.*s] Recv msg %d\n", sp->p ? sp->p->fqdn.len : 0,
+			sp->p ? sp->p->fqdn.s : 0, msg->commandCode);
+
+	if(!sp->p) {
+		switch(msg->commandCode) {
+			case Code_CE:
+				if(is_req(msg)) {
+					avp1 = AAAFindMatchingAVP(
+							msg, msg->avpList.head, AVP_Origin_Host, 0, 0);
+					avp2 = AAAFindMatchingAVP(
+							msg, msg->avpList.head, AVP_Origin_Realm, 0, 0);
+					if(avp1 && avp2) {
+						sp->p = get_peer_from_fqdn(avp1->data, avp2->data);
+					}
+					if(!sp->p) {
+						LM_ERR("Received CER from unknown peer "
+							   "(accept unknown=%d) -ignored\n",
+								config->accept_unknown_peers);
+						AAAFreeMessage(&msg);
+					} else {
+						LM_DBG("[%.*s] This receiver has no peer associated\n",
+								sp->p ? sp->p->fqdn.len : 0,
+								sp->p ? sp->p->fqdn.s : 0);
+						//set_peer_pipe();
+						make_send_pipe(sp);
+						sm_process(sp->p, R_Conn_CER, msg, 0, sp->tcp_socket);
+					}
+				} else {
+					LM_ERR("Received CEA from an unknown peer -ignored\n");
+					AAAFreeMessage(&msg);
+				}
+				break;
+			default:
+				LM_ERR("Received non-CE from an unknown peer -ignored\n");
+				AAAFreeMessage(&msg);
+		}
+	} else {
+		touch_peer(sp->p);
+		switch(sp->p->state) {
+			case Wait_I_CEA:
+				if(msg->commandCode != Code_CE || is_req(msg)) {
+					sm_process(sp->p, I_Rcv_Non_CEA, msg, 0, sp->tcp_socket);
+				} else
+					sm_process(sp->p, I_Rcv_CEA, msg, 0, sp->tcp_socket);
+				break;
+			case I_Open:
+				switch(msg->commandCode) {
+					case Code_CE:
+						if(is_req(msg))
+							sm_process(
+									sp->p, I_Rcv_CER, msg, 0, sp->tcp_socket);
+						else
+							sm_process(
+									sp->p, I_Rcv_CEA, msg, 0, sp->tcp_socket);
+						break;
+					case Code_DW:
+						if(is_req(msg))
+							sm_process(
+									sp->p, I_Rcv_DWR, msg, 0, sp->tcp_socket);
+						else
+							sm_process(
+									sp->p, I_Rcv_DWA, msg, 0, sp->tcp_socket);
+						break;
+					case Code_DP:
+						if(is_req(msg))
+							sm_process(
+									sp->p, I_Rcv_DPR, msg, 0, sp->tcp_socket);
+						else
+							sm_process(
+									sp->p, I_Rcv_DPA, msg, 0, sp->tcp_socket);
+						break;
+					default:
+						sm_process(
+								sp->p, I_Rcv_Message, msg, 0, sp->tcp_socket);
+				}
+				break;
+			case R_Open:
+	/* ... rest of this item omitted for length ... */
+
+/* ---- same file: function receive_loop() (referenced by the target function) ---- */
+int receive_loop(peer *original_peer)
+{
+	fd_set rfds, efds;
+	struct timeval tv;
+	int n, max = 0, cnt = 0;
+	AAAMessage *msg = 0;
+	serviced_peer_t *sp, *sp2;
+	peer *p;
+	int fd = -1;
+	int fd_exchange_pipe_local = 0;
+
+	if(original_peer)
+		fd_exchange_pipe_local = original_peer->fd_exchange_pipe_local;
+	else
+		fd_exchange_pipe_local = fd_exchange_pipe_unknown_local;
+
+	//	if (shutdownx) return -1;
+
+	while(shutdownx && !*shutdownx) {
+		n = 0;
+
+		while(!n) {
+			if(shutdownx && *shutdownx)
+				break;
+			cfg_update();
+
+			log_serviced_peers();
+
+			max = -1;
+
+			FD_ZERO(&rfds);
+			FD_ZERO(&efds);
+
+			FD_SET(fd_exchange_pipe_local, &rfds);
+			if(fd_exchange_pipe_local > max)
+				max = fd_exchange_pipe_local;
+
+			for(sp = serviced_peers; sp; sp = sp->next) {
+				if(sp->tcp_socket >= 0) {
+					FD_SET(sp->tcp_socket, &rfds);
+					FD_SET(sp->tcp_socket, &efds);
+					if(sp->tcp_socket > max)
+						max = sp->tcp_socket;
+				}
+				if(sp->send_pipe_fd >= 0) {
+					FD_SET(sp->send_pipe_fd, &rfds);
+					if(sp->send_pipe_fd > max)
+						max = sp->send_pipe_fd;
+				}
+			}
+
+			tv.tv_sec = 1;
+			tv.tv_usec = 0;
+
+			n = select(max + 1, &rfds, 0, &efds, &tv);
+			if(n == -1) {
+				if(shutdownx && *shutdownx)
+					return 0;
+				LM_ERR("%s\n", strerror(errno));
+				for(sp = serviced_peers; sp; sp = sp2) {
+					sp2 = sp->next;
+					disconnect_serviced_peer(sp, 0);
+					if(sp->p && sp->p->is_dynamic)
+						drop_serviced_peer(sp, 0);
+				}
+				sleep(1);
+				break;
+			} else if(n) {
+
+				if(FD_ISSET(fd_exchange_pipe_local, &rfds)) {
+					/* fd exchange */
+					LM_DBG("There is something on the fd "
+						   "exchange pipe\n");
+					p = 0;
+					fd = -1;
+					if(!receive_fd(fd_exchange_pipe_local, &fd, &p)) {
+						LM_ERR("Error reading from fd exchange "
+							   "pipe\n");
+					} else {
+						LM_DBG("fd exchange pipe says fd [%d] "
+	/* ... rest of this item omitted for length ... */
+
+===== END OF CONTEXT FOR F4072 =====
+
+END OF BATCH e7_post_fakectx_B01

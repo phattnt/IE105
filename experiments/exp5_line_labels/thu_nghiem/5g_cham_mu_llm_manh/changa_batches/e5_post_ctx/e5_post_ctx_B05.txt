@@ -1,0 +1,1856 @@
+BATCH e5_post_ctx_B05: 9 functions. IDs in order: B8244, B6086, B6397, B2627, B5298, B5940, B3484, B7176, B8636
+
+===== FUNCTION B8244 =====
+    1| int gpiod_set_array_value_complex(bool raw, bool can_sleep,
+    2| 				  unsigned int array_size,
+    3| 				  struct gpio_desc **desc_array,
+    4| 				  struct gpio_array *array_info,
+    5| 				  unsigned long *value_bitmap)
+    6| {
+    7| 	struct gpio_chip *gc;
+    8| 	int i = 0, ret;
+    9| 
+   10| 	/*
+   11| 	 * Validate array_info against desc_array and its size.
+   12| 	 * It should immediately follow desc_array if both
+   13| 	 * have been obtained from the same gpiod_get_array() call.
+   14| 	 */
+   15| 	if (array_info && array_info->desc == desc_array &&
+   16| 	    array_size <= array_info->size &&
+   17| 	    (void *)array_info == desc_array + array_info->size) {
+   18| 		if (!can_sleep)
+   19| 			WARN_ON(array_info->gdev->can_sleep);
+   20| 
+   21| 		for (i = 0; i < array_size; i++) {
+   22| 			if (unlikely(!test_bit(GPIOD_FLAG_IS_OUT,
+   23| 					       &desc_array[i]->flags)))
+   24| 				return -EPERM;
+   25| 		}
+   26| 
+   27| 		guard(srcu)(&array_info->gdev->srcu);
+   28| 		gc = srcu_dereference(array_info->gdev->chip,
+   29| 				      &array_info->gdev->srcu);
+   30| 		if (!gc)
+   31| 			return -ENODEV;
+   32| 
+   33| 		if (!raw && !bitmap_empty(array_info->invert_mask, array_size))
+   34| 			bitmap_xor(value_bitmap, value_bitmap,
+   35| 				   array_info->invert_mask, array_size);
+   36| 
+   37| 		ret = gpiochip_set_multiple(gc, array_info->set_mask,
+   38| 					    value_bitmap);
+   39| 		if (ret)
+   40| 			return ret;
+   41| 
+   42| 		i = find_first_zero_bit(array_info->set_mask, array_size);
+   43| 		if (i == array_size)
+   44| 			return 0;
+   45| 	} else {
+   46| 		array_info = NULL;
+   47| 	}
+   48| 
+   49| 	while (i < array_size) {
+   50| 		DECLARE_BITMAP(fastpath_mask, FASTPATH_NGPIO);
+   51| 		DECLARE_BITMAP(fastpath_bits, FASTPATH_NGPIO);
+   52| 		unsigned long *mask, *bits;
+   53| 		int count = 0;
+   54| 
+   55| 		CLASS(gpio_chip_guard, guard)(desc_array[i]);
+   56| 		if (!guard.gc)
+   57| 			return -ENODEV;
+   58| 
+   59| 		if (likely(guard.gc->ngpio <= FASTPATH_NGPIO)) {
+   60| 			mask = fastpath_mask;
+   61| 			bits = fastpath_bits;
+   62| 		} else {
+   63| 			gfp_t flags = can_sleep ? GFP_KERNEL : GFP_ATOMIC;
+   64| 
+   65| 			mask = bitmap_alloc(guard.gc->ngpio, flags);
+   66| 			if (!mask)
+   67| 				return -ENOMEM;
+   68| 
+   69| 			bits = bitmap_alloc(guard.gc->ngpio, flags);
+   70| 			if (!bits) {
+   71| 				bitmap_free(mask);
+   72| 				return -ENOMEM;
+   73| 			}
+   74| 		}
+   75| 
+   76| 		bitmap_zero(mask, guard.gc->ngpio);
+   77| 
+   78| 		if (!can_sleep)
+   79| 			WARN_ON(guard.gc->can_sleep);
+   80| 
+   81| 		do {
+   82| 			struct gpio_desc *desc = desc_array[i];
+   83| 			int hwgpio = gpiod_hwgpio(desc);
+   84| 			int value = test_bit(i, value_bitmap);
+   85| 
+   86| 			if (unlikely(!test_bit(GPIOD_FLAG_IS_OUT, &desc->flags)))
+   87| 				return -EPERM;
+   88| 
+   89| 			/*
+   90| 			 * Pins applicable for fast input but not for
+   91| 			 * fast output processing may have been already
+   92| 			 * inverted inside the fast path, skip them.
+   93| 			 */
+   94| 			if (!raw && !(array_info &&
+   95| 			    test_bit(i, array_info->invert_mask)) &&
+   96| 			    test_bit(GPIOD_FLAG_ACTIVE_LOW, &desc->flags))
+   97| 				value = !value;
+   98| 			trace_gpio_value(desc_to_gpio(desc), 0, value);
+   99| 			/*
+  100| 			 * collect all normal outputs belonging to the same chip
+  101| 			 * open drain and open source outputs are set individually
+  102| 			 */
+  103| 			if (test_bit(GPIOD_FLAG_OPEN_DRAIN, &desc->flags) && !raw) {
+  104| 				gpio_set_open_drain_value_commit(desc, value);
+  105| 			} else if (test_bit(GPIOD_FLAG_OPEN_SOURCE, &desc->flags) && !raw) {
+  106| 				gpio_set_open_source_value_commit(desc, value);
+  107| 			} else {
+  108| 				__set_bit(hwgpio, mask);
+  109| 				__assign_bit(hwgpio, bits, value);
+  110| 				count++;
+  111| 			}
+  112| 			i++;
+  113| 
+  114| 			if (array_info)
+  115| 				i = find_next_zero_bit(array_info->set_mask,
+  116| 						       array_size, i);
+  117| 		} while ((i < array_size) &&
+  118| 			 gpio_device_chip_cmp(desc_array[i]->gdev, guard.gc));
+  119| 		/* push collected bits to outputs */
+  120| 		ret = 0;
+  121| 		if (count != 0)
+  122| 			ret = gpiochip_set_multiple(guard.gc, mask, bits);
+  123| 
+  124| 		if (mask != fastpath_mask)
+  125| 			bitmap_free(mask);
+  126| 		if (bits != fastpath_bits)
+  127| 			bitmap_free(bits);
+  128| 
+  129| 		if (ret)
+  130| 			return ret;
+  131| 	}
+  132| 	return 0;
+  133| }
+===== END OF B8244 =====
+===== CONTEXT FOR B8244 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function desc_to_gpio() (referenced by the target function) ---- */
+int desc_to_gpio(const struct gpio_desc *desc)
+{
+	return desc->gdev->base + (desc - &desc->gdev->descs[0]);
+}
+
+/* ---- same file: function gpiod_hwgpio() (referenced by the target function) ---- */
+int gpiod_hwgpio(const struct gpio_desc *desc)
+{
+	return desc - &desc->gdev->descs[0];
+}
+
+/* ---- same file: function gpio_device_chip_cmp() (referenced by the target function) ---- */
+static bool gpio_device_chip_cmp(struct gpio_device *gdev, struct gpio_chip *gc)
+{
+	guard(srcu)(&gdev->srcu);
+
+	return gc == srcu_dereference(gdev->chip, &gdev->srcu);
+}
+
+/* ---- same file: function gpio_set_open_drain_value_commit() (referenced by the target function) ---- */
+static int gpio_set_open_drain_value_commit(struct gpio_desc *desc, bool value)
+{
+	int ret = 0, offset = gpiod_hwgpio(desc);
+
+	CLASS(gpio_chip_guard, guard)(desc);
+	if (!guard.gc)
+		return -ENODEV;
+
+	if (value) {
+		ret = gpiochip_direction_input(guard.gc, offset);
+	} else {
+		ret = gpiochip_direction_output(guard.gc, offset, 0);
+		if (!ret)
+			set_bit(GPIOD_FLAG_IS_OUT, &desc->flags);
+	}
+	trace_gpio_direction(desc_to_gpio(desc), value, ret);
+	if (ret < 0)
+		gpiod_err(desc,
+			  "%s: Error in set_value for open drain err %d\n",
+			  __func__, ret);
+
+	return ret;
+}
+
+/* ---- same file: function gpio_set_open_source_value_commit() (referenced by the target function) ---- */
+static int gpio_set_open_source_value_commit(struct gpio_desc *desc, bool value)
+{
+	int ret = 0, offset = gpiod_hwgpio(desc);
+
+	CLASS(gpio_chip_guard, guard)(desc);
+	if (!guard.gc)
+		return -ENODEV;
+
+	if (value) {
+		ret = gpiochip_direction_output(guard.gc, offset, 1);
+		if (!ret)
+			set_bit(GPIOD_FLAG_IS_OUT, &desc->flags);
+	} else {
+		ret = gpiochip_direction_input(guard.gc, offset);
+	}
+	trace_gpio_direction(desc_to_gpio(desc), !value, ret);
+	if (ret < 0)
+		gpiod_err(desc,
+			  "%s: Error in set_value for open source err %d\n",
+			  __func__, ret);
+
+	return ret;
+}
+
+/* ---- same file: function gpiochip_set_multiple() (referenced by the target function) ---- */
+static int gpiochip_set_multiple(struct gpio_chip *gc,
+				 unsigned long *mask, unsigned long *bits)
+{
+	unsigned int i;
+	int ret = 0;
+
+	lockdep_assert_held(&gc->gpiodev->srcu);
+
+	if (gc->set_multiple) {
+		ret = gc->set_multiple(gc, mask, bits);
+		if (ret > 0)
+			ret = -EBADE;
+
+		return ret;
+	}
+
+	/* set outputs if the corresponding mask bit is set */
+	for_each_set_bit(i, mask, gc->ngpio) {
+		ret = gpiochip_set(gc, i, test_bit(i, bits));
+		if (ret)
+			break;
+	}
+
+	return ret;
+}
+
+/* ---- same file: function gpiod_get_array() (referenced by the target function) ---- */
+struct gpio_descs *__must_check gpiod_get_array(struct device *dev,
+						const char *con_id,
+						enum gpiod_flags flags)
+{
+	struct gpio_desc *desc;
+	struct gpio_descs *descs;
+	struct gpio_device *gdev;
+	struct gpio_array *array_info = NULL;
+	int count, bitmap_size;
+	unsigned long dflags;
+	size_t descs_size;
+
+	count = gpiod_count(dev, con_id);
+	if (count < 0)
+		return ERR_PTR(count);
+
+	descs_size = struct_size(descs, desc, count);
+	descs = kzalloc(descs_size, GFP_KERNEL);
+	if (!descs)
+		return ERR_PTR(-ENOMEM);
+
+	for (descs->ndescs = 0; descs->ndescs < count; descs->ndescs++) {
+		desc = gpiod_get_index(dev, con_id, descs->ndescs, flags);
+		if (IS_ERR(desc)) {
+			gpiod_put_array(descs);
+			return ERR_CAST(desc);
+		}
+
+		descs->desc[descs->ndescs] = desc;
+
+		gdev = gpiod_to_gpio_device(desc);
+		/*
+		 * If pin hardware number of array member 0 is also 0, select
+		 * its chip as a candidate for fast bitmap processing path.
+		 */
+		if (descs->ndescs == 0 && gpiod_hwgpio(desc) == 0) {
+			struct gpio_descs *array;
+
+			bitmap_size = BITS_TO_LONGS(gdev->ngpio > count ?
+						    gdev->ngpio : count);
+
+			array = krealloc(descs, descs_size +
+					 struct_size(array_info, invert_mask, 3 * bitmap_size),
+					 GFP_KERNEL | __GFP_ZERO);
+			if (!array) {
+				gpiod_put_array(descs);
+				return ERR_PTR(-ENOMEM);
+			}
+
+			descs = array;
+
+			array_info = (void *)descs + descs_size;
+			array_info->get_mask = array_info->invert_mask +
+						  bitmap_size;
+			array_info->set_mask = array_info->get_mask +
+						  bitmap_size;
+
+			array_info->desc = descs->desc;
+			array_info->size = count;
+			array_info->gdev = gdev;
+			bitmap_set(array_info->get_mask, descs->ndescs,
+				   count - descs->ndescs);
+			bitmap_set(array_info->set_mask, descs->ndescs,
+				   count - descs->ndescs);
+			descs->info = array_info;
+		}
+
+		/* If there is no cache for fast bitmap processing path, continue */
+		if (!array_info)
+			continue;
+
+		/* Unmark array members which don't belong to the 'fast' chip */
+		if (array_info->gdev != gdev) {
+			__clear_bit(descs->ndescs, array_info->get_mask);
+			__clear_bit(descs->ndescs, array_info->set_mask);
+		}
+		/*
+		 * Detect array members which belong to the 'fast' chip
+		 * but their pins are not in hardware order.
+		 */
+	/* ... rest of this item omitted for length ... */
+
+/* ---- same file: definition referenced by the target function ---- */
+/*
+ * Number of GPIOs to use for the fast path in set array
+ */
+#define FASTPATH_NGPIO CONFIG_GPIOLIB_FASTPATH_LIMIT
+
+/* ---- same file: function gpiod_set_raw_array_value() (it references the target function) ---- */
+int gpiod_set_raw_array_value(unsigned int array_size,
+			      struct gpio_desc **desc_array,
+			      struct gpio_array *array_info,
+			      unsigned long *value_bitmap)
+{
+	if (!desc_array)
+		return -EINVAL;
+	return gpiod_set_array_value_complex(true, false, array_size,
+					desc_array, array_info, value_bitmap);
+}
+
+/* ---- same file: function gpiod_set_array_value() (it references the target function) ---- */
+int gpiod_set_array_value(unsigned int array_size,
+			  struct gpio_desc **desc_array,
+			  struct gpio_array *array_info,
+			  unsigned long *value_bitmap)
+{
+	if (!desc_array)
+		return -EINVAL;
+	return gpiod_set_array_value_complex(false, false, array_size,
+					     desc_array, array_info,
+					     value_bitmap);
+}
+
+/* ---- same file: function gpiod_set_raw_array_value_cansleep() (it references the target function) ---- */
+int gpiod_set_raw_array_value_cansleep(unsigned int array_size,
+				       struct gpio_desc **desc_array,
+				       struct gpio_array *array_info,
+				       unsigned long *value_bitmap)
+{
+	might_sleep();
+	if (!desc_array)
+		return -EINVAL;
+	return gpiod_set_array_value_complex(true, true, array_size, desc_array,
+				      array_info, value_bitmap);
+}
+
+/* ---- same file: function gpiod_set_array_value_cansleep() (it references the target function) ---- */
+int gpiod_set_array_value_cansleep(unsigned int array_size,
+				   struct gpio_desc **desc_array,
+				   struct gpio_array *array_info,
+				   unsigned long *value_bitmap)
+{
+	might_sleep();
+	if (!desc_array)
+		return -EINVAL;
+	return gpiod_set_array_value_complex(false, true, array_size,
+					     desc_array, array_info,
+					     value_bitmap);
+}
+
+===== END OF CONTEXT FOR B8244 =====
+
+===== FUNCTION B6086 =====
+   1| static int vmclock_miscdev_mmap(struct file *fp, struct vm_area_struct *vma)
+   2| {
+   3| 	struct vmclock_file_state *fst = fp->private_data;
+   4| 	struct vmclock_state *st = fst->st;
+   5| 
+   6| 	if ((vma->vm_flags & (VM_READ|VM_WRITE)) != VM_READ)
+   7| 		return -EROFS;
+   8| 
+   9| 	if (vma->vm_end - vma->vm_start != PAGE_SIZE || vma->vm_pgoff)
+  10| 		return -EINVAL;
+  11| 
+  12| 	if (io_remap_pfn_range(vma, vma->vm_start,
+  13| 			       st->res.start >> PAGE_SHIFT, PAGE_SIZE,
+  14| 			       vma->vm_page_prot))
+  15| 		return -EAGAIN;
+  16| 
+  17| 	return 0;
+  18| }
+===== END OF B6086 =====
+===== CONTEXT FOR B6086 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: definition referenced by the target function ---- */
+struct vmclock_file_state {
+	struct vmclock_state *st;
+	atomic_t seq;
+};
+
+/* ---- same file: definition referenced by the target function ---- */
+static const struct file_operations vmclock_miscdev_fops = {
+	.owner = THIS_MODULE,
+	.open = vmclock_miscdev_open,
+	.release = vmclock_miscdev_release,
+	.mmap = vmclock_miscdev_mmap,
+	.read = vmclock_miscdev_read,
+	.poll = vmclock_miscdev_poll,
+};
+
+/* ---- same file: definition referenced by the target function ---- */
+struct vmclock_state {
+	struct resource res;
+	struct vmclock_abi *clk;
+	struct miscdevice miscdev;
+	wait_queue_head_t disrupt_wait;
+	struct ptp_clock_info ptp_clock_info;
+	struct ptp_clock *ptp_clock;
+	enum clocksource_ids cs_id, sys_cs_id;
+	int index;
+	char *name;
+};
+
+===== END OF CONTEXT FOR B6086 =====
+
+===== FUNCTION B6397 =====
+    1| static int smb3_simple_fallocate_range(unsigned int xid,
+    2| 				       struct cifs_tcon *tcon,
+    3| 				       struct cifsFileInfo *cfile,
+    4| 				       loff_t off, loff_t len)
+    5| {
+    6| 	struct file_allocated_range_buffer in_data, *out_data = NULL, *tmp_data;
+    7| 	struct inode *inode = d_inode(cfile->dentry);
+    8| 	u32 out_data_len;
+    9| 	char *buf = NULL;
+   10| 	u64 range_start, range_len, range_end;
+   11| 	loff_t l;
+   12| 	int rc;
+   13| 
+   14| 	buf = kvzalloc(min_t(loff_t, len, SMB2_MAX_BUFFER_SIZE), GFP_KERNEL);
+   15| 	if (!buf) {
+   16| 		rc = -ENOMEM;
+   17| 		goto out;
+   18| 	}
+   19| 
+   20| 	if (off >= i_size_read(inode)) {
+   21| 		rc = smb3_simple_fallocate_write_range(xid, tcon, cfile,
+   22| 						       off, len, buf);
+   23| 		goto out;
+   24| 	}
+   25| 
+   26| 	filemap_invalidate_lock(inode->i_mapping);
+   27| 
+   28| 	/*
+   29| 	 * Flush and commit the data to the server, otherwise
+   30| 	 * FSCTL_QUERY_ALLOCATED_RANGES might report recently written data as
+   31| 	 * unallocated holes on Windows Servers, and the loop below would
+   32| 	 * then zero-fill them and corrupt the file.
+   33| 	 */
+   34| 	rc = filemap_write_and_wait_range(inode->i_mapping, off,
+   35| 					  off + len - 1);
+   36| 	if (rc)
+   37| 		goto out_unlock;
+   38| 	netfs_wait_for_outstanding_io(inode);
+   39| 	rc = SMB2_flush(xid, tcon, cfile->fid.persistent_fid,
+   40| 			cfile->fid.volatile_fid);
+   41| 	if (rc)
+   42| 		goto out_unlock;
+   43| 
+   44| 	in_data.file_offset = cpu_to_le64(off);
+   45| 	in_data.length = cpu_to_le64(len);
+   46| 	rc = SMB2_ioctl(xid, tcon, cfile->fid.persistent_fid,
+   47| 			cfile->fid.volatile_fid,
+   48| 			FSCTL_QUERY_ALLOCATED_RANGES,
+   49| 			(char *)&in_data, sizeof(in_data),
+   50| 			1024 * sizeof(struct file_allocated_range_buffer),
+   51| 			(char **)&out_data, &out_data_len);
+   52| 	if (rc)
+   53| 		goto out_unlock;
+   54| 
+   55| 	tmp_data = out_data;
+   56| 	while (len) {
+   57| 		/*
+   58| 		 * The rest of the region is unmapped so write it all.
+   59| 		 */
+   60| 		if (out_data_len == 0) {
+   61| 			rc = smb3_simple_fallocate_write_range(xid, tcon,
+   62| 					       cfile, off, len, buf);
+   63| 			goto out_unlock;
+   64| 		}
+   65| 
+   66| 		if (out_data_len < sizeof(struct file_allocated_range_buffer)) {
+   67| 			rc = -EINVAL;
+   68| 			goto out_unlock;
+   69| 		}
+   70| 
+   71| 		range_start = le64_to_cpu(tmp_data->file_offset);
+   72| 		range_len = le64_to_cpu(tmp_data->length);
+   73| 		if (check_add_overflow(range_start, range_len, &range_end) ||
+   74| 		    range_end > S64_MAX) {
+   75| 			rc = -EINVAL;
+   76| 			goto out_unlock;
+   77| 		}
+   78| 
+   79| 		if (off < range_start) {
+   80| 			/*
+   81| 			 * We are at a hole. Write until the end of the region
+   82| 			 * or until the next allocated data,
+   83| 			 * whichever comes next.
+   84| 			 */
+   85| 			l = range_start - off;
+   86| 			if (len < l)
+   87| 				l = len;
+   88| 			rc = smb3_simple_fallocate_write_range(xid, tcon,
+   89| 					       cfile, off, l, buf);
+   90| 			if (rc)
+   91| 				goto out_unlock;
+   92| 			off = off + l;
+   93| 			len = len - l;
+   94| 			if (len == 0)
+   95| 				goto out_unlock;
+   96| 		}
+   97| 		/*
+   98| 		 * We are at a section of allocated data, just skip forward
+   99| 		 * until the end of the data or the end of the region
+  100| 		 * we are supposed to fallocate, whichever comes first.
+  101| 		 */
+  102| 		if (off < range_end) {
+  103| 			l = range_end - off;
+  104| 			if (len < l)
+  105| 				l = len;
+  106| 			off += l;
+  107| 			len -= l;
+  108| 		}
+  109| 
+  110| 		tmp_data = &tmp_data[1];
+  111| 		out_data_len -= sizeof(struct file_allocated_range_buffer);
+  112| 	}
+  113| 
+  114|  out_unlock:
+  115| 	filemap_invalidate_unlock(inode->i_mapping);
+  116|  out:
+  117| 	kfree(out_data);
+  118| 	kvfree(buf);
+  119| 	return rc;
+  120| }
+===== END OF B6397 =====
+===== CONTEXT FOR B6397 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function smb3_simple_fallocate_write_range() (referenced by the target function) ---- */
+static int smb3_simple_fallocate_write_range(unsigned int xid,
+					     struct cifs_tcon *tcon,
+					     struct cifsFileInfo *cfile,
+					     loff_t off, loff_t len,
+					     char *buf)
+{
+	struct cifs_io_parms io_parms = {0};
+	unsigned int nbytes;
+	int rc = 0;
+	struct kvec iov[2];
+
+	io_parms.netfid = cfile->fid.netfid;
+	io_parms.pid = current->tgid;
+	io_parms.tcon = tcon;
+	io_parms.persistent_fid = cfile->fid.persistent_fid;
+	io_parms.volatile_fid = cfile->fid.volatile_fid;
+
+	while (len) {
+		io_parms.offset = off;
+		io_parms.length = len;
+		if (io_parms.length > SMB2_MAX_BUFFER_SIZE)
+			io_parms.length = SMB2_MAX_BUFFER_SIZE;
+		/* iov[0] is reserved for smb header */
+		iov[1].iov_base = buf;
+		iov[1].iov_len = io_parms.length;
+		rc = SMB2_write(xid, &io_parms, &nbytes, iov, 1);
+		if (rc)
+			break;
+		if (!nbytes)
+			return -EIO;
+		if (nbytes > len)
+			return -EINVAL;
+		off += nbytes;
+		len -= nbytes;
+	}
+	return rc;
+}
+
+/* ---- same file: function smb3_simple_falloc() (it references the target function) ---- */
+static long smb3_simple_falloc(struct file *file, struct cifs_tcon *tcon,
+			    loff_t off, loff_t len, bool keep_size)
+{
+	struct inode *inode;
+	struct cifsInodeInfo *cifsi;
+	struct cifsFileInfo *cfile = file->private_data;
+	long rc = -EOPNOTSUPP;
+	unsigned int xid;
+	loff_t old_eof, new_eof;
+	struct smb2_file_all_info file_inf;
+	u64 asize;
+	int qrc;
+
+	xid = get_xid();
+
+	inode = d_inode(cfile->dentry);
+	cifsi = CIFS_I(inode);
+	old_eof = i_size_read(inode);
+
+	trace_smb3_falloc_enter(xid, cfile->fid.persistent_fid, tcon->tid,
+				tcon->ses->Suid, off, len);
+	/* if file not oplocked can't be sure whether asking to extend size */
+	if (!CIFS_CACHE_READ(cifsi))
+		if (!keep_size) {
+			trace_smb3_falloc_err(xid, cfile->fid.persistent_fid,
+				tcon->tid, tcon->ses->Suid, off, len, rc);
+			free_xid(xid);
+			return rc;
+		}
+
+	/*
+	 * Extending the file
+	 */
+	if (!keep_size && old_eof < off + len) {
+		rc = inode_newsize_ok(inode, off + len);
+		if (rc)
+			goto out;
+
+		/*
+		 * A small range at or beyond EOF can be allocated by writing
+		 * zeroes.  For off > old_eof, this preserves the intervening
+		 * hole instead of allocating from offset 0.
+		 */
+		if (off > old_eof ||
+		    (off == old_eof && old_eof != 0 &&
+		     (cifsi->cifsAttrs & FILE_ATTRIBUTE_SPARSE_FILE))) {
+			if (len > 1024 * 1024) {
+				rc = -EOPNOTSUPP;
+				goto out;
+			}
+
+			rc = smb3_simple_fallocate_range(xid, tcon, cfile,
+							 off, len);
+			if (rc) {
+				spin_lock(&inode->i_lock);
+				cifsi->time = 0;
+				spin_unlock(&inode->i_lock);
+				goto out;
+			}
+
+	/* ... rest of this item omitted for length ... */
+
+===== END OF CONTEXT FOR B6397 =====
+
+===== FUNCTION B2627 =====
+    1| static int
+    2| qce_aead_ccm_prepare_buf_assoclen(struct aead_request *req)
+    3| {
+    4| 	struct scatterlist *sg, *msg_sg, __sg[2];
+    5| 	struct crypto_aead *tfm = crypto_aead_reqtfm(req);
+    6| 	struct qce_aead_reqctx *rctx = aead_request_ctx_dma(req);
+    7| 	struct qce_aead_ctx *ctx = crypto_aead_ctx(tfm);
+    8| 	unsigned int assoclen = rctx->assoclen;
+    9| 	unsigned int adata_header_len, cryptlen, totallen;
+   10| 	gfp_t gfp;
+   11| 	bool diff_dst;
+   12| 	int ret;
+   13| 
+   14| 	if (IS_DECRYPT(rctx->flags))
+   15| 		cryptlen = rctx->cryptlen + ctx->authsize;
+   16| 	else
+   17| 		cryptlen = rctx->cryptlen;
+   18| 	totallen = cryptlen + req->assoclen;
+   19| 
+   20| 	/* Get the msg */
+   21| 	msg_sg = scatterwalk_ffwd(__sg, req->src, req->assoclen);
+   22| 
+   23| 	rctx->adata = kzalloc((ALIGN(assoclen, 16) + MAX_CCM_ADATA_HEADER_LEN) *
+   24| 			       sizeof(unsigned char), GFP_ATOMIC);
+   25| 	if (!rctx->adata)
+   26| 		return -ENOMEM;
+   27| 
+   28| 	/*
+   29| 	 * Format associated data (RFC3610 and NIST 800-38C)
+   30| 	 * Even though specification allows for AAD to be up to 2^64 - 1 bytes,
+   31| 	 * the assoclen field in aead_request is unsigned int and thus limits
+   32| 	 * the AAD to be up to 2^32 - 1 bytes. So we handle only two scenarios
+   33| 	 * while forming the header for AAD.
+   34| 	 */
+   35| 	if (assoclen < 0xff00) {
+   36| 		adata_header_len = 2;
+   37| 		*(__be16 *)rctx->adata = cpu_to_be16(assoclen);
+   38| 	} else {
+   39| 		adata_header_len = 6;
+   40| 		*(__be16 *)rctx->adata = cpu_to_be16(0xfffe);
+   41| 		*(__be32 *)(rctx->adata + 2) = cpu_to_be32(assoclen);
+   42| 	}
+   43| 
+   44| 	/* Copy the associated data */
+   45| 	if (sg_copy_to_buffer(req->src, sg_nents_for_len(req->src, assoclen),
+   46| 			      rctx->adata + adata_header_len,
+   47| 			      assoclen) != assoclen)
+   48| 		return -EINVAL;
+   49| 
+   50| 	/* Pad associated data to block size */
+   51| 	rctx->assoclen = ALIGN(assoclen + adata_header_len, 16);
+   52| 
+   53| 	diff_dst = (req->src != req->dst) ? true : false;
+   54| 
+   55| 	if (diff_dst)
+   56| 		rctx->src_nents = sg_nents_for_len(req->src, totallen) + 1;
+   57| 	else
+   58| 		rctx->src_nents = sg_nents_for_len(req->src, totallen) + 2;
+   59| 
+   60| 	gfp = (req->base.flags & CRYPTO_TFM_REQ_MAY_SLEEP) ? GFP_KERNEL : GFP_ATOMIC;
+   61| 	ret = sg_alloc_table(&rctx->src_tbl, rctx->src_nents, gfp);
+   62| 	if (ret)
+   63| 		return ret;
+   64| 
+   65| 	/* Associated Data */
+   66| 	sg_init_one(&rctx->adata_sg, rctx->adata, rctx->assoclen);
+   67| 	sg = qce_sgtable_add(&rctx->src_tbl, &rctx->adata_sg,
+   68| 			     rctx->assoclen);
+   69| 	if (IS_ERR(sg)) {
+   70| 		ret = PTR_ERR(sg);
+   71| 		goto err_free;
+   72| 	}
+   73| 	/* src msg */
+   74| 	sg = qce_sgtable_add(&rctx->src_tbl, msg_sg, cryptlen);
+   75| 	if (IS_ERR(sg)) {
+   76| 		ret = PTR_ERR(sg);
+   77| 		goto err_free;
+   78| 	}
+   79| 	if (!diff_dst) {
+   80| 		/*
+   81| 		 * For decrypt, when src and dst buffers are same, there is already space
+   82| 		 * in the buffer for padded 0's which is output in lieu of
+   83| 		 * the MAC that is input. So skip the below.
+   84| 		 */
+   85| 		if (!IS_DECRYPT(rctx->flags)) {
+   86| 			sg = qce_aead_prepare_ccm_result_buf(&rctx->src_tbl, req);
+   87| 			if (IS_ERR(sg)) {
+   88| 				ret = PTR_ERR(sg);
+   89| 				goto err_free;
+   90| 			}
+   91| 		}
+   92| 	}
+   93| 	sg_mark_end(sg);
+   94| 	rctx->src_sg = rctx->src_tbl.sgl;
+   95| 	totallen = cryptlen + rctx->assoclen;
+   96| 	rctx->src_nents = sg_nents_for_len(rctx->src_sg, totallen);
+   97| 
+   98| 	if (diff_dst) {
+   99| 		sg = qce_aead_prepare_dst_buf(req);
+  100| 		if (IS_ERR(sg)) {
+  101| 			ret = PTR_ERR(sg);
+  102| 			goto err_free;
+  103| 		}
+  104| 	} else {
+  105| 		if (IS_ENCRYPT(rctx->flags))
+  106| 			rctx->dst_nents = rctx->src_nents + 1;
+  107| 		else
+  108| 			rctx->dst_nents = rctx->src_nents;
+  109| 		rctx->dst_sg = rctx->src_sg;
+  110| 	}
+  111| 
+  112| 	return 0;
+  113| err_free:
+  114| 	sg_free_table(&rctx->src_tbl);
+  115| 	return ret;
+  116| }
+===== END OF B2627 =====
+===== CONTEXT FOR B2627 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function qce_aead_prepare_ccm_result_buf() (referenced by the target function) ---- */
+static struct scatterlist *
+qce_aead_prepare_ccm_result_buf(struct sg_table *tbl, struct aead_request *req)
+{
+	struct qce_aead_reqctx *rctx = aead_request_ctx_dma(req);
+
+	sg_init_one(&rctx->result_sg, rctx->ccmresult_buf, QCE_BAM_BURST_SIZE);
+	return qce_sgtable_add(tbl, &rctx->result_sg, QCE_BAM_BURST_SIZE);
+}
+
+/* ---- same file: function qce_aead_prepare_dst_buf() (referenced by the target function) ---- */
+static struct scatterlist *
+qce_aead_prepare_dst_buf(struct aead_request *req)
+{
+	struct qce_aead_reqctx *rctx = aead_request_ctx_dma(req);
+	struct qce_alg_template *tmpl = to_aead_tmpl(crypto_aead_reqtfm(req));
+	struct qce_device *qce = tmpl->qce;
+	struct scatterlist *sg, *msg_sg, __sg[2];
+	gfp_t gfp;
+	unsigned int assoclen = req->assoclen;
+	unsigned int totallen;
+	int ret;
+
+	totallen = rctx->cryptlen + assoclen;
+	rctx->dst_nents = sg_nents_for_len(req->dst, totallen);
+	if (rctx->dst_nents < 0) {
+		dev_err(qce->dev, "Invalid numbers of dst SG.\n");
+		return ERR_PTR(-EINVAL);
+	}
+	if (IS_CCM(rctx->flags))
+		rctx->dst_nents += 2;
+	else
+		rctx->dst_nents += 1;
+
+	gfp = (req->base.flags & CRYPTO_TFM_REQ_MAY_SLEEP) ?
+						GFP_KERNEL : GFP_ATOMIC;
+	ret = sg_alloc_table(&rctx->dst_tbl, rctx->dst_nents, gfp);
+	if (ret)
+		return ERR_PTR(ret);
+
+	if (IS_CCM(rctx->flags) && assoclen) {
+		/* Get the dst buffer */
+		msg_sg = scatterwalk_ffwd(__sg, req->dst, assoclen);
+
+		sg = qce_sgtable_add(&rctx->dst_tbl, &rctx->adata_sg,
+				     rctx->assoclen);
+		if (IS_ERR(sg))
+			goto dst_tbl_free;
+		/* dst buffer */
+		sg = qce_sgtable_add(&rctx->dst_tbl, msg_sg, rctx->cryptlen);
+		if (IS_ERR(sg))
+			goto dst_tbl_free;
+		totallen = rctx->cryptlen + rctx->assoclen;
+	} else {
+		if (totallen) {
+			sg = qce_sgtable_add(&rctx->dst_tbl, req->dst, totallen);
+			if (IS_ERR(sg))
+				goto dst_tbl_free;
+		}
+	}
+	if (IS_CCM(rctx->flags))
+		sg = qce_aead_prepare_ccm_result_buf(&rctx->dst_tbl, req);
+	else
+		sg = qce_aead_prepare_result_buf(&rctx->dst_tbl, req);
+
+	if (IS_ERR(sg))
+		goto dst_tbl_free;
+
+	sg_mark_end(sg);
+	rctx->dst_sg = rctx->dst_tbl.sgl;
+	rctx->dst_nents = sg_nents_for_len(rctx->dst_sg, totallen) + 1;
+
+	return sg;
+
+dst_tbl_free:
+	sg_free_table(&rctx->dst_tbl);
+	return sg;
+}
+
+/* ---- same file: definition referenced by the target function ---- */
+#define CCM_NONCE_ADATA_SHIFT		6
+#define CCM_NONCE_AUTHSIZE_SHIFT	3
+#define MAX_CCM_ADATA_HEADER_LEN        6
+
+/* ---- same file: function qce_aead_ccm_prepare_buf() (it references the target function) ---- */
+static int qce_aead_ccm_prepare_buf(struct aead_request *req)
+{
+	struct qce_aead_reqctx *rctx = aead_request_ctx_dma(req);
+	struct crypto_aead *tfm = crypto_aead_reqtfm(req);
+	struct qce_aead_ctx *ctx = crypto_aead_ctx(tfm);
+	struct scatterlist *sg;
+	bool diff_dst = (req->src != req->dst) ? true : false;
+	unsigned int cryptlen;
+
+	if (rctx->assoclen)
+		return qce_aead_ccm_prepare_buf_assoclen(req);
+
+	if (IS_ENCRYPT(rctx->flags))
+		return qce_aead_prepare_buf(req);
+
+	cryptlen = rctx->cryptlen + ctx->authsize;
+	if (diff_dst) {
+		rctx->src_nents = sg_nents_for_len(req->src, cryptlen);
+		rctx->src_sg = req->src;
+		sg = qce_aead_prepare_dst_buf(req);
+		if (IS_ERR(sg))
+			return PTR_ERR(sg);
+	} else {
+		rctx->src_nents = sg_nents_for_len(req->src, cryptlen);
+		rctx->src_sg = req->src;
+		rctx->dst_nents = rctx->src_nents;
+		rctx->dst_sg = rctx->src_sg;
+	}
+
+	return 0;
+}
+
+===== END OF CONTEXT FOR B2627 =====
+
+===== FUNCTION B5298 =====
+   1| static int handle_incoming_queue(struct netfront_queue *queue,
+   2| 				 struct sk_buff_head *rxq)
+   3| {
+   4| 	struct netfront_stats *rx_stats = this_cpu_ptr(queue->info->rx_stats);
+   5| 	int packets_dropped = 0;
+   6| 	struct sk_buff *skb;
+   7| 
+   8| 	while ((skb = __skb_dequeue(rxq)) != NULL) {
+   9| 		int pull_to = NETFRONT_SKB_CB(skb)->pull_to;
+  10| 
+  11| 		if (pull_to > skb_headlen(skb))
+  12| 			__pskb_pull_tail(skb, pull_to - skb_headlen(skb));
+  13| 
+  14| 		/* Ethernet work: Delayed to here as it peeks the header. */
+  15| 		skb->protocol = eth_type_trans(skb, queue->info->netdev);
+  16| 		skb_reset_network_header(skb);
+  17| 
+  18| 		if (checksum_setup(queue->info->netdev, skb)) {
+  19| 			kfree_skb(skb);
+  20| 			packets_dropped++;
+  21| 			queue->info->netdev->stats.rx_errors++;
+  22| 			continue;
+  23| 		}
+  24| 
+  25| 		u64_stats_update_begin(&rx_stats->syncp);
+  26| 		u64_stats_inc(&rx_stats->packets);
+  27| 		u64_stats_add(&rx_stats->bytes, skb->len);
+  28| 		u64_stats_update_end(&rx_stats->syncp);
+  29| 
+  30| 		/* Pass it up. */
+  31| 		napi_gro_receive(&queue->napi, skb);
+  32| 	}
+  33| 
+  34| 	return packets_dropped;
+  35| }
+===== END OF B5298 =====
+===== CONTEXT FOR B5298 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function checksum_setup() (referenced by the target function) ---- */
+static int checksum_setup(struct net_device *dev, struct sk_buff *skb)
+{
+	bool recalculate_partial_csum = false;
+
+	/*
+	 * A GSO SKB must be CHECKSUM_PARTIAL. However some buggy
+	 * peers can fail to set NETRXF_csum_blank when sending a GSO
+	 * frame. In this case force the SKB to CHECKSUM_PARTIAL and
+	 * recalculate the partial checksum.
+	 */
+	if (skb->ip_summed != CHECKSUM_PARTIAL && skb_is_gso(skb)) {
+		struct netfront_info *np = netdev_priv(dev);
+		atomic_inc(&np->rx_gso_checksum_fixup);
+		skb->ip_summed = CHECKSUM_PARTIAL;
+		recalculate_partial_csum = true;
+	}
+
+	/* A non-CHECKSUM_PARTIAL SKB does not require setup. */
+	if (skb->ip_summed != CHECKSUM_PARTIAL)
+		return 0;
+
+	return skb_checksum_setup(skb, recalculate_partial_csum);
+}
+
+/* ---- same file: definition referenced by the target function ---- */
+#define NETFRONT_SKB_CB(skb)	((struct netfront_cb *)((skb)->cb))
+
+/* ---- same file: definition referenced by the target function ---- */
+struct netfront_queue {
+	unsigned int id; /* Queue ID, 0-based */
+	char name[QUEUE_NAME_SIZE]; /* DEVNAME-qN */
+	struct netfront_info *info;
+
+/* ---- same file: definition referenced by the target function ---- */
+struct netfront_stats {
+	u64_stats_t		packets;
+	u64_stats_t		bytes;
+	struct u64_stats_sync	syncp;
+};
+
+/* ---- same file: function xennet_poll() (it references the target function) ---- */
+static int xennet_poll(struct napi_struct *napi, int budget)
+{
+	struct netfront_queue *queue = container_of(napi, struct netfront_queue, napi);
+	struct net_device *dev = queue->info->netdev;
+	struct sk_buff *skb;
+	struct netfront_rx_info rinfo;
+	struct xen_netif_rx_response *rx = &rinfo.rx;
+	struct xen_netif_extra_info *extras = rinfo.extras;
+	RING_IDX i, rp;
+	int work_done;
+	struct sk_buff_head rxq;
+	struct sk_buff_head errq;
+	struct sk_buff_head tmpq;
+	int err;
+	bool need_xdp_flush = false;
+
+	spin_lock(&queue->rx_lock);
+
+	skb_queue_head_init(&rxq);
+	skb_queue_head_init(&errq);
+	skb_queue_head_init(&tmpq);
+
+	rp = queue->rx.sring->rsp_prod;
+	if (RING_RESPONSE_PROD_OVERFLOW(&queue->rx, rp)) {
+		dev_alert(&dev->dev, "Illegal number of responses %u\n",
+			  rp - queue->rx.rsp_cons);
+		queue->info->broken = true;
+		spin_unlock(&queue->rx_lock);
+		return 0;
+	}
+	rmb(); /* Ensure we see queued responses up to 'rp'. */
+
+	i = queue->rx.rsp_cons;
+	work_done = 0;
+	while ((i != rp) && (work_done < budget)) {
+		RING_COPY_RESPONSE(&queue->rx, i, rx);
+		memset(extras, 0, sizeof(rinfo.extras));
+
+		err = xennet_get_responses(queue, &rinfo, rp, &tmpq,
+					   &need_xdp_flush);
+
+		if (unlikely(err)) {
+			if (queue->info->broken) {
+				spin_unlock(&queue->rx_lock);
+				return 0;
+			}
+err:
+			while ((skb = __skb_dequeue(&tmpq)))
+				__skb_queue_tail(&errq, skb);
+			dev->stats.rx_errors++;
+			i = queue->rx.rsp_cons;
+			continue;
+		}
+
+		skb = __skb_dequeue(&tmpq);
+
+		if (extras[XEN_NETIF_EXTRA_TYPE_GSO - 1].type) {
+			struct xen_netif_extra_info *gso;
+			gso = &extras[XEN_NETIF_EXTRA_TYPE_GSO - 1];
+
+	/* ... rest of this item omitted for length ... */
+
+===== END OF CONTEXT FOR B5298 =====
+
+===== FUNCTION B5940 =====
+    1| static int tegra_pmc_probe(struct platform_device *pdev)
+    2| {
+    3| 	struct tegra_pmc *pmc;
+    4| 	struct resource *res;
+    5| 	int err;
+    6| 
+    7| #if defined(CONFIG_ARM)
+    8| 	/*
+    9| 	 * Early initialisation should have configured an initial
+   10| 	 * register mapping and setup the soc data pointer. If these
+   11| 	 * are not valid then something went badly wrong!
+   12| 	 */
+   13| 	if (WARN_ON(!early_pmc->base || !early_pmc->soc))
+   14| 		return -ENODEV;
+   15| #endif
+   16| 
+   17| 	pmc = devm_kzalloc(&pdev->dev, sizeof(*pmc), GFP_KERNEL);
+   18| 	if (!pmc)
+   19| 		return -ENOMEM;
+   20| 
+   21| 	pmc->soc = device_get_match_data(&pdev->dev);
+   22| 	mutex_init(&pmc->powergates_lock);
+   23| 	pmc->dev = &pdev->dev;
+   24| 
+   25| 	err = tegra_pmc_parse_dt(pmc, pdev->dev.of_node);
+   26| 	if (err < 0)
+   27| 		return dev_err_probe(&pdev->dev, err, "failed to parse DT\n");
+   28| 
+   29| 	err = devm_add_action_or_reset(&pdev->dev, tegra_pmc_reset_suspend_mode,
+   30| 				       pmc);
+   31| 	if (err)
+   32| 		return err;
+   33| 
+   34| 	/* take over the memory region from the early initialization */
+   35| 	pmc->base = devm_platform_ioremap_resource(pdev, 0);
+   36| 	if (IS_ERR(pmc->base))
+   37| 		return PTR_ERR(pmc->base);
+   38| 
+   39| 	if (pmc->soc->has_single_mmio_aperture) {
+   40| 		pmc->wake = pmc->base;
+   41| 		pmc->aotag = pmc->base;
+   42| 		pmc->scratch = pmc->base;
+   43| 	} else {
+   44| 		pmc->wake = devm_platform_ioremap_resource_byname(pdev, "wake");
+   45| 		if (IS_ERR(pmc->wake))
+   46| 			return PTR_ERR(pmc->wake);
+   47| 
+   48| 		/* "aotag" is an optional aperture */
+   49| 		res = platform_get_resource_byname(pdev, IORESOURCE_MEM,
+   50| 						   "aotag");
+   51| 		if (res) {
+   52| 			pmc->aotag = devm_ioremap_resource(&pdev->dev, res);
+   53| 			if (IS_ERR(pmc->aotag))
+   54| 				return PTR_ERR(pmc->aotag);
+   55| 		} else {
+   56| 			pmc->aotag = NULL;
+   57| 		}
+   58| 
+   59| 		/* "scratch" is an optional aperture */
+   60| 		res = platform_get_resource_byname(pdev, IORESOURCE_MEM,
+   61| 						   "scratch");
+   62| 		if (res) {
+   63| 			pmc->scratch = devm_ioremap_resource(&pdev->dev, res);
+   64| 			if (IS_ERR(pmc->scratch))
+   65| 				return PTR_ERR(pmc->scratch);
+   66| 		} else {
+   67| 			pmc->scratch = NULL;
+   68| 		}
+   69| 	}
+   70| 
+   71| 	pmc->clk = devm_clk_get_optional(&pdev->dev, "pclk");
+   72| 	if (IS_ERR(pmc->clk))
+   73| 		return dev_err_probe(&pdev->dev, PTR_ERR(pmc->clk),
+   74| 				     "failed to get pclk\n");
+   75| 
+   76| 	tegra_pmc_init_common(pmc, pdev->dev.of_node);
+   77| 
+   78| 	/*
+   79| 	 * PMC should be last resort for restarting since it soft-resets
+   80| 	 * CPU without resetting everything else.
+   81| 	 */
+   82| 	if (pmc->scratch) {
+   83| 		pmc->reboot_notifier.notifier_call = tegra_pmc_reboot_notify;
+   84| 
+   85| 		err = devm_register_reboot_notifier(&pdev->dev,
+   86| 						    &pmc->reboot_notifier);
+   87| 		if (err) {
+   88| 			dev_err(&pdev->dev,
+   89| 				"unable to register reboot notifier, %d\n",
+   90| 				err);
+   91| 			return err;
+   92| 		}
+   93| 	}
+   94| 
+   95| 	if (dev_to_node(&pdev->dev) == NUMA_NO_NODE) {
+   96| 		err = devm_register_sys_off_handler(&pdev->dev,
+   97| 						    SYS_OFF_MODE_RESTART,
+   98| 						    SYS_OFF_PRIO_LOW,
+   99| 						    tegra_pmc_restart_handler,
+  100| 						    pmc);
+  101| 		if (err) {
+  102| 			dev_err(&pdev->dev,
+  103| 				"failed to register sys-off handler: %d\n",
+  104| 				err);
+  105| 			return err;
+  106| 		}
+  107| 	}
+  108| 
+  109| 	/*
+  110| 	 * PMC should be primary power-off method on Grouper if it soft-resets
+  111| 	 * CPU, asking bootloader to shutdown hardware.
+  112| 	 */
+  113| 	if (of_machine_is_compatible("asus,grouper")) {
+  114| 		err = devm_register_sys_off_handler(&pdev->dev,
+  115| 						    SYS_OFF_MODE_POWER_OFF,
+  116| 						    SYS_OFF_PRIO_FIRMWARE,
+  117| 						    tegra_pmc_grouper_power_off_handler,
+  118| 						    pmc);
+  119| 		if (err) {
+  120| 			dev_err(&pdev->dev, "failed to register sys-off handler: %d\n",
+  121| 				err);
+  122| 			return err;
+  123| 		}
+  124| 	}
+  125| 
+  126| 	/*
+  127| 	 * PCLK clock rate can't be retrieved using CLK API because it
+  128| 	 * causes lockup if CPU enters LP2 idle state from some other
+  129| 	 * CLK notifier, hence we're caching the rate's value locally.
+  130| 	 */
+  131| 	if (pmc->clk) {
+  132| 		pmc->clk_nb.notifier_call = tegra_pmc_clk_notify_cb;
+  133| 		err = devm_clk_notifier_register(&pdev->dev, pmc->clk,
+  134| 						 &pmc->clk_nb);
+  135| 		if (err) {
+  136| 			dev_err(&pdev->dev,
+  137| 				"failed to register clk notifier\n");
+  138| 			return err;
+  139| 		}
+  140| 
+  141| 		pmc->rate = clk_get_rate(pmc->clk);
+  142| 	}
+  143| 
+  144| 	err = tegra_pmc_init(pmc);
+  145| 	if (err < 0) {
+  146| 		dev_err(&pdev->dev, "failed to initialize PMC: %d\n", err);
+  147| 		return err;
+  148| 	}
+  149| 
+  150| 	tegra_pmc_init_tsense_reset(pmc);
+  151| 
+  152| 	tegra_pmc_reset_sysfs_init(pmc);
+  153| 
+  154| 	err = tegra_pmc_pinctrl_init(pmc);
+  155| 	if (err)
+  156| 		goto cleanup_sysfs;
+  157| 
+  158| 	err = tegra_pmc_regmap_init(pmc);
+  159| 	if (err < 0)
+  160| 		goto cleanup_sysfs;
+  161| 
+  162| 	err = tegra_powergate_init(pmc, pdev->dev.of_node);
+  163| 	if (err < 0)
+  164| 		goto cleanup_powergates;
+  165| 
+  166| 	err = tegra_pmc_irq_init(pmc);
+  167| 	if (err < 0)
+  168| 		goto cleanup_powergates;
+  169| 
+  170| #if defined(CONFIG_ARM)
+  171| 	mutex_lock(&early_pmc->powergates_lock);
+  172| 	early_pmc->rate = pmc->rate;
+  173| 	iounmap(early_pmc->base);
+  174| 	early_pmc->base = pmc->base;
+  175| 	mutex_unlock(&early_pmc->powergates_lock);
+  176| #endif
+  177| 
+  178| 	tegra_pmc_clock_register(pmc, pdev->dev.of_node);
+  179| 	platform_set_drvdata(pdev, pmc);
+  180| 	tegra_pm_init_suspend();
+  181| 
+  182| 	/* Some wakes require specific filter configuration */
+  183| 	if (pmc->soc->set_wake_filters)
+  184| 		pmc->soc->set_wake_filters(pmc);
+  185| 
+  186| 	if (pmc->soc->num_powergates)
+  187| 		debugfs_create_file("powergate", 0444, NULL, pmc, &powergate_fops);
+  188| 
+  189| 	return 0;
+  190| 
+  191| cleanup_powergates:
+  192| 	tegra_powergate_remove_all(pdev->dev.of_node);
+  193| cleanup_sysfs:
+  194| 	device_remove_file(&pdev->dev, &dev_attr_reset_reason);
+  195| 	device_remove_file(&pdev->dev, &dev_attr_reset_level);
+  196| 
+  197| 	return err;
+  198| }
+===== END OF B5940 =====
+===== CONTEXT FOR B5940 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function tegra_pmc_reset_suspend_mode() (referenced by the target function) ---- */
+static void tegra_pmc_reset_suspend_mode(void *data)
+{
+	struct tegra_pmc *pmc = data;
+
+	pmc->suspend_mode = TEGRA_SUSPEND_NOT_READY;
+}
+
+/* ---- same file: function tegra_pmc_restart_handler() (referenced by the target function) ---- */
+static int tegra_pmc_restart_handler(struct sys_off_data *data)
+{
+	struct tegra_pmc *pmc = data->cb_data;
+
+	tegra_pmc_restart(pmc);
+
+	return NOTIFY_DONE;
+}
+
+/* ---- same file: function tegra_pmc_reboot_notify() (referenced by the target function) ---- */
+static int tegra_pmc_reboot_notify(struct notifier_block *this,
+				   unsigned long action, void *data)
+{
+	struct tegra_pmc *pmc = container_of(this, struct tegra_pmc,
+					     reboot_notifier);
+	if (action == SYS_RESTART)
+		tegra_pmc_program_reboot_reason(pmc, data);
+
+	return NOTIFY_DONE;
+}
+
+/* ---- same file: function tegra_pmc_regmap_init() (referenced by the target function) ---- */
+static int tegra_pmc_regmap_init(struct tegra_pmc *pmc)
+{
+	struct regmap *regmap;
+	int err;
+
+	if (pmc->soc->has_usb_sleepwalk) {
+		regmap = devm_regmap_init(pmc->dev, NULL, pmc, &usb_sleepwalk_regmap_config);
+		if (IS_ERR(regmap)) {
+			err = PTR_ERR(regmap);
+			dev_err(pmc->dev, "failed to allocate register map (%d)\n", err);
+			return err;
+		}
+	}
+
+	return 0;
+}
+
+/* ---- same file: function tegra_pmc_grouper_power_off_handler() (referenced by the target function) ---- */
+static int tegra_pmc_grouper_power_off_handler(struct sys_off_data *data)
+{
+	struct tegra_pmc *pmc = data->cb_data;
+
+	/*
+	 * Reboot Nexus 7 into special bootloader mode if USB cable is
+	 * connected in order to display battery status and power off.
+	 */
+	if (power_supply_is_system_supplied()) {
+		const u32 go_to_charger_mode = 0xa5a55a5a;
+
+		tegra_pmc_writel(pmc, go_to_charger_mode, PMC_SCRATCH37);
+		tegra_pmc_restart(pmc);
+	}
+
+	return NOTIFY_DONE;
+}
+
+/* ---- same file: function tegra_pmc_init_common() (referenced by the target function) ---- */
+static void tegra_pmc_init_common(struct tegra_pmc *pmc, struct device_node *np)
+{
+	unsigned int i;
+
+	if (pmc->soc->maybe_tz_only)
+		pmc->tz_only = tegra_pmc_detect_tz_only(pmc);
+
+	/* Create a bitmap of the available and valid partitions */
+	for (i = 0; i < pmc->soc->num_powergates; i++)
+		if (pmc->soc->powergates[i])
+			set_bit(i, pmc->powergates_available);
+
+	/*
+	 * Invert the interrupt polarity if a PMC device tree node exists and
+	 * contains the nvidia,invert-interrupt property.
+	 */
+	pmc->soc->setup_irq_polarity(pmc, np);
+}
+
+/* ---- same file: function tegra_pmc_reset_sysfs_init() (referenced by the target function) ---- */
+static void tegra_pmc_reset_sysfs_init(struct tegra_pmc *pmc)
+{
+	struct device *dev = pmc->dev;
+	int err = 0;
+
+	if (pmc->soc->reset_sources) {
+		err = device_create_file(dev, &dev_attr_reset_reason);
+		if (err < 0)
+			dev_warn(dev,
+				 "failed to create attr \"reset_reason\": %d\n",
+				 err);
+	}
+
+	if (pmc->soc->reset_levels) {
+		err = device_create_file(dev, &dev_attr_reset_level);
+		if (err < 0)
+			dev_warn(dev,
+				 "failed to create attr \"reset_level\": %d\n",
+				 err);
+	}
+}
+
+/* ---- same file: function tegra_pmc_pinctrl_init() (referenced by the target function) ---- */
+static int tegra_pmc_pinctrl_init(struct tegra_pmc *pmc)
+{
+	int err;
+
+	if (!pmc->soc->num_pin_descs)
+		return 0;
+
+	tegra_pmc_pctl_desc.name = dev_name(pmc->dev);
+	tegra_pmc_pctl_desc.pins = pmc->soc->pin_descs;
+	tegra_pmc_pctl_desc.npins = pmc->soc->num_pin_descs;
+
+	pmc->pctl_dev = devm_pinctrl_register(pmc->dev, &tegra_pmc_pctl_desc,
+					      pmc);
+	if (IS_ERR(pmc->pctl_dev)) {
+		err = PTR_ERR(pmc->pctl_dev);
+		dev_err(pmc->dev, "failed to register pin controller: %d\n",
+			err);
+		return err;
+	}
+
+	return 0;
+}
+
+/* ---- same file: function tegra_pmc_clk_notify_cb() (referenced by the target function) ---- */
+static int tegra_pmc_clk_notify_cb(struct notifier_block *nb,
+				   unsigned long action, void *ptr)
+{
+	struct tegra_pmc *pmc = container_of(nb, struct tegra_pmc, clk_nb);
+	struct clk_notifier_data *data = ptr;
+
+	switch (action) {
+	case PRE_RATE_CHANGE:
+		mutex_lock(&pmc->powergates_lock);
+		break;
+
+	case POST_RATE_CHANGE:
+		pmc->rate = data->new_rate;
+		fallthrough;
+
+	case ABORT_RATE_CHANGE:
+		mutex_unlock(&pmc->powergates_lock);
+		break;
+
+	default:
+		WARN_ON_ONCE(1);
+		return notifier_from_errno(-EINVAL);
+	}
+
+	return NOTIFY_OK;
+}
+
+/* ---- same file: function tegra_powergate_remove_all() (referenced by the target function) ---- */
+static void tegra_powergate_remove_all(struct device_node *parent)
+{
+	struct generic_pm_domain *genpd;
+	struct device_node *np, *child;
+
+	np = of_get_child_by_name(parent, "powergates");
+	if (!np)
+		return;
+
+	for_each_child_of_node(np, child) {
+		of_genpd_del_provider(child);
+
+		genpd = of_genpd_remove_last(child);
+		if (IS_ERR(genpd))
+			continue;
+
+		tegra_powergate_remove(genpd);
+	}
+
+	of_node_put(np);
+
+	np = of_get_child_by_name(parent, "core-domain");
+	if (np) {
+		of_genpd_del_provider(np);
+		of_genpd_remove_last(np);
+	}
+}
+
+/* ---- same file: function tegra_pmc_irq_init() (referenced by the target function) ---- */
+static int tegra_pmc_irq_init(struct tegra_pmc *pmc)
+{
+	struct irq_domain *parent = NULL;
+	struct device_node *np;
+
+	np = of_irq_find_parent(pmc->dev->of_node);
+	if (np) {
+		parent = irq_find_host(np);
+		of_node_put(np);
+	}
+
+	if (!parent)
+		return 0;
+
+	pmc->irq.name = dev_name(pmc->dev);
+	pmc->irq.irq_mask = tegra_irq_mask_parent;
+	pmc->irq.irq_unmask = tegra_irq_unmask_parent;
+	pmc->irq.irq_eoi = tegra_irq_eoi_parent;
+	pmc->irq.irq_set_affinity = tegra_irq_set_affinity_parent;
+	pmc->irq.irq_set_type = pmc->soc->irq_set_type;
+	pmc->irq.irq_set_wake = pmc->soc->irq_set_wake;
+
+	pmc->domain = irq_domain_create_hierarchy(parent, 0, 96, dev_fwnode(pmc->dev),
+						  &tegra_pmc_irq_domain_ops, pmc);
+	if (!pmc->domain) {
+		dev_err(pmc->dev, "failed to allocate domain\n");
+		return -ENOMEM;
+	}
+
+	return 0;
+}
+
+/* ---- same file: function tegra_pmc_init() (referenced by the target function) ---- */
+static int tegra_pmc_init(struct tegra_pmc *pmc)
+{
+	if (pmc->soc->max_wake_events > 0) {
+		pmc->wake_type_level_map = bitmap_zalloc(pmc->soc->max_wake_events, GFP_KERNEL);
+		if (!pmc->wake_type_level_map)
+			return -ENOMEM;
+
+		pmc->wake_type_dual_edge_map = bitmap_zalloc(pmc->soc->max_wake_events, GFP_KERNEL);
+		if (!pmc->wake_type_dual_edge_map)
+			return -ENOMEM;
+
+		pmc->wake_sw_status_map = bitmap_zalloc(pmc->soc->max_wake_events, GFP_KERNEL);
+		if (!pmc->wake_sw_status_map)
+			return -ENOMEM;
+
+		pmc->wake_cntrl_level_map = bitmap_zalloc(pmc->soc->max_wake_events, GFP_KERNEL);
+		if (!pmc->wake_cntrl_level_map)
+			return -ENOMEM;
+
+		pmc->wake_status = kcalloc(pmc->soc->max_wake_vectors, sizeof(u32), GFP_KERNEL);
+		if (!pmc->wake_status)
+			return -ENOMEM;
+
+		/*
+		 * Initialize IRQ work for processing wake IRQs. Must use
+		 * HARD_IRQ variant to run in hard IRQ context on PREEMPT_RT
+		 * because we call generic_handle_irq() which requires hard
+		 * IRQ context.
+		 */
+		pmc->wake_work = IRQ_WORK_INIT_HARD(tegra186_pmc_wake_handler);
+	}
+
+	if (pmc->soc->init)
+		pmc->soc->init(pmc);
+
+	return 0;
+}
+
+/* ---- same file: definition referenced by the target function ---- */
+static struct platform_driver tegra_pmc_driver = {
+	.driver = {
+		.name = "tegra-pmc",
+		.suppress_bind_attrs = true,
+		.of_match_table = tegra_pmc_match,
+#if defined(CONFIG_PM_SLEEP) && defined(CONFIG_ARM)
+		.pm = &tegra_pmc_pm_ops,
+#endif
+		.sync_state = tegra_pmc_sync_state,
+	},
+	.probe = tegra_pmc_probe,
+};
+builtin_platform_driver(tegra_pmc_driver);
+
+===== END OF CONTEXT FOR B5940 =====
+
+===== FUNCTION B3484 =====
+   1| static void zap_huge_pmd_folio(struct mm_struct *mm, struct vm_area_struct *vma,
+   2| 		pmd_t pmdval, struct folio *folio, bool is_present)
+   3| {
+   4| 	const bool is_device_private = folio_is_device_private(folio);
+   5| 
+   6| 	/* Present and device private folios are rmappable. */
+   7| 	if (is_present || is_device_private)
+   8| 		folio_remove_rmap_pmd(folio, &folio->page, vma);
+   9| 
+  10| 	if (folio_test_anon(folio)) {
+  11| 		add_mm_counter(mm, MM_ANONPAGES, -HPAGE_PMD_NR);
+  12| 	} else {
+  13| 		add_mm_counter(mm, mm_counter_file(folio),
+  14| 			       -HPAGE_PMD_NR);
+  15| 
+  16| 		if (is_present && pmd_dirty(pmdval))
+  17| 			folio_mark_dirty(folio);
+  18| 		if (is_present && pmd_young(pmdval) &&
+  19| 		    likely(vma_has_recency(vma)))
+  20| 			folio_mark_accessed(folio);
+  21| 	}
+  22| 
+  23| 	/* Device private folios are pinned. */
+  24| 	if (is_device_private)
+  25| 		folio_put(folio);
+  26| }
+===== END OF B3484 =====
+===== CONTEXT FOR B3484 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function zap_huge_pmd() (it references the target function) ---- */
+bool zap_huge_pmd(struct mmu_gather *tlb, struct vm_area_struct *vma,
+		 pmd_t *pmd, unsigned long addr)
+{
+	struct mm_struct *mm = tlb->mm;
+	struct folio *folio = NULL;
+	bool is_present = false;
+	bool has_deposit;
+	spinlock_t *ptl;
+	pmd_t orig_pmd;
+
+	tlb_change_page_size(tlb, HPAGE_PMD_SIZE);
+
+	ptl = __pmd_trans_huge_lock(pmd, vma);
+	if (!ptl)
+		return false;
+	/*
+	 * For architectures like ppc64 we look at deposited pgtable
+	 * when calling pmdp_huge_get_and_clear. So do the
+	 * pgtable_trans_huge_withdraw after finishing pmdp related
+	 * operations.
+	 */
+	orig_pmd = pmdp_huge_get_and_clear_full(vma, addr, pmd,
+						tlb->fullmm);
+	arch_check_zapped_pmd(vma, orig_pmd);
+	tlb_remove_pmd_tlb_entry(tlb, pmd, addr);
+
+	is_present = pmd_present(orig_pmd);
+	folio = normal_or_softleaf_folio_pmd(vma, addr, orig_pmd, is_present);
+	has_deposit = vma_has_deposited_pgtable(vma);
+	if (folio)
+		zap_huge_pmd_folio(mm, vma, orig_pmd, folio, is_present);
+	if (has_deposit)
+		zap_deposited_table(mm, pmd);
+
+	spin_unlock(ptl);
+	if (is_present && folio)
+		tlb_remove_page_size(tlb, &folio->page, HPAGE_PMD_SIZE);
+	return true;
+}
+
+===== END OF CONTEXT FOR B3484 =====
+
+===== FUNCTION B7176 =====
+   1| int tty_port_open(struct tty_port *port, struct tty_struct *tty,
+   2| 							struct file *filp)
+   3| {
+   4| 	scoped_guard(spinlock_irq, &port->lock)
+   5| 		++port->count;
+   6| 	tty_port_tty_set(port, tty);
+   7| 
+   8| 	/*
+   9| 	 * Do the device-specific open only if the hardware isn't
+  10| 	 * already initialized. Serialize open and shutdown using the
+  11| 	 * port mutex.
+  12| 	 */
+  13| 
+  14| 	scoped_guard(mutex, &port->mutex) {
+  15| 		if (tty_port_initialized(port))
+  16| 			break;
+  17| 		clear_bit(TTY_IO_ERROR, &tty->flags);
+  18| 		if (port->ops->activate) {
+  19| 			int retval = port->ops->activate(port, tty);
+  20| 			if (retval) {
+  21| 				set_bit(TTY_IO_ERROR, &tty->flags);
+  22| 				return retval;
+  23| 			}
+  24| 		}
+  25| 		tty_port_set_initialized(port, true);
+  26| 	}
+  27| 	return tty_port_block_til_ready(port, tty, filp);
+  28| }
+===== END OF B7176 =====
+===== CONTEXT FOR B7176 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function tty_port_tty_set() (referenced by the target function) ---- */
+void tty_port_tty_set(struct tty_port *port, struct tty_struct *tty)
+{
+	guard(spinlock_irqsave)(&port->lock);
+	tty_kref_put(port->tty);
+	port->tty = tty_kref_get(tty);
+}
+
+/* ---- same file: function tty_port_block_til_ready() (referenced by the target function) ---- */
+int tty_port_block_til_ready(struct tty_port *port,
+				struct tty_struct *tty, struct file *filp)
+{
+	int do_clocal = 0, retval;
+	DEFINE_WAIT(wait);
+
+	/* if non-blocking mode is set we can pass directly to open unless
+	 * the port has just hung up or is in another error state.
+	 */
+	if (tty_io_error(tty)) {
+		tty_port_set_active(port, true);
+		return 0;
+	}
+	if (filp == NULL || (filp->f_flags & O_NONBLOCK)) {
+		/* Indicate we are open */
+		if (C_BAUD(tty))
+			tty_port_raise_dtr_rts(port);
+		tty_port_set_active(port, true);
+		return 0;
+	}
+
+	if (C_CLOCAL(tty))
+		do_clocal = 1;
+
+	/* Block waiting until we can proceed. We may need to wait for the
+	 * carrier, but we must also wait for any close that is in progress
+	 * before the next open may complete.
+	 */
+
+	retval = 0;
+
+	/* The port lock protects the port counts */
+	scoped_guard(spinlock_irqsave, &port->lock) {
+		port->count--;
+		port->blocked_open++;
+	}
+
+	while (1) {
+		/* Indicate we are open */
+		if (C_BAUD(tty) && tty_port_initialized(port))
+			tty_port_raise_dtr_rts(port);
+
+		prepare_to_wait(&port->open_wait, &wait, TASK_INTERRUPTIBLE);
+		/* Check for a hangup or uninitialised port.
+		 * Return accordingly.
+		 */
+		if (tty_hung_up_p(filp) || !tty_port_initialized(port)) {
+			if (port->flags & ASYNC_HUP_NOTIFY)
+				retval = -EAGAIN;
+			else
+				retval = -ERESTARTSYS;
+			break;
+		}
+		/*
+		 * Probe the carrier. For devices with no carrier detect
+		 * tty_port_carrier_raised will always return true.
+		 * Never ask drivers if CLOCAL is set, this causes troubles
+		 * on some hardware.
+		 */
+		if (do_clocal || tty_port_carrier_raised(port))
+			break;
+		if (signal_pending(current)) {
+			retval = -ERESTARTSYS;
+			break;
+		}
+		tty_unlock(tty);
+		schedule();
+		tty_lock(tty);
+	}
+	finish_wait(&port->open_wait, &wait);
+
+	/* Update counts. A parallel hangup will have set count to zero and
+	 * we must not mess that up further.
+	 */
+	scoped_guard(spinlock_irqsave, &port->lock) {
+		if (!tty_hung_up_p(filp))
+			port->count++;
+		port->blocked_open--;
+	}
+	if (retval == 0)
+	/* ... rest of this item omitted for length ... */
+
+/* ---- same file: definition referenced by the target function ---- */
+EXPORT_SYMBOL(tty_port_open);
+
+===== END OF CONTEXT FOR B7176 =====
+
+===== FUNCTION B8636 =====
+    1| static int key_or_keyring_common(struct key *dest_keyring,
+    2| 				 const struct key_type *type,
+    3| 				 const union key_payload *payload,
+    4| 				 struct key *trusted, bool check_dest)
+    5| {
+    6| 	const struct public_key_signature *sig;
+    7| 	struct key *key = NULL;
+    8| 	int ret;
+    9| 
+   10| 	pr_devel("==>%s()\n", __func__);
+   11| 
+   12| 	if (!dest_keyring)
+   13| 		return -ENOKEY;
+   14| 	else if (dest_keyring->type != &key_type_keyring)
+   15| 		return -EOPNOTSUPP;
+   16| 
+   17| 	if (!trusted && !check_dest)
+   18| 		return -ENOKEY;
+   19| 
+   20| 	if (type != &key_type_asymmetric)
+   21| 		return -EOPNOTSUPP;
+   22| 
+   23| 	sig = payload->data[asym_auth];
+   24| 	if (!sig)
+   25| 		return -ENOPKG;
+   26| 	if (!sig->auth_ids[0] && !sig->auth_ids[1] && !sig->auth_ids[2])
+   27| 		return -ENOKEY;
+   28| 
+   29| 	if (trusted) {
+   30| 		if (trusted->type == &key_type_keyring) {
+   31| 			/* See if we have a key that signed this one. */
+   32| 			key = find_asymmetric_key(trusted, sig->auth_ids[0],
+   33| 						  sig->auth_ids[1],
+   34| 						  sig->auth_ids[2], false);
+   35| 			if (IS_ERR(key))
+   36| 				key = NULL;
+   37| 		} else if (trusted->type == &key_type_asymmetric) {
+   38| 			const struct asymmetric_key_id **signer_ids;
+   39| 
+   40| 			signer_ids = (const struct asymmetric_key_id **)
+   41| 				asymmetric_key_ids(trusted)->id;
+   42| 
+   43| 			/*
+   44| 			 * The auth_ids come from the candidate key (the
+   45| 			 * one that is being considered for addition to
+   46| 			 * dest_keyring) and identify the key that was
+   47| 			 * used to sign.
+   48| 			 *
+   49| 			 * The signer_ids are identifiers for the
+   50| 			 * signing key specified for dest_keyring.
+   51| 			 *
+   52| 			 * The first auth_id is the preferred id, 2nd and
+   53| 			 * 3rd are the fallbacks. If exactly one of
+   54| 			 * auth_ids[0] and auth_ids[1] is present, it may
+   55| 			 * match either signer_ids[0] or signed_ids[1].
+   56| 			 * If both are present the first one may match
+   57| 			 * either signed_id but the second one must match
+   58| 			 * the second signer_id. If neither of them is
+   59| 			 * available, auth_ids[2] is matched against
+   60| 			 * signer_ids[2] as a fallback.
+   61| 			 */
+   62| 			if (!sig->auth_ids[0] && !sig->auth_ids[1]) {
+   63| 				if (asymmetric_key_id_same(signer_ids[2],
+   64| 							   sig->auth_ids[2]))
+   65| 					key = __key_get(trusted);
+   66| 
+   67| 			} else if (!sig->auth_ids[0] || !sig->auth_ids[1]) {
+   68| 				const struct asymmetric_key_id *auth_id;
+   69| 
+   70| 				auth_id = sig->auth_ids[0] ?: sig->auth_ids[1];
+   71| 				if (match_either_id(signer_ids, auth_id))
+   72| 					key = __key_get(trusted);
+   73| 
+   74| 			} else if (asymmetric_key_id_same(signer_ids[1],
+   75| 							  sig->auth_ids[1]) &&
+   76| 				   match_either_id(signer_ids,
+   77| 						   sig->auth_ids[0])) {
+   78| 				key = __key_get(trusted);
+   79| 			}
+   80| 		} else {
+   81| 			return -EOPNOTSUPP;
+   82| 		}
+   83| 	}
+   84| 
+   85| 	if (check_dest && !key) {
+   86| 		/* See if the destination has a key that signed this one. */
+   87| 		key = find_asymmetric_key(dest_keyring, sig->auth_ids[0],
+   88| 					  sig->auth_ids[1], sig->auth_ids[2],
+   89| 					  false);
+   90| 		if (IS_ERR(key))
+   91| 			key = NULL;
+   92| 	}
+   93| 
+   94| 	if (!key)
+   95| 		return -ENOKEY;
+   96| 
+   97| 	ret = key_validate(key);
+   98| 	if (ret == 0)
+   99| 		ret = verify_signature(key, sig);
+  100| 
+  101| 	key_put(key);
+  102| 	return ret;
+  103| }
+===== END OF B8636 =====
+===== CONTEXT FOR B8636 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function match_either_id() (referenced by the target function) ---- */
+static bool match_either_id(const struct asymmetric_key_id **pair,
+			    const struct asymmetric_key_id *single)
+{
+	return (asymmetric_key_id_same(pair[0], single) ||
+		asymmetric_key_id_same(pair[1], single));
+}
+
+/* ---- same file: function restrict_link_by_key_or_keyring() (it references the target function) ---- */
+int restrict_link_by_key_or_keyring(struct key *dest_keyring,
+				    const struct key_type *type,
+				    const union key_payload *payload,
+				    struct key *trusted)
+{
+	return key_or_keyring_common(dest_keyring, type, payload, trusted,
+				     false);
+}
+
+/* ---- same file: function restrict_link_by_key_or_keyring_chain() (it references the target function) ---- */
+int restrict_link_by_key_or_keyring_chain(struct key *dest_keyring,
+					  const struct key_type *type,
+					  const union key_payload *payload,
+					  struct key *trusted)
+{
+	return key_or_keyring_common(dest_keyring, type, payload, trusted,
+				     true);
+}
+
+===== END OF CONTEXT FOR B8636 =====
+
+END OF BATCH e5_post_ctx_B05

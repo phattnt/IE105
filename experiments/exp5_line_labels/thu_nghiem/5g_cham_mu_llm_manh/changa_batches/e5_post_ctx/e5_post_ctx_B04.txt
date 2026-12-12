@@ -1,0 +1,1851 @@
+BATCH e5_post_ctx_B04: 9 functions. IDs in order: B3547, B9692, B3298, B6460, B2172, B7634, B4283, B4596, B8034
+
+===== FUNCTION B3547 =====
+   1| int amdgpu_gem_userptr_ioctl(struct drm_device *dev, void *data,
+   2| 			     struct drm_file *filp)
+   3| {
+   4| 	struct ttm_operation_ctx ctx = { true, false };
+   5| 	struct amdgpu_device *adev = drm_to_adev(dev);
+   6| 	struct drm_amdgpu_gem_userptr *args = data;
+   7| 	struct amdgpu_fpriv *fpriv = filp->driver_priv;
+   8| 	struct drm_gem_object *gobj;
+   9| 	struct amdgpu_hmm_range *range;
+  10| 	struct amdgpu_bo *bo;
+  11| 	uint32_t handle;
+  12| 	int r;
+  13| 
+  14| 	args->addr = untagged_addr(args->addr);
+  15| 
+  16| 	if (offset_in_page(args->addr | args->size))
+  17| 		return -EINVAL;
+  18| 
+  19| 	if (!access_ok((void __user *)(uintptr_t)args->addr, args->size))
+  20| 		return -EFAULT;
+  21| 
+  22| 	/* reject unknown flag values */
+  23| 	if (args->flags & ~(AMDGPU_GEM_USERPTR_READONLY |
+  24| 	    AMDGPU_GEM_USERPTR_ANONONLY | AMDGPU_GEM_USERPTR_VALIDATE |
+  25| 	    AMDGPU_GEM_USERPTR_REGISTER))
+  26| 		return -EINVAL;
+  27| 
+  28| 	if (!(args->flags & AMDGPU_GEM_USERPTR_READONLY) &&
+  29| 	     !(args->flags & AMDGPU_GEM_USERPTR_REGISTER)) {
+  30| 
+  31| 		/* if we want to write to it we must install a MMU notifier */
+  32| 		return -EACCES;
+  33| 	}
+  34| 
+  35| 	/* create a gem object to contain this object in */
+  36| 	r = amdgpu_gem_object_create(adev, args->size, 0, AMDGPU_GEM_DOMAIN_CPU,
+  37| 				     0, ttm_bo_type_device, NULL, &gobj, fpriv->xcp_id + 1);
+  38| 	if (r)
+  39| 		return r;
+  40| 
+  41| 	bo = gem_to_amdgpu_bo(gobj);
+  42| 	bo->preferred_domains = AMDGPU_GEM_DOMAIN_GTT;
+  43| 	bo->allowed_domains = AMDGPU_GEM_DOMAIN_GTT;
+  44| 	bo->parent = amdgpu_bo_ref(fpriv->vm.root.bo);
+  45| 	r = amdgpu_ttm_tt_set_userptr(&bo->tbo, args->addr, args->flags);
+  46| 	if (r)
+  47| 		goto release_object;
+  48| 
+  49| 	r = amdgpu_hmm_register(bo, args->addr);
+  50| 	if (r)
+  51| 		goto release_object;
+  52| 
+  53| 	if (args->flags & AMDGPU_GEM_USERPTR_VALIDATE) {
+  54| 		range = amdgpu_hmm_range_alloc(NULL);
+  55| 		if (unlikely(!range))
+  56| 			return -ENOMEM;
+  57| 		r = amdgpu_ttm_tt_get_user_pages(bo, range);
+  58| 		if (r) {
+  59| 			amdgpu_hmm_range_free(range);
+  60| 			goto release_object;
+  61| 		}
+  62| 		r = amdgpu_bo_reserve(bo, true);
+  63| 		if (r)
+  64| 			goto user_pages_done;
+  65| 
+  66| 		amdgpu_ttm_tt_set_user_pages(bo->tbo.ttm, range);
+  67| 
+  68| 		amdgpu_bo_placement_from_domain(bo, AMDGPU_GEM_DOMAIN_GTT);
+  69| 		r = ttm_bo_validate(&bo->tbo, &bo->placement, &ctx);
+  70| 		amdgpu_bo_unreserve(bo);
+  71| 		if (r)
+  72| 			goto user_pages_done;
+  73| 	}
+  74| 
+  75| 	r = drm_gem_handle_create(filp, gobj, &handle);
+  76| 	if (r)
+  77| 		goto user_pages_done;
+  78| 
+  79| 	args->handle = handle;
+  80| 
+  81| user_pages_done:
+  82| 	if (args->flags & AMDGPU_GEM_USERPTR_VALIDATE)
+  83| 		amdgpu_hmm_range_free(range);
+  84| release_object:
+  85| 	drm_gem_object_put(gobj);
+  86| 
+  87| 	return r;
+  88| }
+===== END OF B3547 =====
+===== CONTEXT FOR B3547 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function amdgpu_gem_object_create() (referenced by the target function) ---- */
+int amdgpu_gem_object_create(struct amdgpu_device *adev, unsigned long size,
+			     int alignment, u32 initial_domain,
+			     u64 flags, enum ttm_bo_type type,
+			     struct dma_resv *resv,
+			     struct drm_gem_object **obj, int8_t xcp_id_plus1)
+{
+	struct amdgpu_bo *bo;
+	struct amdgpu_bo_user *ubo;
+	struct amdgpu_bo_param bp;
+	int r;
+
+	memset(&bp, 0, sizeof(bp));
+	*obj = NULL;
+	flags |= AMDGPU_GEM_CREATE_VRAM_WIPE_ON_RELEASE;
+
+	bp.size = size;
+	bp.byte_align = alignment;
+	bp.type = type;
+	bp.resv = resv;
+	bp.preferred_domain = initial_domain;
+	bp.flags = flags;
+	bp.domain = initial_domain;
+	bp.bo_ptr_size = sizeof(struct amdgpu_bo);
+	bp.xcp_id_plus1 = xcp_id_plus1;
+
+	r = amdgpu_bo_create_user(adev, &bp, &ubo);
+	if (r)
+		return r;
+
+	bo = &ubo->bo;
+	*obj = &bo->tbo.base;
+
+	return 0;
+}
+
+===== END OF CONTEXT FOR B3547 =====
+
+===== FUNCTION B9692 =====
+   1| int ovl_fileattr_set(const struct mnt_idmap *idmap,
+   2| 		     struct dentry *dentry, struct file_kattr *fa)
+   3| {
+   4| 	struct inode *inode = d_inode(dentry);
+   5| 	struct path upperpath;
+   6| 	unsigned int flags;
+   7| 	int err;
+   8| 
+   9| 	/*
+  10| 	 * Lookup refuses a directory that does not agree with the casefold
+  11| 	 * state of the mount. Only FS_IOC_SETFLAGS can ask for a change.
+  12| 	 */
+  13| 	if (S_ISDIR(inode->i_mode) && fa->flags_valid &&
+  14| 	    !!(fa->flags & FS_CASEFOLD_FL) != OVL_FS(inode->i_sb)->casefold)
+  15| 		return -EOPNOTSUPP;
+  16| 
+  17| 	err = ovl_copy_up(dentry);
+  18| 	if (!err) {
+  19| 		ovl_path_real(dentry, &upperpath);
+  20| 
+  21| 		err = ovl_want_write(dentry);
+  22| 		if (err)
+  23| 			goto out;
+  24| 
+  25| 		with_ovl_creds(inode->i_sb) {
+  26| 			/*
+  27| 			 * Store immutable/append-only flags in xattr and clear them
+  28| 			 * in upper fileattr (in case they were set by older kernel)
+  29| 			 * so children of "ovl-immutable" directories lower aliases of
+  30| 			 * "ovl-immutable" hardlinks could be copied up.
+  31| 			 * Clear xattr when flags are cleared.
+  32| 			 */
+  33| 			err = ovl_set_protattr(inode, upperpath.dentry, fa);
+  34| 			if (!err)
+  35| 				err = ovl_real_fileattr_set(&upperpath, fa);
+  36| 		}
+  37| 		ovl_drop_write(dentry);
+  38| 
+  39| 		/*
+  40| 		 * Merge real inode flags with inode flags read from
+  41| 		 * overlay.protattr xattr
+  42| 		 */
+  43| 		flags = ovl_inode_real(inode)->i_flags & OVL_COPY_I_FLAGS_MASK;
+  44| 
+  45| 		BUILD_BUG_ON(OVL_PROT_I_FLAGS_MASK & ~OVL_COPY_I_FLAGS_MASK);
+  46| 		flags |= inode->i_flags & OVL_PROT_I_FLAGS_MASK;
+  47| 		inode_set_flags(inode, flags, OVL_COPY_I_FLAGS_MASK);
+  48| 
+  49| 		/* Update ctime */
+  50| 		ovl_copyattr(inode);
+  51| 	}
+  52| out:
+  53| 	return err;
+  54| }
+===== END OF B9692 =====
+===== CONTEXT FOR B9692 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function ovl_real_fileattr_set() (referenced by the target function) ---- */
+int ovl_real_fileattr_set(const struct path *realpath, struct file_kattr *fa)
+{
+	int err;
+
+	err = ovl_security_fileattr(realpath, fa, true);
+	if (err)
+		return err;
+
+	return vfs_fileattr_set(mnt_idmap(realpath->mnt), realpath->dentry, fa);
+}
+
+/* ---- same file: definition referenced by the target function ---- */
+static const struct inode_operations ovl_file_inode_operations = {
+	.setattr	= ovl_setattr,
+	.permission	= ovl_permission,
+	.getattr	= ovl_getattr,
+	.listxattr	= ovl_listxattr,
+	.get_inode_acl	= ovl_get_inode_acl,
+	.get_acl	= ovl_get_acl,
+	.set_acl	= ovl_set_acl,
+	.update_time	= ovl_update_time,
+	.fiemap		= ovl_fiemap,
+	.fileattr_get	= ovl_fileattr_get,
+	.fileattr_set	= ovl_fileattr_set,
+};
+
+===== END OF CONTEXT FOR B9692 =====
+
+===== FUNCTION B3298 =====
+   1| struct acomp_req *acomp_request_clone(struct acomp_req *req,
+   2| 				      size_t total, gfp_t gfp)
+   3| {
+   4| 	struct crypto_tfm *tfm = req->base.tfm;
+   5| 	struct acomp_req *nreq;
+   6| 	size_t len;
+   7| 
+   8| 	len = sizeof(*req) +
+   9| 	      crypto_acomp_reqsize(crypto_acomp_reqtfm(req));
+  10| 	len = ALIGN(len, CRYPTO_MINALIGN);
+  11| 
+  12| 	nreq = kzalloc(len, gfp);
+  13| 	if (!nreq) {
+  14| 		req->base.tfm = tfm->fb;
+  15| 		return req;
+  16| 	}
+  17| 
+  18| 	memcpy(nreq, req, sizeof(*req));
+  19| 	nreq->base.flags &= ~CRYPTO_TFM_REQ_ON_STACK;
+  20| 
+  21| 	if (req->src == &req->chain.ssg)
+  22| 		nreq->src = &nreq->chain.ssg;
+  23| 	if (req->dst == &req->chain.dsg)
+  24| 		nreq->dst = &nreq->chain.dsg;
+  25| 	return nreq;
+  26| }
+===== END OF B3298 =====
+===== CONTEXT FOR B3298 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: definition referenced by the target function ---- */
+EXPORT_SYMBOL_GPL(acomp_request_clone);
+
+===== END OF CONTEXT FOR B3298 =====
+
+===== FUNCTION B6460 =====
+    1| static int parse_dacl(struct mnt_idmap *idmap,
+    2| 		      struct smb_acl *pdacl, char *end_of_acl,
+    3| 		      struct smb_sid *pownersid, struct smb_sid *pgrpsid,
+    4| 		      struct smb_fattr *fattr)
+    5| {
+    6| 	int i, ret;
+    7| 	u16 num_aces = 0;
+    8| 	u16 dacl_size;
+    9| 	unsigned int acl_size;
+   10| 	char *acl_base;
+   11| 	struct smb_ace **ppace;
+   12| 	struct posix_acl_entry *cf_pace, *cf_pdace;
+   13| 	struct posix_acl_state acl_state, default_acl_state;
+   14| 	umode_t mode = 0, acl_mode;
+   15| 	bool owner_found = false, group_found = false, others_found = false;
+   16| 
+   17| 	if (!pdacl)
+   18| 		return 0;
+   19| 
+   20| 	/* validate that we do not go past end of acl */
+   21| 	if (end_of_acl < (char *)pdacl + sizeof(struct smb_acl) ||
+   22| 	    end_of_acl < (char *)pdacl + le16_to_cpu(pdacl->size)) {
+   23| 		pr_err("ACL too small to parse DACL\n");
+   24| 		return -EINVAL;
+   25| 	}
+   26| 
+   27| 	ksmbd_debug(SMB, "DACL revision %d size %d num aces %d\n",
+   28| 		    le16_to_cpu(pdacl->revision), le16_to_cpu(pdacl->size),
+   29| 		    le16_to_cpu(pdacl->num_aces));
+   30| 
+   31| 	acl_base = (char *)pdacl;
+   32| 	acl_size = sizeof(struct smb_acl);
+   33| 
+   34| 	num_aces = le16_to_cpu(pdacl->num_aces);
+   35| 	if (num_aces <= 0)
+   36| 		return 0;
+   37| 
+   38| 	dacl_size = le16_to_cpu(pdacl->size);
+   39| 	if (dacl_size < sizeof(struct smb_acl))
+   40| 		return -EINVAL;
+   41| 
+   42| 	if (num_aces > (dacl_size - sizeof(struct smb_acl)) /
+   43| 			(offsetof(struct smb_ace, sid) +
+   44| 			 offsetof(struct smb_sid, sub_auth) + sizeof(__le16)))
+   45| 		return -EINVAL;
+   46| 
+   47| 	ret = init_acl_state(&acl_state, num_aces);
+   48| 	if (ret)
+   49| 		return ret;
+   50| 	ret = init_acl_state(&default_acl_state, num_aces);
+   51| 	if (ret) {
+   52| 		free_acl_state(&acl_state);
+   53| 		return ret;
+   54| 	}
+   55| 
+   56| 	ppace = kmalloc_objs(struct smb_ace *, num_aces, KSMBD_DEFAULT_GFP);
+   57| 	if (!ppace) {
+   58| 		free_acl_state(&default_acl_state);
+   59| 		free_acl_state(&acl_state);
+   60| 		return -ENOMEM;
+   61| 	}
+   62| 
+   63| 	/*
+   64| 	 * reset rwx permissions for user/group/other.
+   65| 	 * Also, if num_aces is 0 i.e. DACL has no ACEs,
+   66| 	 * user/group/other have no permissions
+   67| 	 */
+   68| 	for (i = 0; i < num_aces; ++i) {
+   69| 		if (end_of_acl - acl_base < acl_size) {
+   70| 			ret = -EINVAL;
+   71| 			goto out;
+   72| 		}
+   73| 
+   74| 		ppace[i] = (struct smb_ace *)(acl_base + acl_size);
+   75| 		acl_base = (char *)ppace[i];
+   76| 		acl_size = offsetof(struct smb_ace, sid) +
+   77| 			offsetof(struct smb_sid, sub_auth);
+   78| 
+   79| 		if (end_of_acl - acl_base < acl_size ||
+   80| 		    ppace[i]->sid.num_subauth == 0 ||
+   81| 		    ppace[i]->sid.num_subauth > SID_MAX_SUB_AUTHORITIES ||
+   82| 		    (end_of_acl - acl_base <
+   83| 		     acl_size + sizeof(__le32) * ppace[i]->sid.num_subauth) ||
+   84| 		    (le16_to_cpu(ppace[i]->size) <
+   85| 		     acl_size + sizeof(__le32) * ppace[i]->sid.num_subauth)) {
+   86| 			ret = -EINVAL;
+   87| 			goto out;
+   88| 		}
+   89| 
+   90| 		acl_size = le16_to_cpu(ppace[i]->size);
+   91| 		ppace[i]->access_req =
+   92| 			smb_map_generic_desired_access(ppace[i]->access_req);
+   93| 
+   94| 		if (ppace[i]->sid.num_subauth >= 3 &&
+   95| 		    !(compare_sids(&ppace[i]->sid, &sid_unix_NFS_mode))) {
+   96| 			fattr->cf_mode =
+   97| 				le32_to_cpu(ppace[i]->sid.sub_auth[2]);
+   98| 			break;
+   99| 		} else if (!compare_sids(&ppace[i]->sid, pownersid)) {
+  100| 			acl_mode = access_flags_to_mode(fattr,
+  101| 							ppace[i]->access_req,
+  102| 							ppace[i]->type);
+  103| 			acl_mode &= 0700;
+  104| 
+  105| 			if (!owner_found) {
+  106| 				mode &= ~(0700);
+  107| 				mode |= acl_mode;
+  108| 			}
+  109| 			owner_found = true;
+  110| 		} else if (!compare_sids(&ppace[i]->sid, pgrpsid) ||
+  111| 			   ppace[i]->sid.sub_auth[ppace[i]->sid.num_subauth - 1] ==
+  112| 			    DOMAIN_USER_RID_LE) {
+  113| 			acl_mode = access_flags_to_mode(fattr,
+  114| 							ppace[i]->access_req,
+  115| 							ppace[i]->type);
+  116| 			acl_mode &= 0070;
+  117| 			if (!group_found) {
+  118| 				mode &= ~(0070);
+  119| 				mode |= acl_mode;
+  120| 			}
+  121| 			group_found = true;
+  122| 		} else if (!compare_sids(&ppace[i]->sid, &sid_everyone)) {
+  123| 			acl_mode = access_flags_to_mode(fattr,
+  124| 							ppace[i]->access_req,
+  125| 							ppace[i]->type);
+  126| 			acl_mode &= 0007;
+  127| 			if (!others_found) {
+  128| 				mode &= ~(0007);
+  129| 				mode |= acl_mode;
+  130| 			}
+  131| 			others_found = true;
+  132| 		} else if (!compare_sids(&ppace[i]->sid, &creator_owner)) {
+  133| 			continue;
+  134| 		} else if (!compare_sids(&ppace[i]->sid, &creator_group)) {
+  135| 			continue;
+  136| 		} else if (!compare_sids(&ppace[i]->sid, &sid_authusers)) {
+  137| 			continue;
+  138| 		} else {
+  139| 			struct smb_fattr temp_fattr;
+  140| 
+  141| 			acl_mode = access_flags_to_mode(fattr, ppace[i]->access_req,
+  142| 							ppace[i]->type);
+  143| 			temp_fattr.cf_uid = INVALID_UID;
+  144| 			ret = sid_to_id(idmap, &ppace[i]->sid, SIDOWNER, &temp_fattr);
+  145| 			if (ret || uid_eq(temp_fattr.cf_uid, INVALID_UID)) {
+  146| 				pr_err("%s: Error %d mapping Owner SID to uid\n",
+  147| 				       __func__, ret);
+  148| 				continue;
+  149| 			}
+  150| 
+  151| 			acl_state.owner.allow = ((acl_mode & 0700) >> 6) | 0004;
+  152| 			acl_state.users->aces[acl_state.users->n].uid =
+  153| 				temp_fattr.cf_uid;
+  154| 			acl_state.users->aces[acl_state.users->n++].perms.allow =
+  155| 				((acl_mode & 0700) >> 6) | 0004;
+  156| 			default_acl_state.owner.allow = ((acl_mode & 0700) >> 6) | 0004;
+  157| 			default_acl_state.users->aces[default_acl_state.users->n].uid =
+  158| 				temp_fattr.cf_uid;
+  159| 			default_acl_state.users->aces[default_acl_state.users->n++].perms.allow =
+  160| 				((acl_mode & 0700) >> 6) | 0004;
+  161| 		}
+  162| 	}
+  163| 
+  164| 	if (owner_found) {
+  165| 		/* The owner must be set to at least read-only. */
+  166| 		acl_state.owner.allow = ((mode & 0700) >> 6) | 0004;
+  167| 		acl_state.users->aces[acl_state.users->n].uid = fattr->cf_uid;
+  168| 		acl_state.users->aces[acl_state.users->n++].perms.allow =
+  169| 			((mode & 0700) >> 6) | 0004;
+  170| 		default_acl_state.owner.allow = ((mode & 0700) >> 6) | 0004;
+  171| 		default_acl_state.users->aces[default_acl_state.users->n].uid =
+  172| 			fattr->cf_uid;
+  173| 		default_acl_state.users->aces[default_acl_state.users->n++].perms.allow =
+  174| 			((mode & 0700) >> 6) | 0004;
+  175| 	}
+  176| 
+  177| 	if (group_found) {
+  178| 		acl_state.group.allow = (mode & 0070) >> 3;
+  179| 		acl_state.groups->aces[acl_state.groups->n].gid =
+  180| 			fattr->cf_gid;
+  181| 		acl_state.groups->aces[acl_state.groups->n++].perms.allow =
+  182| 			(mode & 0070) >> 3;
+  183| 		default_acl_state.group.allow = (mode & 0070) >> 3;
+  184| 		default_acl_state.groups->aces[default_acl_state.groups->n].gid =
+  185| 			fattr->cf_gid;
+  186| 		default_acl_state.groups->aces[default_acl_state.groups->n++].perms.allow =
+  187| 			(mode & 0070) >> 3;
+  188| 	}
+  189| 
+  190| 	if (others_found) {
+  191| 		fattr->cf_mode &= ~(0007);
+  192| 		fattr->cf_mode |= mode & 0007;
+  193| 
+  194| 		acl_state.other.allow = mode & 0007;
+  195| 		default_acl_state.other.allow = mode & 0007;
+  196| 	}
+  197| 
+  198| 	if (acl_state.users->n || acl_state.groups->n) {
+  199| 		acl_state.mask.allow = 0x07;
+  200| 
+  201| 		if (IS_ENABLED(CONFIG_FS_POSIX_ACL)) {
+  202| 			fattr->cf_acls =
+  203| 				posix_acl_alloc(acl_state.users->n +
+  204| 					acl_state.groups->n + 4, KSMBD_DEFAULT_GFP);
+  205| 			if (!fattr->cf_acls) {
+  206| 				ret = -ENOMEM;
+  207| 				goto out;
+  208| 			}
+  209| 			cf_pace = fattr->cf_acls->a_entries;
+  210| 			posix_state_to_acl(&acl_state, cf_pace);
+  211| 		}
+  212| 	}
+  213| 
+  214| 	if (default_acl_state.users->n || default_acl_state.groups->n) {
+  215| 		default_acl_state.mask.allow = 0x07;
+  216| 
+  217| 		if (IS_ENABLED(CONFIG_FS_POSIX_ACL)) {
+  218| 			fattr->cf_dacls =
+  219| 				posix_acl_alloc(default_acl_state.users->n +
+  220| 				default_acl_state.groups->n + 4, KSMBD_DEFAULT_GFP);
+  221| 			if (!fattr->cf_dacls) {
+  222| 				ret = -ENOMEM;
+  223| 				goto out;
+  224| 			}
+  225| 			cf_pdace = fattr->cf_dacls->a_entries;
+  226| 			posix_state_to_acl(&default_acl_state, cf_pdace);
+  227| 		}
+  228| 	}
+  229| 	ret = 0;
+  230| out:
+  231| 	kfree(ppace);
+  232| 	free_acl_state(&acl_state);
+  233| 	free_acl_state(&default_acl_state);
+  234| 	return ret;
+  235| }
+===== END OF B6460 =====
+===== CONTEXT FOR B6460 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function free_acl_state() (referenced by the target function) ---- */
+void free_acl_state(struct posix_acl_state *state)
+{
+	kfree(state->users);
+	kfree(state->groups);
+}
+
+/* ---- same file: function init_acl_state() (referenced by the target function) ---- */
+int init_acl_state(struct posix_acl_state *state, u16 cnt)
+{
+	int alloc;
+
+	memset(state, 0, sizeof(struct posix_acl_state));
+	/*
+	 * In the worst case, each individual acl could be for a distinct
+	 * named user or group, but we don't know which, so we allocate
+	 * enough space for either:
+	 */
+	alloc = sizeof(struct posix_ace_state_array)
+		+ cnt * sizeof(struct posix_user_ace_state);
+	state->users = kzalloc(alloc, KSMBD_DEFAULT_GFP);
+	if (!state->users)
+		return -ENOMEM;
+	state->groups = kzalloc(alloc, KSMBD_DEFAULT_GFP);
+	if (!state->groups) {
+		kfree(state->users);
+		return -ENOMEM;
+	}
+	return 0;
+}
+
+/* ---- same file: function access_flags_to_mode() (referenced by the target function) ---- */
+static umode_t access_flags_to_mode(struct smb_fattr *fattr, __le32 ace_flags,
+				    int type)
+{
+	__u32 flags = le32_to_cpu(ace_flags);
+	umode_t mode = 0;
+
+	if (flags & GENERIC_ALL) {
+		mode = 0777;
+		ksmbd_debug(SMB, "all perms\n");
+		return mode;
+	}
+
+	if ((flags & GENERIC_READ) || (flags & FILE_READ_RIGHTS))
+		mode = 0444;
+	if ((flags & GENERIC_WRITE) || (flags & FILE_WRITE_RIGHTS)) {
+		mode |= 0222;
+		if (S_ISDIR(fattr->cf_mode))
+			mode |= 0111;
+	}
+	if ((flags & GENERIC_EXECUTE) || (flags & FILE_EXEC_RIGHTS))
+		mode |= 0111;
+
+	if (type == ACCESS_DENIED_ACE_TYPE || type == ACCESS_DENIED_OBJECT_ACE_TYPE)
+		mode = ~mode;
+
+	ksmbd_debug(SMB, "access flags 0x%x mode now %04o\n", flags, mode);
+
+	return mode;
+}
+
+/* ---- same file: function posix_state_to_acl() (referenced by the target function) ---- */
+void posix_state_to_acl(struct posix_acl_state *state,
+			struct posix_acl_entry *pace)
+{
+	int i;
+
+	pace->e_tag = ACL_USER_OBJ;
+	pace->e_perm = state->owner.allow;
+	for (i = 0; i < state->users->n; i++) {
+		pace++;
+		pace->e_tag = ACL_USER;
+		pace->e_uid = state->users->aces[i].uid;
+		pace->e_perm = state->users->aces[i].perms.allow;
+	}
+
+	pace++;
+	pace->e_tag = ACL_GROUP_OBJ;
+	pace->e_perm = state->group.allow;
+
+	for (i = 0; i < state->groups->n; i++) {
+		pace++;
+		pace->e_tag = ACL_GROUP;
+		pace->e_gid = state->groups->aces[i].gid;
+		pace->e_perm = state->groups->aces[i].perms.allow;
+	}
+
+	if (state->users->n || state->groups->n) {
+		pace++;
+		pace->e_tag = ACL_MASK;
+		pace->e_perm = state->mask.allow;
+	}
+
+	pace++;
+	pace->e_tag = ACL_OTHER;
+	pace->e_perm = state->other.allow;
+}
+
+/* ---- same file: function compare_sids() (referenced by the target function) ---- */
+int compare_sids(const struct smb_sid *ctsid, const struct smb_sid *cwsid)
+{
+	int i;
+	int num_subauth, num_sat, num_saw;
+
+	if (!ctsid || !cwsid)
+		return 1;
+
+	/* compare the revision */
+	if (ctsid->revision != cwsid->revision) {
+		if (ctsid->revision > cwsid->revision)
+			return 1;
+		else
+			return -1;
+	}
+
+	/* compare all of the six auth values */
+	for (i = 0; i < NUM_AUTHS; ++i) {
+		if (ctsid->authority[i] != cwsid->authority[i]) {
+			if (ctsid->authority[i] > cwsid->authority[i])
+				return 1;
+			else
+				return -1;
+		}
+	}
+
+	/* compare all of the subauth values if any */
+	num_sat = ctsid->num_subauth;
+	num_saw = cwsid->num_subauth;
+	num_subauth = min(num_sat, num_saw);
+	if (num_subauth) {
+		for (i = 0; i < num_subauth; ++i) {
+			if (ctsid->sub_auth[i] != cwsid->sub_auth[i]) {
+				if (le32_to_cpu(ctsid->sub_auth[i]) >
+				    le32_to_cpu(cwsid->sub_auth[i]))
+					return 1;
+				else
+					return -1;
+			}
+		}
+	}
+
+	return 0; /* sids compare/match */
+}
+
+/* ---- same file: function sid_to_id() (referenced by the target function) ---- */
+static int sid_to_id(struct mnt_idmap *idmap,
+		     struct smb_sid *psid, uint sidtype,
+		     struct smb_fattr *fattr)
+{
+	const struct smb_sid *sid_prefix;
+	int rc = -EINVAL;
+
+	/*
+	 * If we have too many subauthorities, then something is really wrong.
+	 * Just return an error.
+	 */
+	if (unlikely(psid->num_subauth > SID_MAX_SUB_AUTHORITIES)) {
+		pr_err("%s: %u subauthorities is too many!\n",
+		       __func__, psid->num_subauth);
+		return -EIO;
+	}
+
+	if (psid->num_subauth == 0) {
+		pr_err("%s: zero subauthorities!\n", __func__);
+		return -EIO;
+	}
+
+	if (sidtype == SIDOWNER) {
+		kuid_t uid;
+		uid_t id;
+
+		/* Only the server domain RID has a local uid representation. */
+		sid_prefix = &server_conf.domain_sid;
+		if (psid->num_subauth != sid_prefix->num_subauth + 1 ||
+		    compare_sids(psid, sid_prefix))
+			return -EINVAL;
+
+		id = le32_to_cpu(psid->sub_auth[psid->num_subauth - 1]);
+		uid = KUIDT_INIT(id);
+		uid = from_vfsuid(idmap, &init_user_ns, VFSUIDT_INIT(uid));
+		if (uid_valid(uid)) {
+			fattr->cf_uid = uid;
+			rc = 0;
+		}
+	} else {
+		kgid_t gid;
+		gid_t id;
+
+		/* Local gids are represented by S-1-22-2-<gid>. */
+		sid_prefix = &sid_unix_groups;
+		if (psid->num_subauth != sid_prefix->num_subauth + 1 ||
+		    compare_sids(psid, sid_prefix))
+			return -EINVAL;
+
+		id = le32_to_cpu(psid->sub_auth[psid->num_subauth - 1]);
+		gid = KGIDT_INIT(id);
+		gid = from_vfsgid(idmap, &init_user_ns, VFSGIDT_INIT(gid));
+		if (gid_valid(gid)) {
+			fattr->cf_gid = gid;
+			rc = 0;
+		}
+	}
+
+	return rc;
+}
+
+/* ---- same file: function parse_sec_desc() (it references the target function) ---- */
+int parse_sec_desc(struct mnt_idmap *idmap, struct smb_ntsd *pntsd,
+		   int acl_len, struct smb_fattr *fattr)
+{
+	int rc = 0;
+	struct smb_sid *owner_sid_ptr, *group_sid_ptr;
+	struct smb_acl *dacl_ptr; /* no need for SACL ptr */
+	char *end_of_acl = ((char *)pntsd) + acl_len;
+	__u32 dacloffset;
+	int pntsd_type;
+
+	if (!pntsd)
+		return -EIO;
+
+	if (acl_len < sizeof(struct smb_ntsd))
+		return -EINVAL;
+
+	owner_sid_ptr = (struct smb_sid *)((char *)pntsd +
+			le32_to_cpu(pntsd->osidoffset));
+	group_sid_ptr = (struct smb_sid *)((char *)pntsd +
+			le32_to_cpu(pntsd->gsidoffset));
+	dacloffset = le32_to_cpu(pntsd->dacloffset);
+	dacl_ptr = (struct smb_acl *)((char *)pntsd + dacloffset);
+	ksmbd_debug(SMB,
+		    "revision %d type 0x%x ooffset 0x%x goffset 0x%x sacloffset 0x%x dacloffset 0x%x\n",
+		    pntsd->revision, pntsd->type, le32_to_cpu(pntsd->osidoffset),
+		    le32_to_cpu(pntsd->gsidoffset),
+		    le32_to_cpu(pntsd->sacloffset), dacloffset);
+
+	pntsd_type = le16_to_cpu(pntsd->type);
+	if (!(pntsd_type & DACL_PRESENT)) {
+		ksmbd_debug(SMB, "DACL_PRESENT in DACL type is not set\n");
+		return rc;
+	}
+
+	pntsd->type = cpu_to_le16(DACL_PRESENT);
+
+	if (pntsd->osidoffset) {
+		if (le32_to_cpu(pntsd->osidoffset) < sizeof(struct smb_ntsd))
+			return -EINVAL;
+
+		rc = parse_sid(owner_sid_ptr, end_of_acl);
+		if (rc) {
+			pr_err("%s: Error %d parsing Owner SID\n", __func__, rc);
+			return rc;
+		}
+
+		rc = sid_to_id(idmap, owner_sid_ptr, SIDOWNER, fattr);
+		if (rc) {
+			ksmbd_debug(SMB, "Owner SID has no Unix uid mapping\n");
+			owner_sid_ptr = NULL;
+			rc = 0;
+		}
+	}
+
+	if (pntsd->gsidoffset) {
+		if (le32_to_cpu(pntsd->gsidoffset) < sizeof(struct smb_ntsd))
+			return -EINVAL;
+
+		rc = parse_sid(group_sid_ptr, end_of_acl);
+		if (rc) {
+	/* ... rest of this item omitted for length ... */
+
+===== END OF CONTEXT FOR B6460 =====
+
+===== FUNCTION B2172 =====
+   1| __bpf_kfunc struct bpf_crypto_ctx *
+   2| bpf_crypto_ctx_create(const struct bpf_crypto_params *params, u32 params__sz,
+   3| 		      int *err)
+   4| {
+   5| 	const struct bpf_crypto_type *type;
+   6| 	struct bpf_crypto_ctx *ctx;
+   7| 
+   8| 	if (!params || params->reserved[0] || params->reserved[1] ||
+   9| 	    params__sz != sizeof(struct bpf_crypto_params)) {
+  10| 		*err = -EINVAL;
+  11| 		return NULL;
+  12| 	}
+  13| 
+  14| 	type = bpf_crypto_get_type(params->type);
+  15| 	if (IS_ERR(type)) {
+  16| 		*err = PTR_ERR(type);
+  17| 		return NULL;
+  18| 	}
+  19| 
+  20| 	if (!type->has_algo(params->algo)) {
+  21| 		*err = -EOPNOTSUPP;
+  22| 		goto err_module_put;
+  23| 	}
+  24| 
+  25| 	if (!!params->authsize ^ !!type->setauthsize) {
+  26| 		*err = -EOPNOTSUPP;
+  27| 		goto err_module_put;
+  28| 	}
+  29| 
+  30| 	if (!params->key_len || params->key_len > sizeof(params->key)) {
+  31| 		*err = -EINVAL;
+  32| 		goto err_module_put;
+  33| 	}
+  34| 
+  35| 	ctx = kzalloc_obj(*ctx);
+  36| 	if (!ctx) {
+  37| 		*err = -ENOMEM;
+  38| 		goto err_module_put;
+  39| 	}
+  40| 
+  41| 	ctx->type = type;
+  42| 	ctx->tfm = type->alloc_tfm(params->algo);
+  43| 	if (IS_ERR(ctx->tfm)) {
+  44| 		*err = PTR_ERR(ctx->tfm);
+  45| 		goto err_free_ctx;
+  46| 	}
+  47| 
+  48| 	if (params->authsize) {
+  49| 		*err = type->setauthsize(ctx->tfm, params->authsize);
+  50| 		if (*err)
+  51| 			goto err_free_tfm;
+  52| 	}
+  53| 
+  54| 	*err = type->setkey(ctx->tfm, params->key, params->key_len);
+  55| 	if (*err)
+  56| 		goto err_free_tfm;
+  57| 
+  58| 	if (type->get_flags(ctx->tfm) & CRYPTO_TFM_NEED_KEY) {
+  59| 		*err = -EINVAL;
+  60| 		goto err_free_tfm;
+  61| 	}
+  62| 
+  63| 	ctx->siv_len = type->ivsize(ctx->tfm) + type->statesize(ctx->tfm);
+  64| 
+  65| 	refcount_set(&ctx->usage, 1);
+  66| 
+  67| 	return ctx;
+  68| 
+  69| err_free_tfm:
+  70| 	type->free_tfm(ctx->tfm);
+  71| err_free_ctx:
+  72| 	kfree(ctx);
+  73| err_module_put:
+  74| 	module_put(type->owner);
+  75| 
+  76| 	return NULL;
+  77| }
+===== END OF B2172 =====
+===== CONTEXT FOR B2172 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function bpf_crypto_get_type() (referenced by the target function) ---- */
+static const struct bpf_crypto_type *bpf_crypto_get_type(const char *name)
+{
+	const struct bpf_crypto_type *type = ERR_PTR(-ENOENT);
+	struct bpf_crypto_type_list *node;
+
+	down_read(&bpf_crypto_types_sem);
+	list_for_each_entry(node, &bpf_crypto_types, list) {
+		if (strcmp(node->type->name, name))
+			continue;
+
+		if (try_module_get(node->type->owner))
+			type = node->type;
+		break;
+	}
+	up_read(&bpf_crypto_types_sem);
+
+	return type;
+}
+
+/* ---- same file: definition referenced by the target function ---- */
+BTF_KFUNCS_START(crypt_init_kfunc_btf_ids)
+BTF_ID_FLAGS(func, bpf_crypto_ctx_create, KF_ACQUIRE | KF_RET_NULL | KF_SLEEPABLE)
+BTF_ID_FLAGS(func, bpf_crypto_ctx_release, KF_RELEASE)
+BTF_ID_FLAGS(func, bpf_crypto_ctx_acquire, KF_ACQUIRE | KF_RCU | KF_RET_NULL)
+BTF_KFUNCS_END(crypt_init_kfunc_btf_ids)
+
+===== END OF CONTEXT FOR B2172 =====
+
+===== FUNCTION B7634 =====
+    1| struct nvmet_ctrl *nvmet_alloc_ctrl(struct nvmet_alloc_ctrl_args *args)
+    2| {
+    3| 	struct nvmet_subsys *subsys;
+    4| 	struct nvmet_ctrl *ctrl;
+    5| 	u32 kato = args->kato;
+    6| 	u8 dhchap_status;
+    7| 	int ret;
+    8| 
+    9| 	args->status = NVME_SC_CONNECT_INVALID_PARAM | NVME_STATUS_DNR;
+   10| 	subsys = nvmet_find_get_subsys(args->port, args->subsysnqn);
+   11| 	if (!subsys) {
+   12| 		pr_warn("connect request for invalid subsystem %s!\n",
+   13| 			args->subsysnqn);
+   14| 		args->result = IPO_IATTR_CONNECT_DATA(subsysnqn);
+   15| 		args->error_loc = offsetof(struct nvme_common_command, dptr);
+   16| 		return NULL;
+   17| 	}
+   18| 
+   19| 	down_read(&nvmet_config_sem);
+   20| 	if (!nvmet_host_allowed(subsys, args->hostnqn)) {
+   21| 		pr_info("connect by host %s for subsystem %s not allowed\n",
+   22| 			args->hostnqn, args->subsysnqn);
+   23| 		args->result = IPO_IATTR_CONNECT_DATA(hostnqn);
+   24| 		up_read(&nvmet_config_sem);
+   25| 		args->status = NVME_SC_CONNECT_INVALID_HOST | NVME_STATUS_DNR;
+   26| 		args->error_loc = offsetof(struct nvme_common_command, dptr);
+   27| 		goto out_put_subsystem;
+   28| 	}
+   29| 	up_read(&nvmet_config_sem);
+   30| 
+   31| 	args->status = NVME_SC_INTERNAL;
+   32| 	ctrl = kzalloc_obj(*ctrl);
+   33| 	if (!ctrl)
+   34| 		goto out_put_subsystem;
+   35| 	mutex_init(&ctrl->lock);
+   36| 
+   37| 	ctrl->port = args->port;
+   38| 	ctrl->ops = args->ops;
+   39| 
+   40| #ifdef CONFIG_NVME_TARGET_PASSTHRU
+   41| 	/* By default, set loop targets to clear IDS by default */
+   42| 	if (ctrl->port->disc_addr.trtype == NVMF_TRTYPE_LOOP)
+   43| 		subsys->clear_ids = 1;
+   44| #endif
+   45| 
+   46| 	INIT_WORK(&ctrl->async_event_work, nvmet_async_event_work);
+   47| 	INIT_LIST_HEAD(&ctrl->async_events);
+   48| 	INIT_RADIX_TREE(&ctrl->p2p_ns_map, GFP_KERNEL);
+   49| 	INIT_WORK(&ctrl->fatal_err_work, nvmet_fatal_error_handler);
+   50| 	INIT_DELAYED_WORK(&ctrl->ka_work, nvmet_keep_alive_timer);
+   51| 
+   52| 	memcpy(ctrl->hostnqn, args->hostnqn, NVMF_NQN_SIZE);
+   53| 
+   54| 	kref_init(&ctrl->ref);
+   55| 	ctrl->subsys = subsys;
+   56| 	ctrl->pi_support = ctrl->port->pi_enable && ctrl->subsys->pi_support;
+   57| 	nvmet_init_cap(ctrl);
+   58| 	WRITE_ONCE(ctrl->aen_enabled, NVMET_AEN_CFG_OPTIONAL);
+   59| 
+   60| 	ctrl->changed_ns_list = kmalloc_array(NVME_MAX_CHANGED_NAMESPACES,
+   61| 			sizeof(__le32), GFP_KERNEL);
+   62| 	if (!ctrl->changed_ns_list)
+   63| 		goto out_free_ctrl;
+   64| 
+   65| 	/*
+   66| 	 * Discovery controllers may use some arbitrary high value
+   67| 	 * in order to cleanup stale discovery sessions
+   68| 	 */
+   69| 	if (nvmet_is_disc_subsys(ctrl->subsys) && !kato)
+   70| 		kato = NVMET_DISC_KATO_MS;
+   71| 
+   72| 	/* keep-alive timeout in seconds */
+   73| 	ctrl->kato = DIV_ROUND_UP(kato, 1000);
+   74| 
+   75| 	ctrl->err_counter = 0;
+   76| 	spin_lock_init(&ctrl->error_lock);
+   77| 
+   78| 	down_read(&nvmet_config_sem);
+   79| 	mutex_lock(&subsys->lock);
+   80| 
+   81| 	ctrl->max_qid = subsys->max_qid;
+   82| 
+   83| 	ctrl->sqs = kzalloc_objs(struct nvmet_sq *, ctrl->max_qid + 1);
+   84| 	if (!ctrl->sqs)
+   85| 		goto out_free_changed_ns_list;
+   86| 
+   87| 	ctrl->cqs = kzalloc_objs(struct nvmet_cq *, ctrl->max_qid + 1);
+   88| 	if (!ctrl->cqs)
+   89| 		goto out_free_sqs;
+   90| 
+   91| 	ret = ida_alloc_range(&cntlid_ida,
+   92| 			     subsys->cntlid_min, subsys->cntlid_max,
+   93| 			     GFP_KERNEL);
+   94| 	if (ret < 0) {
+   95| 		args->status = NVME_SC_CONNECT_CTRL_BUSY | NVME_STATUS_DNR;
+   96| 		goto out_free_cqs;
+   97| 	}
+   98| 	ctrl->cntlid = ret;
+   99| 
+  100| 	ret = nvmet_ctrl_init_pr(ctrl);
+  101| 	if (ret)
+  102| 		goto init_pr_fail;
+  103| 	list_add_tail(&ctrl->subsys_entry, &subsys->ctrls);
+  104| 	nvmet_setup_p2p_ns_map(ctrl, args->p2p_client);
+  105| 	nvmet_debugfs_ctrl_setup(ctrl);
+  106| 	mutex_unlock(&subsys->lock);
+  107| 	up_read(&nvmet_config_sem);
+  108| 
+  109| 	nvmet_start_keep_alive_timer(ctrl);
+  110| 
+  111| 	if (args->hostid)
+  112| 		uuid_copy(&ctrl->hostid, args->hostid);
+  113| 
+  114| 	dhchap_status = nvmet_setup_auth(ctrl, args->sq, false);
+  115| 	if (dhchap_status) {
+  116| 		pr_err("Failed to setup authentication, dhchap status %u\n",
+  117| 		       dhchap_status);
+  118| 		nvmet_ctrl_put(ctrl);
+  119| 		if (dhchap_status == NVME_AUTH_DHCHAP_FAILURE_FAILED)
+  120| 			args->status =
+  121| 				NVME_SC_CONNECT_INVALID_HOST | NVME_STATUS_DNR;
+  122| 		else
+  123| 			args->status = NVME_SC_INTERNAL;
+  124| 		return NULL;
+  125| 	}
+  126| 
+  127| 	args->status = NVME_SC_SUCCESS;
+  128| 
+  129| 	pr_info("Created %s controller %d for subsystem %s for NQN %s%s%s%s.\n",
+  130| 		nvmet_is_disc_subsys(ctrl->subsys) ? "discovery" : "nvm",
+  131| 		ctrl->cntlid, ctrl->subsys->subsysnqn, ctrl->hostnqn,
+  132| 		ctrl->pi_support ? " T10-PI is enabled" : "",
+  133| 		nvmet_has_auth(ctrl, args->sq) ? " with DH-HMAC-CHAP" : "",
+  134| 		nvmet_queue_tls_keyid(args->sq) ? ", TLS" : "");
+  135| 
+  136| 	return ctrl;
+  137| 
+  138| init_pr_fail:
+  139| 	ida_free(&cntlid_ida, ctrl->cntlid);
+  140| out_free_cqs:
+  141| 	kfree(ctrl->cqs);
+  142| out_free_sqs:
+  143| 	kfree(ctrl->sqs);
+  144| out_free_changed_ns_list:
+  145| 	mutex_unlock(&subsys->lock);
+  146| 	up_read(&nvmet_config_sem);
+  147| 	kfree(ctrl->changed_ns_list);
+  148| out_free_ctrl:
+  149| 	kfree(ctrl);
+  150| out_put_subsystem:
+  151| 	nvmet_subsys_put(subsys);
+  152| 	return NULL;
+  153| }
+===== END OF B7634 =====
+===== CONTEXT FOR B7634 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function nvmet_ctrl_put() (referenced by the target function) ---- */
+void nvmet_ctrl_put(struct nvmet_ctrl *ctrl)
+{
+	kref_put(&ctrl->ref, nvmet_ctrl_free);
+}
+
+/* ---- same file: function nvmet_subsys_put() (referenced by the target function) ---- */
+void nvmet_subsys_put(struct nvmet_subsys *subsys)
+{
+	kref_put(&subsys->ref, nvmet_subsys_free);
+}
+
+/* ---- same file: function nvmet_async_event_work() (referenced by the target function) ---- */
+static void nvmet_async_event_work(struct work_struct *work)
+{
+	struct nvmet_ctrl *ctrl =
+		container_of(work, struct nvmet_ctrl, async_event_work);
+
+	nvmet_async_events_process(ctrl);
+}
+
+/* ---- same file: function nvmet_fatal_error_handler() (referenced by the target function) ---- */
+static void nvmet_fatal_error_handler(struct work_struct *work)
+{
+	struct nvmet_ctrl *ctrl =
+			container_of(work, struct nvmet_ctrl, fatal_err_work);
+
+	pr_err("ctrl %d fatal error occurred!\n", ctrl->cntlid);
+	ctrl->ops->delete_ctrl(ctrl);
+}
+
+/* ---- same file: function nvmet_start_keep_alive_timer() (referenced by the target function) ---- */
+void nvmet_start_keep_alive_timer(struct nvmet_ctrl *ctrl)
+{
+	if (unlikely(ctrl->kato == 0))
+		return;
+
+	pr_debug("ctrl %d start keep-alive timer for %d secs\n",
+		ctrl->cntlid, ctrl->kato);
+
+	queue_delayed_work(nvmet_wq, &ctrl->ka_work, ctrl->kato * HZ);
+}
+
+/* ---- same file: function nvmet_setup_p2p_ns_map() (referenced by the target function) ---- */
+static void nvmet_setup_p2p_ns_map(struct nvmet_ctrl *ctrl,
+		struct device *p2p_client)
+{
+	struct nvmet_ns *ns;
+	unsigned long idx;
+
+	lockdep_assert_held(&ctrl->subsys->lock);
+
+	if (!p2p_client)
+		return;
+
+	ctrl->p2p_client = get_device(p2p_client);
+
+	nvmet_for_each_enabled_ns(&ctrl->subsys->namespaces, idx, ns)
+		nvmet_p2pmem_ns_add_p2p(ctrl, ns);
+}
+
+/* ---- same file: function nvmet_init_cap() (referenced by the target function) ---- */
+static void nvmet_init_cap(struct nvmet_ctrl *ctrl)
+{
+	/* command sets supported: NVMe command set: */
+	ctrl->cap = (1ULL << 37);
+	/* Controller supports one or more I/O Command Sets */
+	ctrl->cap |= (1ULL << 43);
+	/* CC.EN timeout in 500msec units: */
+	ctrl->cap |= (15ULL << 24);
+	/* maximum queue entries supported: */
+	if (ctrl->ops->get_max_queue_size)
+		ctrl->cap |= min_t(u16, ctrl->ops->get_max_queue_size(ctrl),
+				   ctrl->port->max_queue_size) - 1;
+	else
+		ctrl->cap |= ctrl->port->max_queue_size - 1;
+
+	if (nvmet_is_passthru_subsys(ctrl->subsys))
+		nvmet_passthrough_override_cap(ctrl);
+}
+
+/* ---- same file: function nvmet_keep_alive_timer() (referenced by the target function) ---- */
+static void nvmet_keep_alive_timer(struct work_struct *work)
+{
+	struct nvmet_ctrl *ctrl = container_of(to_delayed_work(work),
+			struct nvmet_ctrl, ka_work);
+	bool reset_tbkas = ctrl->reset_tbkas;
+
+	ctrl->reset_tbkas = false;
+	if (reset_tbkas) {
+		pr_debug("ctrl %d reschedule traffic based keep-alive timer\n",
+			ctrl->cntlid);
+		queue_delayed_work(nvmet_wq, &ctrl->ka_work, ctrl->kato * HZ);
+		return;
+	}
+
+	pr_err("ctrl %d keep-alive timer (%d seconds) expired!\n",
+		ctrl->cntlid, ctrl->kato);
+
+	nvmet_ctrl_fatal_error(ctrl);
+}
+
+/* ---- same file: function nvmet_host_allowed() (referenced by the target function) ---- */
+bool nvmet_host_allowed(struct nvmet_subsys *subsys, const char *hostnqn)
+{
+	struct nvmet_host_link *p;
+
+	lockdep_assert_held(&nvmet_config_sem);
+
+	if (subsys->allow_any_host)
+		return true;
+
+	if (nvmet_is_disc_subsys(subsys)) /* allow all access to disc subsys */
+		return true;
+
+	list_for_each_entry(p, &subsys->hosts, entry) {
+		if (!strcmp(nvmet_host_name(p->host), hostnqn))
+			return true;
+	}
+
+	return false;
+}
+
+/* ---- same file: function nvmet_find_get_subsys() (referenced by the target function) ---- */
+static struct nvmet_subsys *nvmet_find_get_subsys(struct nvmet_port *port,
+		const char *subsysnqn)
+{
+	struct nvmet_subsys_link *p;
+
+	if (!port)
+		return NULL;
+
+	if (!strcmp(NVME_DISC_SUBSYS_NAME, subsysnqn)) {
+		if (!kref_get_unless_zero(&nvmet_disc_subsys->ref))
+			return NULL;
+		return nvmet_disc_subsys;
+	}
+
+	down_read(&nvmet_config_sem);
+	if (!strncmp(nvmet_disc_subsys->subsysnqn, subsysnqn,
+				NVMF_NQN_SIZE)) {
+		if (kref_get_unless_zero(&nvmet_disc_subsys->ref)) {
+			up_read(&nvmet_config_sem);
+			return nvmet_disc_subsys;
+		}
+	}
+	list_for_each_entry(p, &port->subsystems, entry) {
+		if (!strncmp(p->subsys->subsysnqn, subsysnqn,
+				NVMF_NQN_SIZE)) {
+			if (!kref_get_unless_zero(&p->subsys->ref))
+				break;
+			up_read(&nvmet_config_sem);
+			return p->subsys;
+		}
+	}
+	up_read(&nvmet_config_sem);
+	return NULL;
+}
+
+/* ---- same file: definition referenced by the target function ---- */
+EXPORT_SYMBOL_GPL(nvmet_alloc_ctrl);
+
+===== END OF CONTEXT FOR B7634 =====
+
+===== FUNCTION B4283 =====
+   1| STATIC int
+   2| xrep_xattr_full_reset(
+   3| 	struct xrep_xattr	*rx)
+   4| {
+   5| 	struct xfs_scrub	*sc = rx->sc;
+   6| 	struct xfs_attr_sf_hdr	*hdr;
+   7| 	struct xfs_ifork	*ifp = &sc->tempip->i_af;
+   8| 	int			error;
+   9| 
+  10| 	trace_xrep_xattr_full_reset(sc->ip, sc->tempip);
+  11| 
+  12| 	/* The temporary file's data fork had better not be in btree format. */
+  13| 	if (sc->tempip->i_df.if_format == XFS_DINODE_FMT_BTREE) {
+  14| 		ASSERT(0);
+  15| 		return -EIO;
+  16| 	}
+  17| 
+  18| 	/*
+  19| 	 * We begin in transaction context with sc->ip ILOCKed but not joined
+  20| 	 * to the transaction.  To reset to the initial state, we must hold
+  21| 	 * sc->ip's ILOCK to prevent rename from updating parent pointer
+  22| 	 * information and the tempfile's ILOCK to clear its contents.
+  23| 	 */
+  24| 	xchk_iunlock(rx->sc, XFS_ILOCK_EXCL);
+  25| 	xrep_tempfile_ilock_both(sc);
+  26| 	xfs_trans_ijoin(sc->tp, sc->ip, 0);
+  27| 	xfs_trans_ijoin(sc->tp, sc->tempip, 0);
+  28| 
+  29| 	/*
+  30| 	 * Free all the blocks of the attr fork of the temp file, and reset
+  31| 	 * it back to local format.
+  32| 	 */
+  33| 	if (xfs_ifork_has_extents(&sc->tempip->i_af)) {
+  34| 		error = xrep_reap_ifork(sc, sc->tempip, XFS_ATTR_FORK);
+  35| 		if (error)
+  36| 			return error;
+  37| 
+  38| 		ASSERT(ifp->if_bytes == 0);
+  39| 		ifp->if_format = XFS_DINODE_FMT_LOCAL;
+  40| 	}
+  41| 
+  42| 	/* Reinitialize the attr fork to an empty shortform structure. */
+  43| 	hdr = xfs_idata_realloc(sc->tempip,
+  44| 			(int64_t)sizeof(*hdr) - ifp->if_bytes, XFS_ATTR_FORK);
+  45| 	memset(hdr, 0, sizeof(*hdr));
+  46| 	hdr->totsize = cpu_to_be16(sizeof(*hdr));
+  47| 	xfs_trans_log_inode(sc->tp, sc->tempip, XFS_ILOG_CORE | XFS_ILOG_ADATA);
+  48| 
+  49| 	/*
+  50| 	 * Roll this transaction to commit our reset ondisk.  The tempfile
+  51| 	 * should no longer be joined to the transaction, so we drop its ILOCK.
+  52| 	 * This should leave us in transaction context with sc->ip ILOCKed but
+  53| 	 * not joined to the transaction.
+  54| 	 */
+  55| 	error = xrep_roll_trans(sc);
+  56| 	if (error)
+  57| 		return error;
+  58| 	xrep_tempfile_iunlock(sc);
+  59| 
+  60| 	/*
+  61| 	 * Erase any accumulated parent pointer updates now that we've erased
+  62| 	 * the tempfile's attr fork.  We're resetting the entire repair state
+  63| 	 * back to where we were initially, except now we won't flush salvaged
+  64| 	 * xattrs until the very end.
+  65| 	 */
+  66| 	mutex_lock(&rx->lock);
+  67| 	xfarray_truncate(rx->pptr_recs);
+  68| 	xfblob_truncate(rx->pptr_names);
+  69| 	mutex_unlock(&rx->lock);
+  70| 
+  71| 	rx->can_flush = false;
+  72| 	rx->attrs_found = 0;
+  73| 
+  74| 	ASSERT(xfarray_bytes(rx->xattr_records) == 0);
+  75| 	ASSERT(xfblob_bytes(rx->xattr_blobs) == 0);
+  76| 	return 0;
+  77| }
+===== END OF B4283 =====
+===== CONTEXT FOR B4283 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function xrep_xattr() (referenced by the target function) ---- */
+int
+xrep_xattr(
+	struct xfs_scrub	*sc)
+{
+	struct xrep_xattr	*rx = NULL;
+	int			error;
+
+	if (!xfs_inode_hasattr(sc->ip))
+		return -ENOENT;
+
+	/* The rmapbt is required to reap the old attr fork. */
+	if (!xfs_has_rmapbt(sc->mp))
+		return -EOPNOTSUPP;
+	/* We require atomic file exchange range to rebuild anything. */
+	if (!xfs_has_exchange_range(sc->mp))
+		return -EOPNOTSUPP;
+
+	error = xrep_xattr_setup_scan(sc, &rx);
+	if (error)
+		return error;
+
+	ASSERT(sc->ilock_flags & XFS_ILOCK_EXCL);
+
+	error = xrep_xattr_salvage_attributes(rx);
+	if (error)
+		goto out_scan;
+
+	if (rx->live_update_aborted) {
+		error = -EIO;
+		goto out_scan;
+	}
+
+	/* Last chance to abort before we start committing fixes. */
+	if (xchk_should_terminate(sc, &error))
+		goto out_scan;
+
+	error = xrep_xattr_rebuild_tree(rx);
+	if (error)
+		goto out_scan;
+
+out_scan:
+	xrep_xattr_teardown(rx);
+	return error;
+}
+
+/* ---- same file: definition referenced by the target function ---- */
+struct xrep_xattr {
+	struct xfs_scrub	*sc;
+
+/* ---- same file: function xrep_xattr_recover() (it references the target function) ---- */
+STATIC int
+xrep_xattr_recover(
+	struct xrep_xattr	*rx)
+{
+	struct xfs_bmbt_irec	got;
+	struct xfs_scrub	*sc = rx->sc;
+	struct xfs_da_geometry	*geo = sc->mp->m_attr_geo;
+	xfs_fileoff_t		offset;
+	xfs_extlen_t		len;
+	xfs_dablk_t		dabno;
+	int			nmap;
+	int			error;
+
+restart:
+	/*
+	 * Iterate each xattr leaf block in the attr fork to scan them for any
+	 * attributes that we might salvage.
+	 */
+	for (offset = 0;
+	     offset < XFS_MAX_FILEOFF;
+	     offset = got.br_startoff + got.br_blockcount) {
+		nmap = 1;
+		error = xfs_bmapi_read(sc->ip, offset, XFS_MAX_FILEOFF - offset,
+				&got, &nmap, XFS_BMAPI_ATTRFORK);
+		if (error)
+			return error;
+		if (nmap != 1)
+			return -EFSCORRUPTED;
+		if (!xfs_bmap_is_written_extent(&got))
+			continue;
+
+		for (dabno = round_up(got.br_startoff, geo->fsbcount);
+		     dabno < got.br_startoff + got.br_blockcount;
+		     dabno += len) {
+			xfs_fileoff_t	curr_offset = dabno - got.br_startoff;
+			xfs_extlen_t	maxlen;
+
+			if (xchk_should_terminate(rx->sc, &error))
+				return error;
+
+			maxlen = min_t(xfs_filblks_t, INT_MAX,
+					got.br_blockcount - curr_offset);
+			error = xrep_xattr_recover_block(rx, dabno,
+					curr_offset + got.br_startblock,
+					maxlen, &len);
+			if (error)
+				return error;
+
+			if (xrep_xattr_want_flush_stashed(rx)) {
+				error = xrep_xattr_flush_stashed(rx);
+				if (error)
+					return error;
+
+				if (xrep_xattr_saw_pptr_conflict(rx)) {
+					error = xrep_xattr_full_reset(rx);
+					if (error)
+						return error;
+
+					goto restart;
+				}
+	/* ... rest of this item omitted for length ... */
+
+===== END OF CONTEXT FOR B4283 =====
+
+===== FUNCTION B4596 =====
+   1| static __init void tracer_init_tracefs_work_func(struct work_struct *work)
+   2| {
+   3| 
+   4| 	event_trace_init();
+   5| 
+   6| 	init_tracer_tracefs(&global_trace, NULL);
+   7| 	ftrace_init_tracefs_toplevel(&global_trace, NULL);
+   8| 
+   9| 	trace_create_file("tracing_thresh", TRACE_MODE_WRITE, NULL,
+  10| 			&global_trace, &tracing_thresh_fops);
+  11| 
+  12| 	trace_create_file("README", TRACE_MODE_READ, NULL,
+  13| 			NULL, &tracing_readme_fops);
+  14| 
+  15| 	trace_create_file("saved_cmdlines", TRACE_MODE_READ, NULL,
+  16| 			NULL, &tracing_saved_cmdlines_fops);
+  17| 
+  18| 	trace_create_file("saved_cmdlines_size", TRACE_MODE_WRITE, NULL,
+  19| 			  NULL, &tracing_saved_cmdlines_size_fops);
+  20| 
+  21| 	trace_create_file("saved_tgids", TRACE_MODE_READ, NULL,
+  22| 			NULL, &tracing_saved_tgids_fops);
+  23| 
+  24| 	trace_create_eval_file(NULL);
+  25| 
+  26| #ifdef CONFIG_MODULES
+  27| 	register_module_notifier(&trace_module_nb);
+  28| #endif
+  29| 
+  30| #ifdef CONFIG_DYNAMIC_FTRACE
+  31| 	trace_create_file("dyn_ftrace_total_info", TRACE_MODE_READ, NULL,
+  32| 			NULL, &tracing_dyn_info_fops);
+  33| #endif
+  34| 
+  35| 	create_trace_instances(NULL);
+  36| 
+  37| 	update_tracer_options();
+  38| }
+===== END OF B4596 =====
+===== CONTEXT FOR B4596 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function trace_create_eval_file() (referenced by the target function) ---- */
+static inline void trace_create_eval_file(struct dentry *d_tracer) { }
+
+/* ---- same file: function trace_create_eval_file() (referenced by the target function) ---- */
+static void trace_create_eval_file(struct dentry *d_tracer)
+{
+	trace_create_file("eval_map", TRACE_MODE_READ, d_tracer,
+			  NULL, &tracing_eval_map_fops);
+}
+
+/* ---- same file: function update_tracer_options() (referenced by the target function) ---- */
+static __init void update_tracer_options(void)
+{
+	struct trace_array *tr;
+
+	guard(mutex)(&trace_types_lock);
+	tracer_options_updated = true;
+	list_for_each_entry(tr, &ftrace_trace_arrays, list)
+		__update_tracer_options(tr);
+}
+
+/* ---- same file: function trace_create_file() (referenced by the target function) ---- */
+struct dentry *trace_create_file(const char *name,
+				 umode_t mode,
+				 struct dentry *parent,
+				 void *data,
+				 const struct file_operations *fops)
+{
+	struct dentry *ret;
+
+	ret = tracefs_create_file(name, mode, parent, data, fops);
+	if (!ret)
+		pr_warn("Could not create tracefs '%s' entry\n", name);
+
+	return ret;
+}
+
+/* ---- same file: function create_trace_instances() (referenced by the target function) ---- */
+static __init void create_trace_instances(struct dentry *d_tracer)
+{
+	struct trace_array *tr;
+
+	trace_instance_dir = tracefs_create_instance_dir("instances", d_tracer,
+							 instance_mkdir,
+							 instance_rmdir);
+	if (MEM_FAIL(!trace_instance_dir, "Failed to create instances directory\n"))
+		return;
+
+	guard(mutex)(&event_mutex);
+	guard(mutex)(&trace_types_lock);
+
+	list_for_each_entry(tr, &ftrace_trace_arrays, list) {
+		if (!tr->name)
+			continue;
+		if (MEM_FAIL(trace_array_create_dir(tr) < 0,
+			     "Failed to create instance directory\n"))
+			return;
+	}
+}
+
+/* ---- same file: function init_tracer_tracefs() (referenced by the target function) ---- */
+static void
+init_tracer_tracefs(struct trace_array *tr, struct dentry *d_tracer)
+{
+	umode_t writable_mode = TRACE_MODE_WRITE;
+	int cpu;
+
+	if (trace_array_is_readonly(tr))
+		writable_mode = TRACE_MODE_READ;
+
+	trace_create_file("available_tracers", TRACE_MODE_READ, d_tracer,
+			  tr, &show_traces_fops);
+
+	trace_create_file("current_tracer", writable_mode, d_tracer,
+			  tr, &set_tracer_fops);
+
+	trace_create_file("tracing_cpumask", writable_mode, d_tracer,
+			  tr, &tracing_cpumask_fops);
+
+	/* Options are used for changing print-format even for readonly instance. */
+	trace_create_file("trace_options", TRACE_MODE_WRITE, d_tracer,
+			  tr, &tracing_iter_fops);
+
+	trace_create_file("trace", TRACE_MODE_WRITE, d_tracer,
+			  tr, &tracing_fops);
+
+	trace_create_file("trace_pipe", TRACE_MODE_READ, d_tracer,
+			  tr, &tracing_pipe_fops);
+
+	trace_create_file("buffer_size_kb", writable_mode, d_tracer,
+			  tr, &tracing_entries_fops);
+
+	trace_create_file("buffer_total_size_kb", TRACE_MODE_READ, d_tracer,
+			  tr, &tracing_total_entries_fops);
+
+	trace_create_file("trace_clock", writable_mode, d_tracer, tr,
+			  &trace_clock_fops);
+
+	trace_create_file("timestamp_mode", TRACE_MODE_READ, d_tracer, tr,
+			  &trace_time_stamp_mode_fops);
+
+	tr->buffer_percent = 50;
+
+	trace_create_file("buffer_subbuf_size_kb", writable_mode, d_tracer,
+			  tr, &buffer_subbuf_size_fops);
+
+	create_trace_options_dir(tr);
+
+	if (tr->range_addr_start)
+		trace_create_file("last_boot_info", TRACE_MODE_READ, d_tracer,
+				  tr, &last_boot_fops);
+
+	for_each_tracing_cpu(cpu)
+		tracing_init_tracefs_percpu(tr, cpu);
+
+	/* Read-only instance has above files only. */
+	if (trace_array_is_readonly(tr))
+		return;
+
+	trace_create_file("free_buffer", 0200, d_tracer,
+			  tr, &tracing_free_buffer_fops);
+
+	trace_create_file("trace_marker", 0220, d_tracer,
+			  tr, &tracing_mark_fops);
+
+	tr->trace_marker_file = __find_event_file(tr, "ftrace", "print");
+
+	trace_create_file("trace_marker_raw", 0220, d_tracer,
+			  tr, &tracing_mark_raw_fops);
+
+	trace_create_file("buffer_percent", TRACE_MODE_WRITE, d_tracer,
+			  tr, &buffer_percent_fops);
+
+	trace_create_file("syscall_user_buf_size", TRACE_MODE_WRITE, d_tracer,
+			  tr, &tracing_syscall_buf_fops);
+
+	trace_create_file("tracing_on", TRACE_MODE_WRITE, d_tracer,
+			  tr, &rb_simple_fops);
+
+	trace_create_maxlat_file(tr, d_tracer);
+
+	/* ... rest of this item omitted for length ... */
+
+/* ---- same file: definition referenced by the target function ---- */
+static const struct file_operations tracing_readme_fops = {
+	.open		= tracing_open_generic,
+	.read		= tracing_readme_read,
+	.llseek		= generic_file_llseek,
+};
+
+/* ---- same file: definition referenced by the target function ---- */
+static struct notifier_block trace_module_nb = {
+	.notifier_call = trace_module_notify,
+	.priority = 0,
+};
+#endif /* CONFIG_MODULES */
+
+/* ---- same file: definition referenced by the target function ---- */
+static const struct file_operations tracing_thresh_fops = {
+	.open		= tracing_open_generic,
+	.read		= tracing_thresh_read,
+	.write		= tracing_thresh_write,
+	.llseek		= generic_file_llseek,
+};
+
+/* ---- same file: definition referenced by the target function ---- */
+static const struct file_operations tracing_dyn_info_fops = {
+	.open		= tracing_open_generic,
+	.read		= tracing_read_dyn_info,
+	.llseek		= generic_file_llseek,
+};
+#endif /* CONFIG_DYNAMIC_FTRACE */
+
+/* ---- same file: function tracer_init_tracefs() (it references the target function) ---- */
+static __init int tracer_init_tracefs(void)
+{
+	int ret;
+
+	trace_access_lock_init();
+
+	ret = tracing_init_dentry();
+	if (ret)
+		return 0;
+
+	if (trace_init_wq) {
+		INIT_WORK(&tracerfs_init_work, tracer_init_tracefs_work_func);
+		queue_work(trace_init_wq, &tracerfs_init_work);
+	} else {
+		tracer_init_tracefs_work_func(NULL);
+	}
+
+	if (rv_init_interface())
+		pr_err("RV: Error while creating the RV interface\n");
+
+	return 0;
+}
+
+===== END OF CONTEXT FOR B4596 =====
+
+===== FUNCTION B8034 =====
+   1| static int sun4i_gpadc_probe(struct platform_device *pdev)
+   2| {
+   3| 	struct sun4i_gpadc_iio *info;
+   4| 	struct iio_dev *indio_dev;
+   5| 	int ret;
+   6| 
+   7| 	indio_dev = devm_iio_device_alloc(&pdev->dev, sizeof(*info));
+   8| 	if (!indio_dev)
+   9| 		return -ENOMEM;
+  10| 
+  11| 	info = iio_priv(indio_dev);
+  12| 	platform_set_drvdata(pdev, indio_dev);
+  13| 
+  14| 	mutex_init(&info->mutex);
+  15| 	info->indio_dev = indio_dev;
+  16| 	init_completion(&info->completion);
+  17| 	indio_dev->name = dev_name(&pdev->dev);
+  18| 	indio_dev->info = &sun4i_gpadc_iio_info;
+  19| 	indio_dev->modes = INDIO_DIRECT_MODE;
+  20| 
+  21| 	if (pdev->dev.of_node)
+  22| 		ret = sun4i_gpadc_probe_dt(pdev, indio_dev);
+  23| 	else
+  24| 		ret = sun4i_gpadc_probe_mfd(pdev, indio_dev);
+  25| 
+  26| 	if (ret)
+  27| 		return ret;
+  28| 
+  29| 	pm_runtime_set_autosuspend_delay(&pdev->dev,
+  30| 					 SUN4I_GPADC_AUTOSUSPEND_DELAY);
+  31| 	pm_runtime_use_autosuspend(&pdev->dev);
+  32| 	pm_runtime_set_suspended(&pdev->dev);
+  33| 	pm_runtime_enable(&pdev->dev);
+  34| 
+  35| 	if (IS_ENABLED(CONFIG_THERMAL_OF)) {
+  36| 		info->tzd = devm_thermal_of_zone_register(info->sensor_device,
+  37| 							  0, info,
+  38| 							  &sun4i_ts_tz_ops);
+  39| 		/*
+  40| 		 * Do not fail driver probing when failing to register in
+  41| 		 * thermal because no thermal DT node is found.
+  42| 		 */
+  43| 		if (IS_ERR(info->tzd) && PTR_ERR(info->tzd) != -ENODEV) {
+  44| 			ret = dev_err_probe(&pdev->dev,
+  45| 					    PTR_ERR(info->tzd),
+  46| 					    "could not register thermal sensor\n");
+  47| 			goto err_map;
+  48| 		}
+  49| 	}
+  50| 
+  51| 	ret = devm_iio_device_register(&pdev->dev, indio_dev);
+  52| 	if (ret < 0) {
+  53| 		dev_err(&pdev->dev, "could not register the device\n");
+  54| 		goto err_map;
+  55| 	}
+  56| 
+  57| 	return 0;
+  58| 
+  59| err_map:
+  60| 	if (!info->no_irq && IS_ENABLED(CONFIG_THERMAL_OF))
+  61| 		iio_map_array_unregister(indio_dev);
+  62| 
+  63| 	pm_runtime_disable(&pdev->dev);
+  64| 
+  65| 	return ret;
+  66| }
+===== END OF B8034 =====
+===== CONTEXT FOR B8034 (other code from the same source file; reference only, no verdict on it) =====
+/* ---- same file: function sun4i_gpadc_probe_dt() (referenced by the target function) ---- */
+static int sun4i_gpadc_probe_dt(struct platform_device *pdev,
+				struct iio_dev *indio_dev)
+{
+	struct sun4i_gpadc_iio *info = iio_priv(indio_dev);
+	void __iomem *base;
+	int ret;
+
+	info->data = of_device_get_match_data(&pdev->dev);
+	if (!info->data)
+		return -ENODEV;
+
+	info->no_irq = true;
+	indio_dev->num_channels = ARRAY_SIZE(sun8i_a33_gpadc_channels);
+	indio_dev->channels = sun8i_a33_gpadc_channels;
+
+	base = devm_platform_ioremap_resource(pdev, 0);
+	if (IS_ERR(base))
+		return PTR_ERR(base);
+
+	info->regmap = devm_regmap_init_mmio(&pdev->dev, base,
+					     &sun4i_gpadc_regmap_config);
+	if (IS_ERR(info->regmap)) {
+		ret = PTR_ERR(info->regmap);
+		dev_err(&pdev->dev, "failed to init regmap: %d\n", ret);
+		return ret;
+	}
+
+	if (IS_ENABLED(CONFIG_THERMAL_OF))
+		info->sensor_device = &pdev->dev;
+
+	return 0;
+}
+
+/* ---- same file: function sun4i_gpadc_probe_mfd() (referenced by the target function) ---- */
+static int sun4i_gpadc_probe_mfd(struct platform_device *pdev,
+				 struct iio_dev *indio_dev)
+{
+	struct sun4i_gpadc_iio *info = iio_priv(indio_dev);
+	struct sun4i_gpadc_dev *sun4i_gpadc_dev =
+		dev_get_drvdata(pdev->dev.parent);
+	int ret;
+
+	info->no_irq = false;
+	info->regmap = sun4i_gpadc_dev->regmap;
+
+	indio_dev->num_channels = ARRAY_SIZE(sun4i_gpadc_channels);
+	indio_dev->channels = sun4i_gpadc_channels;
+
+	info->data = (struct gpadc_data *)platform_get_device_id(pdev)->driver_data;
+
+	/*
+	 * Since the controller needs to be in touchscreen mode for its thermal
+	 * sensor to operate properly, and that switching between the two modes
+	 * needs a delay, always registering in the thermal framework will
+	 * significantly slow down the conversion rate of the ADCs.
+	 *
+	 * Therefore, instead of depending on THERMAL_OF in Kconfig, we only
+	 * register the sensor if that option is enabled, eventually leaving
+	 * that choice to the user.
+	 */
+
+	if (IS_ENABLED(CONFIG_THERMAL_OF)) {
+		/*
+		 * This driver is a child of an MFD which has a node in the DT
+		 * but not its children, because of DT backward compatibility
+		 * for A10, A13 and A31 SoCs. Therefore, the resulting devices
+		 * of this driver do not have an of_node variable.
+		 * However, its parent (the MFD driver) has an of_node variable
+		 * and since devm_thermal_zone_of_sensor_register uses its first
+		 * argument to match the phandle defined in the node of the
+		 * thermal driver with the of_node of the device passed as first
+		 * argument and the third argument to call ops from
+		 * thermal_zone_of_device_ops, the solution is to use the parent
+		 * device as first argument to match the phandle with its
+		 * of_node, and the device from this driver as third argument to
+		 * return the temperature.
+		 */
+		info->sensor_device = pdev->dev.parent;
+	} else {
+		indio_dev->num_channels =
+			ARRAY_SIZE(sun4i_gpadc_channels_no_temp);
+		indio_dev->channels = sun4i_gpadc_channels_no_temp;
+	}
+
+	if (IS_ENABLED(CONFIG_THERMAL_OF)) {
+		ret = sun4i_irq_init(pdev, "TEMP_DATA_PENDING",
+				     sun4i_gpadc_temp_data_irq_handler,
+				     "temp_data", &info->temp_data_irq,
+				     &info->ignore_temp_data_irq);
+		if (ret < 0)
+			return ret;
+	}
+
+	ret = sun4i_irq_init(pdev, "FIFO_DATA_PENDING",
+			     sun4i_gpadc_fifo_data_irq_handler, "fifo_data",
+			     &info->fifo_data_irq, &info->ignore_fifo_data_irq);
+	if (ret < 0)
+		return ret;
+
+	if (IS_ENABLED(CONFIG_THERMAL_OF)) {
+		ret = iio_map_array_register(indio_dev, sun4i_gpadc_hwmon_maps);
+		if (ret < 0) {
+			dev_err(&pdev->dev,
+				"failed to register iio map array\n");
+			return ret;
+		}
+	}
+
+	return 0;
+}
+
+/* ---- same file: definition referenced by the target function ---- */
+static const struct iio_info sun4i_gpadc_iio_info = {
+	.read_raw = sun4i_gpadc_read_raw,
+};
+
+/* ---- same file: definition referenced by the target function ---- */
+static const struct thermal_zone_device_ops sun4i_ts_tz_ops = {
+	.get_temp = &sun4i_gpadc_get_temp,
+};
+
+/* ---- same file: definition referenced by the target function ---- */
+static struct platform_driver sun4i_gpadc_driver = {
+	.driver = {
+		.name = "sun4i-gpadc-iio",
+		.of_match_table = sun4i_gpadc_of_id,
+		.pm = &sun4i_gpadc_pm_ops,
+	},
+	.id_table = sun4i_gpadc_id,
+	.probe = sun4i_gpadc_probe,
+	.remove = sun4i_gpadc_remove,
+};
+MODULE_DEVICE_TABLE(of, sun4i_gpadc_of_id);
+
+/* ---- same file: definition referenced by the target function ---- */
+struct sun4i_gpadc_iio {
+	struct iio_dev			*indio_dev;
+	struct completion		completion;
+	int				temp_data;
+	u32				adc_data;
+	struct regmap			*regmap;
+	unsigned int			fifo_data_irq;
+	atomic_t			ignore_fifo_data_irq;
+	unsigned int			temp_data_irq;
+	atomic_t			ignore_temp_data_irq;
+	const struct gpadc_data		*data;
+	bool				no_irq;
+	/* prevents concurrent reads of temperature and ADC */
+	struct mutex			mutex;
+	struct thermal_zone_device	*tzd;
+	struct device			*sensor_device;
+};
+
+===== END OF CONTEXT FOR B8034 =====
+
+END OF BATCH e5_post_ctx_B04

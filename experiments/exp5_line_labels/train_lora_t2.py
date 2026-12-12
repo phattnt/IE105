@@ -9,6 +9,11 @@ Directly targets the two Tier 1 failure modes identified on PrimeVul:
 
 All pure-Python data/weighting/mask/report helpers stay at top level (stdlib only) so
 unit tests run cleanly without torch/numpy/transformers.
+
+`--head_only` runs the control arm: same data, loss, head and head LR schedule, but LoRA is never
+updated (lora_B stays 0, so the backbone is the frozen base model). Scores go to scores/head_only.
+Whatever the LoRA run gains over that arm is what fine-tuning the backbone adds; whatever the two
+share comes from the head, the triplet loss and the length-matched benign sampling.
 """
 import argparse
 import bisect
@@ -16,6 +21,7 @@ import json
 import math
 import os
 import random
+import re
 import shutil
 import time
 
@@ -270,6 +276,390 @@ def compute_t2_composite_val(val_bal_rank_pct, val_debias_roc):
     return 0.5 * (float(val_bal_rank_pct) / 100.0) + 0.5 * float(val_debias_roc)
 
 
+def advance_next_eval_pair(done_total, next_eval_pair, eval_interval_pairs, is_epoch_end=False):
+    """Advance next_eval_pair after an eval without double-evaluating at 1-pair epoch boundaries."""
+    step = max(1, int(eval_interval_pairs))
+    if is_epoch_end:
+        if next_eval_pair - done_total < step:
+            return max(next_eval_pair, done_total + step)
+        return next_eval_pair
+    while next_eval_pair <= done_total:
+        next_eval_pair += step
+    return next_eval_pair
+
+
+def t2_arm_name(head_only=False):
+    """Arm label used for the scores directory and the report rows."""
+    return "head_only" if head_only else "lora_nohint"
+
+
+T2_BACKBONE_DTYPES = ("nf4", "bf16")
+T2_HEAD_ARCHS = ("residual_linear", "mha_mlp", "siamese_res_mha")
+
+
+def compute_pair_separation_stats(sv, sf):
+    """Compute within-pair separation effect size d and cross-pair correlation corr(sv, sf)."""
+    n = len(sv)
+    if n == 0:
+        return {"mean_diff": 0.0, "sd_pooled": 0.0, "d_effect": 0.0, "corr_sv_sf": 0.0}
+    sv_f = [float(x) for x in sv]
+    sf_f = [float(x) for x in sf]
+    mv = sum(sv_f) / n
+    mf = sum(sf_f) / n
+    mean_diff = mv - mf
+    var_v = sum((x - mv) ** 2 for x in sv_f) / n
+    var_f = sum((x - mf) ** 2 for x in sf_f) / n
+    sd_pooled = math.sqrt(0.5 * (var_v + var_f))
+    d_eff = mean_diff / sd_pooled if sd_pooled > 1e-12 else 0.0
+    cov = sum((a - mv) * (b - mf) for a, b in zip(sv_f, sf_f)) / n
+    denom = math.sqrt(var_v * var_f)
+    corr = cov / denom if denom > 1e-12 else 0.0
+    return {
+        "mean_diff": round(mean_diff, 4),
+        "sd_pooled": round(sd_pooled, 4),
+        "d_effect": round(d_eff, 4),
+        "corr_sv_sf": round(corr, 4),
+    }
+
+
+def compute_length_stratified_roc(scores, targets, chars, weights=None, n_bins=20):
+    """Pure-Python weighted ROC-AUC averaged within vulnerable-length quantile bins."""
+    if not scores:
+        return 0.5
+    ws = [1.0] * len(scores) if weights is None else [float(w) for w in weights]
+    pos_chars = sorted(float(c) for c, y in zip(chars, targets) if int(y) == 1)
+    if not pos_chars or len(pos_chars) == len(targets):
+        return 0.5
+    nb = max(1, int(n_bins))
+    edges = [pos_chars[min(len(pos_chars) - 1, int(i * len(pos_chars) / nb))] for i in range(nb + 1)]
+    edges[0] = -1.0
+    edges[-1] = float("inf")
+
+    num = 0.0
+    den = 0.0
+    for b in range(nb):
+        lo, hi = edges[b], edges[b + 1]
+        grp = [
+            (float(s), int(y), w)
+            for s, y, c, w in zip(scores, targets, chars, ws)
+            if lo < float(c) <= hi and w > 0.0
+        ]
+        wp_tot = sum(w for _, y, w in grp if y == 1)
+        wn_tot = sum(w for _, y, w in grp if y == 0)
+        if wp_tot <= 0.0 or wn_tot <= 0.0:
+            continue
+        grp.sort(key=lambda x: x[0])
+        auc_num = 0.0
+        cum_neg = 0.0
+        i = 0
+        m = len(grp)
+        while i < m:
+            j = i
+            wp = 0.0
+            wn = 0.0
+            s0 = grp[i][0]
+            while j < m and grp[j][0] == s0:
+                if grp[j][1] == 1:
+                    wp += grp[j][2]
+                else:
+                    wn += grp[j][2]
+                j += 1
+            auc_num += wp * (cum_neg + 0.5 * wn)
+            cum_neg += wn
+            i = j
+        num += wp_tot * (auc_num / (wp_tot * wn_tot))
+        den += wp_tot
+    return round(num / den, 4) if den > 0.0 else 0.5
+
+
+def load_extra_pair_eval(path):
+    """Load unified post-cutoff pair jsonl with string keys guaranteed disjoint from PrimeVul ints."""
+    if not path or not os.path.exists(path):
+        return []
+    out = []
+    for i, r in enumerate(load_jsonl(path)):
+        vf = r.get("func_v") or ""
+        ff = r.get("func_f") or ""
+        out.append({
+            "pair_id": r.get("pair_id", f"ext_{i:03d}"),
+            "source": r.get("source", "extra"),
+            "cve": r.get("cve", ""),
+            "project": r.get("project", ""),
+            "commit_date": r.get("commit_date", ""),
+            "sha": r.get("sha", ""),
+            "name": r.get("name", ""),
+            "kind": r.get("kind", ""),
+            "v_idx": f"ext_v_{i}",
+            "f_idx": f"ext_f_{i}",
+            "v_func": vf,
+            "f_func": ff,
+            "cv": len(vf),
+            "cf": len(ff),
+        })
+    return out
+
+
+def make_t2_head(head_arch, hidden_size):
+    """Instantiate Tier 2 classification head (`residual_linear`, `mha_mlp`, or `siamese_res_mha`)."""
+    import torch
+    import torch.nn as nn
+    import torch.nn.functional as F
+
+    if head_arch == "residual_linear":
+        class DualLayerAttnHead(nn.Module):
+            """Float32 two-layer residual mean + attention pooling classification head."""
+
+            def __init__(self, d_model):
+                super().__init__()
+                self.in_norm_mid = nn.LayerNorm(d_model)
+                self.in_norm_last = nn.LayerNorm(d_model)
+                self.out_norm_mid = nn.LayerNorm(d_model)
+                self.out_norm_last = nn.LayerNorm(d_model)
+                self.q_mid = nn.Linear(d_model, 1)
+                self.q_last = nn.Linear(d_model, 1)
+                self.gate_mid = nn.Parameter(torch.tensor(0.05))
+                self.gate_last = nn.Parameter(torch.tensor(0.05))
+                self.mix_logits = nn.Parameter(torch.tensor([1.0, 0.5]))
+                self.drop = nn.Dropout(0.15)
+                self.classifier = nn.Linear(d_model, 1)
+                nn.init.zeros_(self.classifier.weight)
+                nn.init.zeros_(self.classifier.bias)
+
+            def _pool_branch(self, h, mask, in_norm, out_norm, q_lin, gate):
+                hf = h.float()
+                mf = mask.to(hf.dtype).unsqueeze(-1)
+                mean_n = in_norm((hf * mf).sum(dim=1) / mf.sum(dim=1).clamp(min=1.0))
+                hn = in_norm(hf)
+                logits = q_lin(hn).squeeze(-1).masked_fill(mask == 0, -1e9)
+                w = torch.softmax(logits, dim=-1).unsqueeze(-1)
+                attn_v = (hn * w).sum(dim=1)
+                return out_norm(mean_n + torch.tanh(gate) * attn_v)
+
+            def forward(self, h_mid, h_last, mask, group_size=1):
+                z_mid = self._pool_branch(h_mid, mask, self.in_norm_mid, self.out_norm_mid, self.q_mid, self.gate_mid)
+                z_last = self._pool_branch(h_last, mask, self.in_norm_last, self.out_norm_last, self.q_last, self.gate_last)
+                alpha = torch.softmax(self.mix_logits, dim=0)
+                z = alpha[0] * z_mid + alpha[1] * z_last
+                return self.classifier(self.drop(z)).squeeze(-1)
+
+        return DualLayerAttnHead(hidden_size)
+
+    if head_arch == "mha_mlp":
+        class MultiHeadAttnMLPHead(nn.Module):
+            """Float32 multi-head attention pooling (K=4) + mean projection + 2-layer GELU MLP."""
+
+            def __init__(self, d_model, n_heads=4, mean_dim=128, head_dim=64, mlp_dim=256, dropout=0.20):
+                super().__init__()
+                self.in_norm_mid = nn.LayerNorm(d_model)
+                self.in_norm_last = nn.LayerNorm(d_model)
+                self.q_mid = nn.Linear(d_model, n_heads)
+                self.q_last = nn.Linear(d_model, n_heads)
+                self.proj_mean_mid = nn.Linear(d_model, mean_dim)
+                self.proj_mean_last = nn.Linear(d_model, mean_dim)
+                self.proj_head_mid = nn.Linear(d_model, head_dim)
+                self.proj_head_last = nn.Linear(d_model, head_dim)
+                fuse_dim = 2 * (mean_dim + n_heads * head_dim)
+                self.mlp = nn.Sequential(
+                    nn.LayerNorm(fuse_dim),
+                    nn.Dropout(dropout),
+                    nn.Linear(fuse_dim, mlp_dim),
+                    nn.GELU(),
+                    nn.Dropout(dropout),
+                    nn.Linear(mlp_dim, 1),
+                )
+                nn.init.zeros_(self.mlp[-1].weight)
+                nn.init.zeros_(self.mlp[-1].bias)
+
+            def _pool_branch(self, h, mask, in_norm, q_lin, proj_mean, proj_head):
+                hf = h.float()
+                hn = in_norm(hf)
+                mf = mask.to(hf.dtype).unsqueeze(-1)
+                z_mean = proj_mean((hn * mf).sum(dim=1) / mf.sum(dim=1).clamp(min=1.0))
+                logits = q_lin(hn).masked_fill(mask.unsqueeze(-1) == 0, -1e9)
+                w = torch.softmax(logits, dim=1)
+                heads = torch.einsum("blk,bld->bkd", w, hn)
+                z_heads = proj_head(heads).reshape(hf.shape[0], -1)
+                return torch.cat([z_mean, z_heads], dim=-1)
+
+            def forward(self, h_mid, h_last, mask, group_size=1):
+                z_mid = self._pool_branch(
+                    h_mid, mask, self.in_norm_mid, self.q_mid, self.proj_mean_mid, self.proj_head_mid,
+                )
+                z_last = self._pool_branch(
+                    h_last, mask, self.in_norm_last, self.q_last, self.proj_mean_last, self.proj_head_last,
+                )
+                return self.mlp(torch.cat([z_mid, z_last], dim=-1)).squeeze(-1)
+
+        return MultiHeadAttnMLPHead(hidden_size)
+
+    if head_arch == "siamese_res_mha":
+        class SiameseDropout(nn.Module):
+            """Dropout sharing identical Bernoulli masks across aligned `[v, f, b]` triplets."""
+
+            def __init__(self, p=0.15):
+                super().__init__()
+                self.p = float(p)
+
+            def forward(self, x, group_size=1):
+                if (not self.training) or self.p <= 0.0:
+                    return x
+                if group_size > 1 and x.shape[0] % group_size == 0:
+                    k = x.shape[0] // group_size
+                    keep = (
+                        torch.rand((k,) + x.shape[1:], device=x.device, dtype=torch.float32) >= self.p
+                    ).to(x.dtype) / (1.0 - self.p)
+                    return x * keep.repeat(group_size, *([1] * (x.ndim - 1)))
+                return F.dropout(x, p=self.p, training=True)
+
+        class SiameseResidualMHAHead(nn.Module):
+            """Direct full-dim linear residual + K=4 MHA-MLP with shared triplet dropout."""
+
+            def __init__(self, d_model, n_heads=4, mean_dim=128, head_dim=64, mlp_dim=256,
+                         lin_dropout=0.10, mlp_dropout=0.15):
+                super().__init__()
+                self.in_norm_mid = nn.LayerNorm(d_model)
+                self.in_norm_last = nn.LayerNorm(d_model)
+                self.lin_norm = nn.LayerNorm(2 * d_model)
+                self.drop_lin = SiameseDropout(lin_dropout)
+                self.lin_res = nn.Linear(2 * d_model, 1)
+                nn.init.zeros_(self.lin_res.weight)
+                nn.init.zeros_(self.lin_res.bias)
+
+                self.q_mid = nn.Linear(d_model, n_heads)
+                self.q_last = nn.Linear(d_model, n_heads)
+                self.proj_mean_mid = nn.Linear(d_model, mean_dim)
+                self.proj_mean_last = nn.Linear(d_model, mean_dim)
+                self.proj_head_mid = nn.Linear(d_model, head_dim)
+                self.proj_head_last = nn.Linear(d_model, head_dim)
+                fuse_dim = 2 * (mean_dim + n_heads * head_dim)
+                self.fuse_norm = nn.LayerNorm(fuse_dim)
+                self.drop_mlp1 = SiameseDropout(mlp_dropout)
+                self.mlp_fc1 = nn.Linear(fuse_dim, mlp_dim)
+                self.mlp_act = nn.GELU()
+                self.drop_mlp2 = SiameseDropout(mlp_dropout)
+                self.mlp_fc2 = nn.Linear(mlp_dim, 1)
+                nn.init.normal_(self.mlp_fc2.weight, mean=0.0, std=0.01)
+                nn.init.zeros_(self.mlp_fc2.bias)
+
+            def _pool_attn_branch(self, hn, m_pool, mask, q_lin, proj_mean, proj_head):
+                logits = q_lin(hn).masked_fill(mask.unsqueeze(-1) == 0, -1e9)
+                w = torch.softmax(logits, dim=1)
+                heads = torch.einsum("blk,bld->bkd", w, hn)
+                z_mean = proj_mean(m_pool)
+                z_heads = proj_head(heads).reshape(hn.shape[0], -1)
+                return torch.cat([z_mean, z_heads], dim=-1), w
+
+            def forward(self, h_mid, h_last, mask, group_size=1, return_attn=False):
+                hn_mid = self.in_norm_mid(h_mid.float())
+                hn_last = self.in_norm_last(h_last.float())
+                mf = mask.to(hn_mid.dtype).unsqueeze(-1)
+                denom = mf.sum(dim=1).clamp(min=1.0)
+                m_mid = (hn_mid * mf).sum(dim=1) / denom
+                m_last = (hn_last * mf).sum(dim=1) / denom
+
+                s_lin = self.lin_res(
+                    self.drop_lin(self.lin_norm(torch.cat([m_mid, m_last], dim=-1)), group_size=group_size)
+                ).squeeze(-1)
+                z_mid, w_mid = self._pool_attn_branch(
+                    hn_mid, m_mid, mask, self.q_mid, self.proj_mean_mid, self.proj_head_mid,
+                )
+                z_last, w_last = self._pool_attn_branch(
+                    hn_last, m_last, mask, self.q_last, self.proj_mean_last, self.proj_head_last,
+                )
+                z = self.drop_mlp1(self.fuse_norm(torch.cat([z_mid, z_last], dim=-1)), group_size=group_size)
+                z = self.drop_mlp2(self.mlp_act(self.mlp_fc1(z)), group_size=group_size)
+                s_mha = self.mlp_fc2(z).squeeze(-1)
+                score = s_lin + s_mha
+                if return_attn:
+                    return score, w_mid, w_last
+                return score
+
+        return SiameseResidualMHAHead(hidden_size)
+
+    raise ValueError(f"unknown head_arch: {head_arch}")
+
+
+def t2_backbone_desc(backbone_dtype="nf4"):
+    """Human-readable backbone loading mode for logs and the report."""
+    if backbone_dtype == "nf4":
+        return "4-bit NF4"
+    if backbone_dtype == "bf16":
+        return "bf16 (no quantization)"
+    raise ValueError(f"unknown backbone_dtype: {backbone_dtype}")
+
+
+def t2_lora_layer_indices(num_layers, lora_from_layer=0):
+    """Decoder layers that get LoRA adapters. None = every layer (the PEFT default, used by the NF4 runs so far).
+    With lora_from_layer = k only layers k..num_layers-1 are adapted; the layers below have no trainable
+    parameter, so backward and the gradient-checkpoint recompute stop at layer k."""
+    n, lo = int(num_layers), int(lora_from_layer or 0)
+    if lo <= 0:
+        return None
+    if lo >= n:
+        raise ValueError(f"lora_from_layer={lo} leaves no layer to adapt (num_layers={n})")
+    return list(range(lo, n))
+
+
+T2_LORA_PROJ_NAMES = ("q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj")
+
+
+def resolve_lora_target_modules(module_names, lora_layers, proj_names=T2_LORA_PROJ_NAMES):
+    """Resolve LoraConfig.target_modules without relying on PEFT's layers_to_transform regex.
+
+    When lora_layers is None (all layers), returns list(proj_names).
+    When lora_layers is a layer subset, matches exact full module paths matching
+    `(?:^|\\.)layers\\.(\\d+)\\.` whose leaf is in proj_names, supporting both bare
+    AutoModel (`layers.12.self_attn.q_proj`) and wrapped CausalLM (`model.layers.12...`).
+    """
+    if lora_layers is None:
+        return list(proj_names)
+    want = {int(i) for i in lora_layers}
+    proj_set = set(proj_names)
+    pat = re.compile(r"(?:^|\.)layers\.(\d+)\.")
+    matched = []
+    for name in module_names:
+        if not name:
+            continue
+        leaf = name.rsplit(".", 1)[-1]
+        if leaf not in proj_set:
+            continue
+        m = pat.search(name)
+        if m and int(m.group(1)) in want:
+            matched.append(name)
+    if not matched:
+        raise RuntimeError(f"No LoRA target modules matched layers {sorted(want)}")
+    return matched
+
+
+def t2_backbone_frozen(step, head_warmup_opt_steps, head_only=False):
+    """True while the backbone runs under no_grad: always in the head-only control, else during head warmup."""
+    return bool(head_only) or step < head_warmup_opt_steps
+
+
+def t2_lora_lr_factor(step, total_opt_steps, head_warmup_opt_steps, head_only=False):
+    """LR multiplier of the LoRA group: 0 during head warmup (and always in the head-only control),
+    then linear warmup over 10% of the remaining steps and cosine decay to 0.05."""
+    if t2_backbone_frozen(step, head_warmup_opt_steps, head_only):
+        return 0.0
+    lora_tot = max(1, total_opt_steps - head_warmup_opt_steps)
+    w = min(lora_tot, max(2, int(0.10 * lora_tot)))
+    s = step - head_warmup_opt_steps
+    if s < w:
+        return float(s + 1) / float(w)
+    prog = float(s - w) / max(1.0, float(lora_tot - w))
+    return max(0.05, 0.5 * (1.0 + math.cos(math.pi * min(1.0, prog))))
+
+
+def t2_head_lr_factor(step, total_opt_steps, head_warmup_opt_steps):
+    """LR multiplier of the head group. It does not depend on head_only, so the head-only control and the
+    LoRA run train the head on exactly the same schedule and differ only in whether LoRA moves."""
+    w = max(1, head_warmup_opt_steps // 2) if head_warmup_opt_steps > 0 else max(1, int(0.08 * total_opt_steps))
+    if step < w:
+        return float(step + 1) / float(w)
+    prog = float(step - w) / max(1.0, float(total_opt_steps - w))
+    return max(0.10, 0.5 * (1.0 + math.cos(math.pi * min(1.0, prog))))
+
+
 def evaluate_t2_gate(pair_res, full_res):
     """Evaluate pre-registered Plan v3 Tier 2 gate thresholds cleanly."""
     pa = pair_res.get("all", {})
@@ -302,12 +692,39 @@ def format_t2_report_md(out_json):
     tel = out_json.get("telemetry", {})
     ss = out_json.get("split_stats", {})
     bs = out_json.get("benign_stats", {})
+    arm = tel.get("arm", "lora_nohint")
+    bb_dtype = tel.get("backbone_dtype", "nf4")
+    bb_desc = t2_backbone_desc(bb_dtype)
+    head_arch = tel.get("head_arch", "residual_linear")
+    lora_from = int(tel.get("lora_from_layer") or 0)
+    lora_span = f", LoRA on layers `{lora_from}..{tel.get('last_layer')}`" if lora_from > 0 else ""
+    if tel.get("head_only"):
+        title = "# Plan v3 Tier 2 — Head-Only Control Report (frozen backbone, LoRA never updated)"
+        model_desc = (
+            f"{bb_desc} frozen backbone, head=`{head_arch}`, head-only control, layers `{tel.get('mid_layer')}+{tel.get('last_layer')}`, "
+            f"`max_len={tel.get('max_len')}`"
+        )
+    else:
+        title = "# Plan v3 Tier 2 — Paired Anti-Shortcut " + ("QLoRA" if bb_dtype == "nf4" else "LoRA") + " Report"
+        model_desc = (
+            f"{bb_desc} {'QLoRA' if bb_dtype == 'nf4' else 'LoRA'} `r={tel.get('lora_r')}`, "
+            f"`alpha={tel.get('lora_alpha')}`{lora_span}, head=`{head_arch}`, "
+            f"layers `{tel.get('mid_layer')}+{tel.get('last_layer')}`, `max_len={tel.get('max_len')}`"
+        )
+    lora_b = tel.get("lora_b_abs_sum")
+    lora_b_txt = f", LoRA `sum|B|` `{lora_b:.4g}` (0 = backbone identical to the base model)" if lora_b is not None else ""
+    sep = out_json.get("test_pair_sep")
+    sep_txt = (
+        f"\n- **Pair Separation:** `d_effect={sep.get('d_effect')}`, `corr(sv, sf)={sep.get('corr_sv_sf')}`, "
+        f"`mean_diff={sep.get('mean_diff')}`, `sd_pooled={sep.get('sd_pooled')}`"
+        if sep else ""
+    )
     lines = [
-        "# Plan v3 Tier 2 — Paired Anti-Shortcut QLoRA Report",
+        title,
         "",
-        f"- **Model:** `{tel.get('model')}` (4-bit NF4 QLoRA `r={tel.get('lora_r')}`, `alpha={tel.get('lora_alpha')}`, layers `{tel.get('mid_layer')}+{tel.get('last_layer')}`, `max_len={tel.get('max_len')}`)",
-        f"- **Telemetry:** trainable params `{tel.get('trainable_params')}`, peak VRAM `{tel.get('peak_vram_gb')} GB`, train time `{tel.get('train_secs')}s`, OOM fallbacks `{tel.get('oom_fallbacks', 0)}`",
-        f"- **Clean Splits & Anti-Shortcut Sampling:** train `{ss.get('train_pairs')}` pairs (`cf>cv={ss.get('train_add')}`, `cv>cf={ss.get('train_rem')}`), extra benign `{bs.get('selected')}` (`matched={bs.get('matched')}`, `random={bs.get('random')}`, median chars pair=`{bs.get('pair_median_chars')}` vs benign=`{bs.get('benign_median_chars')}`), valid `{ss.get('valid_pairs')}` pairs + `{ss.get('valid_benign')}` benign",
+        f"- **Model:** `{tel.get('model')}` ({model_desc})",
+        f"- **Telemetry:** trainable params `{tel.get('trainable_params')}`, peak VRAM `{tel.get('peak_vram_gb')} GB`, train time `{tel.get('train_secs')}s`, OOM fallbacks `{tel.get('oom_fallbacks', 0)}`{lora_b_txt}",
+        f"- **Clean Splits & Anti-Shortcut Sampling:** train `{ss.get('train_pairs')}` pairs (`cf>cv={ss.get('train_add')}`, `cv>cf={ss.get('train_rem')}`), extra benign `{bs.get('selected')}` (`matched={bs.get('matched')}`, `random={bs.get('random')}`, median chars pair=`{bs.get('pair_median_chars')}` vs benign=`{bs.get('benign_median_chars')}`), valid `{ss.get('valid_pairs')}` pairs + `{ss.get('valid_benign')}` benign{sep_txt}",
     ]
     if out_json.get("gate"):
         g = out_json["gate"]
@@ -322,9 +739,10 @@ def format_t2_report_md(out_json):
             "|---:|---:|---:|---:|---:|---:|---:|---:|",
         ])
         for row in out_json["curve"]:
+            rem_n = f" (n={row['val_rem_n']})" if "val_rem_n" in row else ""
             lines.append(
                 f"| {row['epoch']:.2f} | {row['pairs_done']} | {row['train_loss']:.4f} | "
-                f"{row['val_bal_rank']:.1f}% | {row['val_rem_rank']:.1f}% | "
+                f"{row['val_bal_rank']:.1f}% | {row['val_rem_rank']:.1f}%{rem_n} | "
                 f"{row['val_debias_roc']:.4f} | {row['val_net_med']:+.1f}% | {row['val_composite']:.4f} |"
             )
 
@@ -345,7 +763,7 @@ def format_t2_report_md(out_json):
             "| Method | Net@t0 / Net@med | All Rank / Debias / Ties | Bal Rank | LenMatched5% | **PatchRemoves Rank** | Seen / Unseen | Changed / AddOnly | Spearman |",
             "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
             (
-                f"| `lora_nohint` | {pa['t0']['net']:+.1f}% / {pa['t_median']['net']:+.1f}% | "
+                f"| `{arm}` | {pa['t0']['net']:+.1f}% / {pa['t_median']['net']:+.1f}% | "
                 f"{pa['rank_acc']:.1f}% / {pa['rank_acc_debiased']:.1f}% / {pa['ties_pct']:.1f}% | "
                 f"{pbal['rank_acc']:.1f}% | {plm['rank_acc']:.1f}% | **{prem['rank_acc']:.1f}%** | "
                 f"{pseen['rank_acc']:.1f}% / {puns['rank_acc']:.1f}% | "
@@ -355,14 +773,15 @@ def format_t2_report_md(out_json):
 
     ft = out_json.get("test_fulltest")
     if ft:
+        s20 = f"{ft['strat20_roc']:.4f}" if ft.get("strat20_roc") is not None else "—"
         lines.extend([
             "",
             "## 3. Full PrimeVul Test (25,911 Functions Weighted Estimate)",
             "",
-            "| Method | ROC-AUC | **Debiased ROC-AUC** | AUPRC | **VD-S (FNR @ 0.5% FPR)** | Recall @ 0.5% FPR | Actual FPR | Spearman(log chars) |",
-            "|---|---:|---:|---:|---:|---:|---:|---:|",
+            "| Method | ROC-AUC | **Debiased ROC-AUC** | **Strat20 ROC** | AUPRC | **VD-S (FNR @ 0.5% FPR)** | Recall @ 0.5% FPR | Actual FPR | Spearman(log chars) |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
             (
-                f"| `lora_nohint` | {ft['roc_auc']:.4f} | **{ft['debiased_roc_auc']:.4f}** | {ft['auprc']:.4f} | "
+                f"| `{arm}` | {ft['roc_auc']:.4f} | **{ft['debiased_roc_auc']:.4f}** | **{s20}** | {ft['auprc']:.4f} | "
                 f"**{ft['vds_fnr_at_05pct_fpr']:.2f}%** | {ft['recall_at_05pct_fpr']:.2f}% | {ft['actual_fpr_pct']:.3f}% | {ft['spearman_log_chars']:+.3f} |"
             ),
         ])
@@ -379,6 +798,27 @@ def format_t2_report_md(out_json):
             if k in pr and pr[k].get("n"):
                 sk = pr[k]
                 lines.append(f"| `{k}` | {sk['n']} | {sk['rank_acc']:.1f}% | {sk['rank_acc_debiased']:.1f}% | {sk['t_median']['net']:+.1f}% |")
+
+    ex = out_json.get("extra_pair_eval")
+    if ex:
+        lines.extend([
+            "",
+            "## 5. Post-Cutoff Generalization (148 Pairs, 2024-11..2026-11)",
+            "",
+            "| Subset | n | Net@t0 / Net@med | Rank / Debias / Ties | `d_effect` | `corr(sv, sf)` | Spearman |",
+            "|---|---:|---:|---:|---:|---:|---:|",
+        ])
+        for k in ("all_148", "all_post_90", "e5_pre", "e5_post", "e7_pre", "e7_post", "patch_removes_code"):
+            sk = ex.get(k)
+            if sk and sk.get("n"):
+                sep_k = sk.get("pair_sep") or {}
+                d_val = f"{sep_k['d_effect']:+.3f}" if "d_effect" in sep_k else "—"
+                c_val = f"{sep_k['corr_sv_sf']:+.3f}" if "corr_sv_sf" in sep_k else "—"
+                lines.append(
+                    f"| `{k}` | {sk['n']} | {sk['t0']['net']:+.1f}% / {sk['t_median']['net']:+.1f}% | "
+                    f"{sk['rank_acc']:.1f}% / {sk['rank_acc_debiased']:.1f}% / {sk['ties_pct']:.1f}% | "
+                    f"{d_val} | {c_val} | {sk['spearman_log_chars']:+.3f} |"
+                )
 
     return "\n".join(lines) + "\n"
 
@@ -435,6 +875,7 @@ def run_training_and_eval(a):
         prepare_model_for_kbit_training,
         set_peft_model_state_dict,
     )
+    from scipy.stats import spearmanr
     from sklearn.metrics import roc_auc_score
     from transformers import AutoModel, AutoTokenizer, BitsAndBytesConfig
 
@@ -493,7 +934,8 @@ def run_training_and_eval(a):
             tok_cache[idx] = (ids, int(cut), len(func or ""))
         return tok_cache[idx]
 
-    for p in train_pairs + valid_pairs + (test_pairs if not a.skip_test else []):
+    extra_pairs = load_extra_pair_eval(getattr(a, "extra_pair_eval", None)) if not a.skip_test else []
+    for p in train_pairs + valid_pairs + (test_pairs if not a.skip_test else []) + extra_pairs:
         _tok_item(p["v_idx"], p["v_func"])
         _tok_item(p["f_idx"], p["f_func"])
     for r in selected_benign + valid_benign:
@@ -502,44 +944,8 @@ def run_training_and_eval(a):
         for idx, r in fulltest_rows.items():
             _tok_item(idx, r["func"])
 
-    class DualLayerAttnHead(nn.Module):
-        """Float32 two-layer residual mean + attention pooling classification head."""
-
-        def __init__(self, hidden_size):
-            super().__init__()
-            self.in_norm_mid = nn.LayerNorm(hidden_size)
-            self.in_norm_last = nn.LayerNorm(hidden_size)
-            self.out_norm_mid = nn.LayerNorm(hidden_size)
-            self.out_norm_last = nn.LayerNorm(hidden_size)
-            self.q_mid = nn.Linear(hidden_size, 1)
-            self.q_last = nn.Linear(hidden_size, 1)
-            self.gate_mid = nn.Parameter(torch.tensor(0.05))
-            self.gate_last = nn.Parameter(torch.tensor(0.05))
-            self.mix_logits = nn.Parameter(torch.tensor([1.0, 0.5]))
-            self.drop = nn.Dropout(0.15)
-            self.classifier = nn.Linear(hidden_size, 1)
-            nn.init.zeros_(self.classifier.weight)
-            nn.init.zeros_(self.classifier.bias)
-
-        def _pool_branch(self, h, mask, in_norm, out_norm, q_lin, gate):
-            hf = h.float()
-            mf = mask.to(hf.dtype).unsqueeze(-1)
-            mean_n = in_norm((hf * mf).sum(dim=1) / mf.sum(dim=1).clamp(min=1.0))
-            hn = in_norm(hf)
-            logits = q_lin(hn).squeeze(-1).masked_fill(mask == 0, -1e9)
-            w = torch.softmax(logits, dim=-1).unsqueeze(-1)
-            attn_v = (hn * w).sum(dim=1)
-            return out_norm(mean_n + torch.tanh(gate) * attn_v)
-
-        def forward(self, h_mid, h_last, mask):
-            z_mid = self._pool_branch(h_mid, mask, self.in_norm_mid, self.out_norm_mid, self.q_mid, self.gate_mid)
-            z_last = self._pool_branch(h_last, mask, self.in_norm_last, self.out_norm_last, self.q_last, self.gate_last)
-            alpha = torch.softmax(self.mix_logits, dim=0)
-            z = alpha[0] * z_mid + alpha[1] * z_last
-            return self.classifier(self.drop(z)).squeeze(-1)
-
     class Qwen25VulClassifier(nn.Module):
-        """4-bit NF4 QLoRA backbone + mid/last forward hook + DualLayerAttnHead."""
+        """LoRA backbone (4-bit NF4 or bf16) + mid/last forward hook + classification head."""
 
         def __init__(self, backbone, head, mid_layer_idx):
             super().__init__()
@@ -569,79 +975,129 @@ def run_training_and_eval(a):
                 raise RuntimeError("Mid-layer hook did not capture hidden state")
             return h_mid, h_last
 
-        def forward(self, input_ids, attention_mask):
+        def forward(self, input_ids, attention_mask, group_size=1):
             h_mid, h_last = self.extract_hidden(input_ids, attention_mask)
-            return self.head(h_mid, h_last, attention_mask)
+            return self.head(h_mid, h_last, attention_mask, group_size=group_size)
 
-    bnb_cfg = BitsAndBytesConfig(
-        load_in_4bit=True,
-        bnb_4bit_quant_type="nf4",
-        bnb_4bit_use_double_quant=True,
-        bnb_4bit_compute_dtype=torch.bfloat16,
-    )
-    print(f"[model] Loading 4-bit NF4 base AutoModel: {a.model}", flush=True)
-    base_model = AutoModel.from_pretrained(
-        a.model,
-        quantization_config=bnb_cfg,
-        torch_dtype=torch.bfloat16,
-        device_map={"": 0},
-        attn_implementation="sdpa",
-    )
+    backbone_dtype = getattr(a, "backbone_dtype", "nf4")
+    lora_from_layer = int(getattr(a, "lora_from_layer", 0) or 0)
+    print(f"[model] Loading {t2_backbone_desc(backbone_dtype)} base AutoModel: {a.model}", flush=True)
+    if backbone_dtype == "nf4":
+        bnb_cfg = BitsAndBytesConfig(
+            load_in_4bit=True,
+            bnb_4bit_quant_type="nf4",
+            bnb_4bit_use_double_quant=True,
+            bnb_4bit_compute_dtype=torch.bfloat16,
+        )
+        base_model = AutoModel.from_pretrained(
+            a.model,
+            quantization_config=bnb_cfg,
+            torch_dtype=torch.bfloat16,
+            device_map={"": 0},
+            attn_implementation="sdpa",
+        )
+    else:
+        base_model = AutoModel.from_pretrained(
+            a.model,
+            torch_dtype=torch.bfloat16,
+            device_map={"": 0},
+            attn_implementation="sdpa",
+        )
     base_model.config.use_cache = False
     num_layers = int(base_model.config.num_hidden_layers)
     hidden_size = int(base_model.config.hidden_size)
     mid_layer = _layer_indices(num_layers)[0]
     last_layer = num_layers - 1
+    lora_layers = t2_lora_layer_indices(num_layers, lora_from_layer)
+    if lora_from_layer > mid_layer:
+        print(
+            f"[model] WARNING lora_from_layer={lora_from_layer} is above the mid hook layer {mid_layer}: "
+            f"the mid branch of the head will read un-adapted features",
+            flush=True,
+        )
 
-    base_model = prepare_model_for_kbit_training(
-        base_model, use_gradient_checkpointing=True, gradient_checkpointing_kwargs={"use_reentrant": False},
+    if backbone_dtype == "nf4":
+        base_model = prepare_model_for_kbit_training(
+            base_model, use_gradient_checkpointing=True, gradient_checkpointing_kwargs={"use_reentrant": False},
+        )
+    else:
+        # prepare_model_for_kbit_training would cast every bf16 weight to float32 (~28 GB, does not fit an L4),
+        # so do its two useful steps by hand: freeze the base weights, enable non-reentrant checkpointing.
+        for p in base_model.parameters():
+            p.requires_grad_(False)
+        base_model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+    target_modules = resolve_lora_target_modules(
+        [n for n, _ in base_model.named_modules()], lora_layers,
     )
+    if lora_layers is not None and len(target_modules) != 7 * len(lora_layers):
+        raise RuntimeError(
+            f"Resolved {len(target_modules)} LoRA target modules, expected {7 * len(lora_layers)} "
+            f"(lora_from_layer={lora_from_layer})"
+        )
+    lora_dropout = float(getattr(a, "lora_dropout", 0.05))
     lora_cfg = LoraConfig(
         r=a.lora_r,
         lora_alpha=a.lora_alpha,
-        lora_dropout=0.05,
+        lora_dropout=lora_dropout,
         bias="none",
-        target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"],
+        target_modules=target_modules,
     )
     backbone = get_peft_model(base_model, lora_cfg)
-    head = DualLayerAttnHead(hidden_size).to("cuda")
+    n_lora_modules = sum(1 for n, _ in backbone.named_parameters() if "lora_B" in n)
+    exp_lora_modules = 7 * (len(lora_layers) if lora_layers is not None else num_layers)
+    if n_lora_modules != exp_lora_modules:
+        raise RuntimeError(
+            f"LoRA was attached to {n_lora_modules} modules, expected {exp_lora_modules} "
+            f"(7 per layer, lora_from_layer={lora_from_layer})"
+        )
+    head_arch = getattr(a, "head_arch", "residual_linear")
+    head_wd = float(a.head_wd) if getattr(a, "head_wd", None) is not None else (
+        0.05 if head_arch in ("mha_mlp", "siamese_res_mha") else 0.01
+    )
+    head = make_t2_head(head_arch, hidden_size).to("cuda")
     model = Qwen25VulClassifier(backbone, head, mid_layer)
 
+    head_only_arm = bool(getattr(a, "head_only", False))
+    arm = t2_arm_name(head_only_arm)
     lora_params = [p for p in model.backbone.parameters() if p.requires_grad]
     head_params = list(model.head.parameters())
-    n_trainable = sum(p.numel() for p in lora_params + head_params)
-    print(f"[model] layers={num_layers} d={hidden_size} hook={mid_layer}+{last_layer} trainable={n_trainable:,}", flush=True)
+    if head_only_arm:
+        # Control arm: the adapters stay at their init (lora_B = 0, so the backbone equals the base model) and
+        # only the head is trained on the same data, loss and head schedule as the LoRA run.
+        for p in lora_params:
+            p.requires_grad_(False)
+        n_trainable = sum(p.numel() for p in head_params)
+    else:
+        n_trainable = sum(p.numel() for p in lora_params + head_params)
+    print(
+        f"[model] arm={arm} backbone={backbone_dtype} head_arch={head_arch} head_wd={head_wd} "
+        f"lora_layers={lora_from_layer}..{last_layer} lora_modules={n_lora_modules} lora_dropout={lora_dropout} "
+        f"layers={num_layers} d={hidden_size} hook={mid_layer}+{last_layer} trainable={n_trainable:,} | "
+        f"weights on GPU {torch.cuda.memory_allocated()/1e9:.2f} GB",
+        flush=True,
+    )
+
+    def _lora_b_abs_sum():
+        return float(sum(p.detach().abs().sum().item() for n, p in model.backbone.named_parameters() if "lora_B" in n))
 
     opt = torch.optim.AdamW(
-        [{"params": lora_params, "lr": a.lr}, {"params": head_params, "lr": a.head_lr}],
-        weight_decay=0.01,
+        [{"params": lora_params, "lr": a.lr, "weight_decay": 0.01}, {"params": head_params, "lr": a.head_lr, "weight_decay": head_wd}],
     )
     total_pairs_planned = max(1, len(train_pairs) * a.epochs)
     total_opt_steps = max(1, math.ceil(total_pairs_planned / a.grad_accum))
     head_warmup_opt_steps = max(0, math.ceil(a.head_warmup_pairs / a.grad_accum)) if a.head_warmup_pairs > 0 else 0
 
     def _lr_lora(step):
-        if step < head_warmup_opt_steps:
-            return 0.0
-        lora_tot = max(1, total_opt_steps - head_warmup_opt_steps)
-        w = min(lora_tot, max(2, int(0.10 * lora_tot)))
-        s = step - head_warmup_opt_steps
-        if s < w:
-            return float(s + 1) / float(w)
-        prog = float(s - w) / max(1.0, float(lora_tot - w))
-        return max(0.05, 0.5 * (1.0 + math.cos(math.pi * min(1.0, prog))))
+        return t2_lora_lr_factor(step, total_opt_steps, head_warmup_opt_steps, head_only_arm)
 
     def _lr_head(step):
-        w = max(1, head_warmup_opt_steps // 2) if head_warmup_opt_steps > 0 else max(1, int(0.08 * total_opt_steps))
-        if step < w:
-            return float(step + 1) / float(w)
-        prog = float(step - w) / max(1.0, float(total_opt_steps - w))
-        return max(0.10, 0.5 * (1.0 + math.cos(math.pi * min(1.0, prog))))
+        return t2_head_lr_factor(step, total_opt_steps, head_warmup_opt_steps)
 
     sched = torch.optim.lr_scheduler.LambdaLR(opt, [_lr_lora, _lr_head])
+    lora_opt_steps = 0 if head_only_arm else max(0, total_opt_steps - head_warmup_opt_steps)
     print(
-        f"[sched] total_opt_steps={total_opt_steps} head_warmup_opt_steps={head_warmup_opt_steps} "
-        f"lora_lr={a.lr} head_lr={a.head_lr}",
+        f"[sched] arm={arm} total_opt_steps={total_opt_steps} head_warmup_opt_steps={head_warmup_opt_steps} "
+        f"lora_opt_steps={lora_opt_steps} lora_lr={a.lr} head_lr={a.head_lr}",
         flush=True,
     )
 
@@ -704,12 +1160,17 @@ def run_training_and_eval(a):
         coef, *_ = np.linalg.lstsq(V, s_va, rcond=None)
         s_deb = s_va - V @ coef
         deb_roc = float(roc_auc_score(y_va, s_deb))
+        val_sp = float(spearmanr(s_va, logc).statistic)
+        if math.isnan(val_sp):
+            val_sp = 0.0
         comp = compute_t2_composite_val(bal_rank, deb_roc)
         return {
             "val_bal_rank": round(bal_rank, 2),
             "val_rem_rank": round(rem_rank, 2),
+            "val_rem_n": int(rem_m.sum()),
             "val_debias_roc": round(deb_roc, 4),
             "val_net_med": round(net_med, 2),
+            "val_spearman": round(val_sp, 3),
             "val_composite": round(comp, 4),
         }
 
@@ -728,6 +1189,10 @@ def run_training_and_eval(a):
             "head": model.head.state_dict(),
             "opt": opt.state_dict(),
             "sched": sched.state_dict(),
+            "head_only": head_only_arm,
+            "backbone_dtype": backbone_dtype,
+            "lora_from_layer": lora_from_layer,
+            "head_arch": head_arch,
             **state_extra,
         }, os.path.join(tmp, "head_and_state.pt"))
         if os.path.exists(path):
@@ -743,8 +1208,19 @@ def run_training_and_eval(a):
     adapter_dir = os.path.join(ckpt_last_dir, "adapter")
     if (not a.no_resume) and os.path.exists(state_pt) and os.path.isdir(adapter_dir):
         print(f"[resume] Loading checkpoint from {ckpt_last_dir}", flush=True)
-        set_peft_model_state_dict(model.backbone, load_peft_weights(adapter_dir, device="cuda"), adapter_name="default")
         st = torch.load(state_pt, map_location="cuda", weights_only=False)
+        if bool(st.get("head_only", False)) != head_only_arm:
+            raise RuntimeError(
+                f"Checkpoint in {ckpt_last_dir} was written by arm={t2_arm_name(st.get('head_only', False))}, "
+                f"this run is arm={arm}. Use another --ckpt_dir or --no_resume."
+            )
+        ck_cfg = (st.get("backbone_dtype", "nf4"), int(st.get("lora_from_layer", 0) or 0), st.get("head_arch", "residual_linear"))
+        if ck_cfg != (backbone_dtype, lora_from_layer, head_arch):
+            raise RuntimeError(
+                f"Checkpoint in {ckpt_last_dir} was written with (backbone_dtype, lora_from_layer, head_arch)={ck_cfg}, "
+                f"this run uses {(backbone_dtype, lora_from_layer, head_arch)}. Use another --ckpt_dir or --no_resume."
+            )
+        set_peft_model_state_dict(model.backbone, load_peft_weights(adapter_dir, device="cuda"), adapter_name="default")
         model.head.load_state_dict(st["head"])
         opt.load_state_dict(st["opt"])
         sched.load_state_dict(st["sched"])
@@ -813,10 +1289,10 @@ def run_training_and_eval(a):
             if head_only:
                 with torch.no_grad(), torch.amp.autocast("cuda", dtype=torch.bfloat16):
                     h_mid, h_last = model.extract_hidden(inp, msk)
-                logits = model.head(h_mid.detach(), h_last.detach(), msk)
+                logits = model.head(h_mid.detach(), h_last.detach(), msk, group_size=3)
             else:
                 with torch.amp.autocast("cuda", dtype=torch.bfloat16):
-                    logits = model(inp, msk)
+                    logits = model(inp, msk, group_size=3)
             sv, sf, sb = logits[:k], logits[k:2 * k], logits[2 * k:]
             w_vec = sv.new_tensor([float(pair_weights[pi]) for pi in sub_pairs])
             loss, lp, lbce, lben = _compute_triplet_loss(sv, sf, sb, w_vec, a.margin)
@@ -852,7 +1328,7 @@ def run_training_and_eval(a):
         for step_b in range(b_start, len(batches)):
             mb = batches[step_b]
             k = len(mb)
-            head_only = global_opt_step < head_warmup_opt_steps
+            head_only = t2_backbone_frozen(global_opt_step, head_warmup_opt_steps, head_only_arm)
             model.train()
 
             for pi in mb:
@@ -952,8 +1428,9 @@ def run_training_and_eval(a):
                         "curve": curve, "oom_fallbacks": oom_fallbacks,
                     })
                     print(f"[valid] saved best checkpoint composite={best_composite:.4f}", flush=True)
-                while next_eval_pair <= done_total:
-                    next_eval_pair += eval_interval_pairs
+                next_eval_pair = advance_next_eval_pair(
+                    done_total, next_eval_pair, eval_interval_pairs, is_epoch_end=(step_b == len(batches) - 1),
+                )
 
         _save_ckpt(ckpt_last_dir, {
             "epoch": ep + 1, "batch_in_ep": 0, "pairs_done_in_ep": 0,
@@ -963,8 +1440,13 @@ def run_training_and_eval(a):
 
     train_secs = round(time.time() - t_train0, 1)
     peak_vram_gb = round(torch.cuda.max_memory_allocated() / 1e9, 2)
+    # How far LoRA moved from its init (lora_B = 0). Must be exactly 0 in the head-only control.
+    lora_b_abs_sum = _lora_b_abs_sum()
+    print(f"[lora] arm={arm} sum|lora_B|={lora_b_abs_sum:.6g}", flush=True)
+    if head_only_arm and lora_b_abs_sum != 0.0:
+        print("[lora] WARNING: head-only control has non-zero lora_B, the backbone is NOT the base model", flush=True)
 
-    test_pair_res, test_full_res, extra_info, gate = None, None, {}, None
+    test_pair_res, test_pair_sep, test_full_res, extra_pair_eval, extra_info, gate = None, None, None, None, {}, None
     if not a.skip_test:
         if os.path.isdir(os.path.join(ckpt_best_dir, "adapter")):
             print(f"[test] Reloading best checkpoint from {ckpt_best_dir}", flush=True)
@@ -1009,11 +1491,22 @@ def run_training_and_eval(a):
         print(f"[test] Extra stratification info: {extra_info}", flush=True)
 
         test_pair_res = compute_pair_eval(sv_te, sf_te, cv_te, cf_te, masks, seed=a.seed, B=2000)
+        test_pair_sep = compute_pair_separation_stats(sv_te.tolist(), sf_te.tolist())
         if manifest and fulltest_rows:
             test_full_res = compute_fulltest_eval(te_scores, fulltest_rows, manifest)
+            sampled_b = set(manifest.get("sampled_benign_idx", []))
+            wB = float(manifest["strata"]["B"]["weight"])
+            f_ids = [i for i in sorted(fulltest_rows) if i in te_scores]
+            test_full_res["strat20_roc"] = compute_length_stratified_roc(
+                [te_scores[i] for i in f_ids],
+                [fulltest_rows[i]["target"] for i in f_ids],
+                [fulltest_rows[i]["chars"] for i in f_ids],
+                weights=[wB if i in sampled_b else 1.0 for i in f_ids],
+                n_bins=20,
+            )
         gate = evaluate_t2_gate(test_pair_res, test_full_res)
 
-        sc_dir = os.path.join(a.out, "scores", "lora_nohint")
+        sc_dir = os.path.join(a.out, "scores", arm)
         os.makedirs(sc_dir, exist_ok=True)
         with open(os.path.join(sc_dir, "primevul_test_scores.jsonl"), "w", encoding="utf-8") as fh:
             for p, sv_1, sf_1 in zip(test_pairs, sv_te, sf_te):
@@ -1024,11 +1517,47 @@ def run_training_and_eval(a):
                 for idx, row in fulltest_rows.items():
                     fh.write(json.dumps({"idx": idx, "target": row["target"], "logit": float(te_scores[idx])}) + "\n")
 
+        if extra_pairs:
+            extra_need = sorted({p["v_idx"] for p in extra_pairs} | {p["f_idx"] for p in extra_pairs})
+            ex_scores = _score_items(extra_need)
+            sv_ex = np.array([ex_scores[p["v_idx"]] for p in extra_pairs], dtype=np.float64)
+            sf_ex = np.array([ex_scores[p["f_idx"]] for p in extra_pairs], dtype=np.float64)
+            cv_ex = np.array([p["cv"] for p in extra_pairs], dtype=np.float64)
+            cf_ex = np.array([p["cf"] for p in extra_pairs], dtype=np.float64)
+            src_ex = [p["source"] for p in extra_pairs]
+            ex_masks = {
+                "all_148": np.ones(len(extra_pairs), dtype=bool),
+                "all_post_90": np.array([s in ("e5_post", "e7_post") for s in src_ex], dtype=bool),
+                "e5_pre": np.array([s == "e5_pre" for s in src_ex], dtype=bool),
+                "e5_post": np.array([s == "e5_post" for s in src_ex], dtype=bool),
+                "e7_pre": np.array([s == "e7_pre" for s in src_ex], dtype=bool),
+                "e7_post": np.array([s == "e7_post" for s in src_ex], dtype=bool),
+                "patch_removes_code": cv_ex > cf_ex,
+            }
+            extra_pair_eval = compute_pair_eval(sv_ex, sf_ex, cv_ex, cf_ex, ex_masks, seed=a.seed, B=2000)
+            for mk, m in ex_masks.items():
+                if m.any():
+                    extra_pair_eval[mk]["pair_sep"] = compute_pair_separation_stats(
+                        sv_ex[m].tolist(), sf_ex[m].tolist(),
+                    )
+            with open(os.path.join(sc_dir, "extra_pair_scores.jsonl"), "w", encoding="utf-8") as fh:
+                for p, sv_1, sf_1 in zip(extra_pairs, sv_ex, sf_ex):
+                    fh.write(json.dumps({
+                        "pair_id": p["pair_id"], "source": p["source"], "cve": p["cve"],
+                        "project": p["project"], "commit_date": p["commit_date"],
+                        "sv": float(sv_1), "sf": float(sf_1), "cv": p["cv"], "cf": p["cf"],
+                    }) + "\n")
+
     out_json = {
         "telemetry": {
             "model": a.model, "max_len": a.max_len, "lora_r": a.lora_r, "lora_alpha": a.lora_alpha,
             "mid_layer": mid_layer, "last_layer": last_layer, "trainable_params": n_trainable,
             "peak_vram_gb": peak_vram_gb, "train_secs": train_secs, "oom_fallbacks": oom_fallbacks,
+            "arm": arm, "head_only": head_only_arm, "lora_b_abs_sum": lora_b_abs_sum,
+            "total_opt_steps": total_opt_steps, "head_warmup_opt_steps": head_warmup_opt_steps,
+            "lora_opt_steps": lora_opt_steps,
+            "backbone_dtype": backbone_dtype, "lora_from_layer": lora_from_layer, "lora_modules": n_lora_modules,
+            "lora_dropout": lora_dropout, "head_arch": head_arch, "head_wd": head_wd,
         },
         "split_stats": {
             "train_pairs": len(train_pairs),
@@ -1039,13 +1568,16 @@ def run_training_and_eval(a):
             "test_pairs": len(test_pairs),
             "test_seen_projects": sum(1 for p in test_pairs if p["seen_project"]),
             "test_unseen_projects": sum(1 for p in test_pairs if not p["seen_project"]),
+            "extra_eval_pairs": len(extra_pairs),
             **extra_info,
         },
         "benign_stats": benign_stats,
         "curve": curve,
         "best_composite": round(best_composite, 4),
         "test_pairs": test_pair_res,
+        "test_pair_sep": test_pair_sep,
         "test_fulltest": test_full_res,
+        "extra_pair_eval": extra_pair_eval,
         "gate": gate,
     }
     with open(os.path.join(a.out, "t2_results.json"), "w", encoding="utf-8") as fh:
@@ -1077,6 +1609,28 @@ def main():
     ap.add_argument("--lora_r", type=int, default=16)
     ap.add_argument("--lora_alpha", type=int, default=16)
     ap.add_argument("--head_warmup_pairs", type=int, default=400)
+    ap.add_argument(
+        "--head_only", action="store_true",
+        help="Control arm: never update LoRA (backbone = base model), train only the head with the same data, "
+             "loss and head schedule. The gap between this arm and the LoRA run is what LoRA adds.",
+    )
+    ap.add_argument(
+        "--backbone_dtype", choices=T2_BACKBONE_DTYPES, default="nf4",
+        help="nf4 = 4-bit bitsandbytes (the runs so far); bf16 = unquantized bfloat16 weights (~14 GB on the GPU). "
+             "Arms that are compared must use the same value.",
+    )
+    ap.add_argument(
+        "--lora_from_layer", type=int, default=0,
+        help="Attach LoRA only to decoder layers >= this index (0 = all layers). Arms that are compared must "
+             "use the same value.",
+    )
+    ap.add_argument(
+        "--head_arch", choices=T2_HEAD_ARCHS, default="residual_linear",
+        help="Classification head architecture: residual_linear, mha_mlp, or siamese_res_mha.",
+    )
+    ap.add_argument("--lora_dropout", type=float, default=0.05, help="PEFT LoRA dropout rate.")
+    ap.add_argument("--head_wd", type=float, default=None, help="AdamW weight decay on head params.")
+    ap.add_argument("--extra_pair_eval", default=None, help="Optional extra paired jsonl (e.g. post_cutoff_148_pairs.jsonl).")
     ap.add_argument("--margin", type=float, default=1.0)
     ap.add_argument("--eval_every", type=float, default=0.5)
     ap.add_argument("--ckpt_every", type=int, default=400)

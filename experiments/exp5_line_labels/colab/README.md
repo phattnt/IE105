@@ -22,9 +22,9 @@ $py = 'C:\Users\kakushi\AppData\Local\Programs\Python\Python312\python.exe'   # 
 & $py -u colabctl.py down --yes            # release the VM (all VM files are lost)
 ```
 Other session: `-s exp5llm` (use a separate VM for vLLM: installing it upgrades torch). Another GPU: `new --gpu A100`.
-Mirror targets: `results/<run>/` (train.log, curve.json, train_log.jsonl, plots, results) and `data/colab_ckpt/<run>/`
+Mirror targets: `thu_nghiem/<thu_nghiem>/results/<run>/` (the experiment folder is picked from the run name by `../paths.py`) (train.log, curve.json, train_log.jsonl, plots, results) and `data/colab_ckpt/<run>/`
 (ckpt_best on every new best, ckpt_last once an hour) for every run the preset trains, plus the preset's `pull` dirs
-(LLM outputs) into `results/<dir>/` when the job ends. Smoke and selftest output goes under `work/smoke/`.
+(LLM outputs) into `thu_nghiem/<thu_nghiem>/results/<dir>/` when the job ends. Smoke and selftest output goes under `work/smoke/`.
 
 ## Safeguards (since 25/10): every billed VM has a client tied to its work
 ```powershell

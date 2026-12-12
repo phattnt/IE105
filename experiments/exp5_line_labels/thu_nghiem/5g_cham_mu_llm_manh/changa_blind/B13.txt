@@ -1,0 +1,997 @@
+BATCH B13: 9 functions. IDs in order: D3865, D2402, D5515, D4661, D4378, D3079, D9081, D7851, D1576
+
+===== FUNCTION D3865 =====
+   1| template <>
+   2| bool TYPVAL<double>::SetValue_char(const char *p, int n)
+   3| {
+   4|   if (p && n > 0) {
+   5|     char buf[64];
+   6| 
+   7|     for (; n > 0 && *p == ' '; p++)
+   8|       n--;
+   9| 
+  10|     memcpy(buf, p, n= MY_MIN(n, 31));
+  11|     buf[n] = '\0';
+  12|     Tval = atof(buf);
+  13| 
+  14|     if (trace(2))
+  15|       htrc(" setting double: '%s' -> %lf\n", buf, Tval);
+  16| 
+  17|     Null = false;
+  18|   } else {
+  19|     Reset();
+  20|     Null = Nullable;
+  21|   } // endif p
+  22| 
+  23|   return false;
+  24| } // end of SetValue
+===== END OF D3865 =====
+
+===== FUNCTION D2402 =====
+   1| static void get_exponent_dynamic(NellyMoserEncodeContext *s, float *cand, int *idx_table)
+   2| {
+   3|     int i, j, band, best_idx;
+   4|     float power_candidate, best_val;
+   5| 
+   6|     float  (*opt )[OPT_SIZE] = s->opt ;
+   7|     uint8_t(*path)[OPT_SIZE] = s->path;
+   8| 
+   9|     for (i = 0; i < NELLY_BANDS * OPT_SIZE; i++) {
+  10|         opt[0][i] = INFINITY;
+  11|     }
+  12| 
+  13|     for (i = 0; i < 64; i++) {
+  14|         opt[0][ff_nelly_init_table[i]] = distance(cand[0], ff_nelly_init_table[i], 0);
+  15|         path[0][ff_nelly_init_table[i]] = i;
+  16|     }
+  17| 
+  18|     for (band = 1; band < NELLY_BANDS; band++) {
+  19|         int q, c = 0;
+  20|         float tmp;
+  21|         int idx_min, idx_max, idx;
+  22|         power_candidate = cand[band];
+  23|         for (q = 1000; !c && q < OPT_SIZE; q <<= 2) {
+  24|             idx_min = FFMAX(0, cand[band] - q);
+  25|             idx_max = FFMIN(OPT_SIZE, cand[band - 1] + q);
+  26|             for (i = FFMAX(0, cand[band - 1] - q); i < FFMIN(OPT_SIZE, cand[band - 1] + q); i++) {
+  27|                 if ( isinf(opt[band - 1][i]) )
+  28|                     continue;
+  29|                 for (j = 0; j < 32; j++) {
+  30|                     idx = i + ff_nelly_delta_table[j];
+  31|                     if (idx > idx_max)
+  32|                         break;
+  33|                     if (idx >= idx_min) {
+  34|                         tmp = opt[band - 1][i] + distance(idx, power_candidate, band);
+  35|                         if (opt[band][idx] > tmp) {
+  36|                             opt[band][idx] = tmp;
+  37|                             path[band][idx] = j;
+  38|                             c = 1;
+  39|                         }
+  40|                     }
+  41|                 }
+  42|             }
+  43|         }
+  44|         av_assert1(c); //FIXME
+  45|     }
+  46| 
+  47|     best_val = INFINITY;
+  48|     best_idx = -1;
+  49|     band = NELLY_BANDS - 1;
+  50|     for (i = 0; i < OPT_SIZE; i++) {
+  51|         if (best_val > opt[band][i]) {
+  52|             best_val = opt[band][i];
+  53|             best_idx = i;
+  54|         }
+  55|     }
+  56|     for (band = NELLY_BANDS - 1; band >= 0; band--) {
+  57|         idx_table[band] = path[band][best_idx];
+  58|         if (band) {
+  59|             best_idx -= ff_nelly_delta_table[path[band][best_idx]];
+  60|         }
+  61|     }
+  62| }
+===== END OF D2402 =====
+
+===== FUNCTION D5515 =====
+    1| FUNC_DECODER(dissector_mysql)
+    2| {
+    3|    DECLARE_DISP_PTR_END(ptr, end);
+    4|    struct ec_session *s = NULL;
+    5|    void *ident = NULL;
+    6|    char tmp[MAX_ASCII_ADDR_LEN];
+    7|    int old_mysql = 0;
+    8|    unsigned char input[20];
+    9|    unsigned char output[41];
+   10|    int has_password = 0;
+   11| 
+   12|    /* don't complain about unused var */
+   13|    (void) DECODE_DATA; 
+   14|    (void) DECODE_DATALEN;
+   15|    (void) DECODED_LEN;
+   16|    
+   17|    /* Skip ACK packets */
+   18|    if (PACKET->DATA.len == 0)
+   19|       return NULL;
+   20|    
+   21|    dissect_create_ident(&ident, PACKET, DISSECT_CODE(dissector_mysql));
+   22| 
+   23|    /* Packets coming from the server */
+   24|    if (FROM_SERVER("mysql", PACKET)) {
+   25| 
+   26|       /* if the session does not exist... */
+   27|       if (session_get(&s, ident, DISSECT_IDENT_LEN) == -E_NOTFOUND) {
+   28|          u_int index = 5;
+   29| 
+   30|          /* Check magic numbers and catch the banner */
+   31|          if (!memcmp(ptr + 1, "\x00\x00\x00\x0a\x33\x2e", 6)) {
+   32|             DEBUG_MSG("\tdissector_mysql BANNER");
+   33|             PACKET->DISSECTOR.banner = strdup("MySQL v3.xx.xx");
+   34|             old_mysql = 1;
+   35|          } else if (!memcmp(ptr + 1, "\x00\x00\x00\x0a\x34\x2e", 6)) {
+   36|             DEBUG_MSG("\tdissector_mysql BANNER");
+   37|             PACKET->DISSECTOR.banner = strdup("MySQL v4.xx.xx");
+   38|             old_mysql = 1;
+   39|          } else if (PACKET->DATA.len - 4 == ptr[0] && ptr[3] == 0 && ptr[4] == 10) {
+   40|             /* check Packet Length + Packet Number + Protocol */
+   41|             DEBUG_MSG("\tdissector_mysql BANNER");
+   42|             PACKET->DISSECTOR.banner = strdup("MySQL v5.xx.xx");
+   43|          }
+   44|          else {
+   45|             SAFE_FREE(ident);
+   46|             return NULL;
+   47|          }
+   48| 
+   49|          if(old_mysql) {
+   50|             /* Search for 000 padding */
+   51|             while( (ptr + index) < end && ((ptr[index] != 0) && (ptr[index - 1] != 0) && (ptr[index - 2] != 0)) )
+   52|                index++;
+   53|          }
+   54| 
+   55|          /* create the new session */
+   56|          dissect_create_session(&s, PACKET, DISSECT_CODE(dissector_mysql));
+   57|          s->flag = 0;
+   58| 
+   59|          if(old_mysql) {
+   60|             /* Save the seed */
+   61|             s->data = strdup((const char*)ptr + index + 1);
+   62|             s->flag = 1;
+   63|          }
+   64|          else {
+   65|             int length;
+   66|             unsigned char seed[20];
+   67|             ptr += 5; /* skip over Packet Length +  Packet Number + protocol_version*/
+   68|             length = strlen((const char*)ptr);
+   69|             ptr += (length +  1 + 4); /* skip over Version + Thread ID */
+   70|             /* GHSA-r2hv-j478-3cfg: both seed copies have to fit in
+   71|              * what is left of the packet.
+   72|              */
+   73|             if (end - ptr < 8 + 1 + 2 + 1 + 2 + 13 + 12) {
+   74|                SAFE_FREE(ident);
+   75|                SAFE_FREE(s);
+   76|                return NULL;
+   77|             }
+   78|             s->data = malloc(41);
+   79|            if (s->data == NULL) { /* oops, couldn't get memory */
+   80|                DEBUG_MSG("\tUnable to allocate memory in Dissector...");
+   81|                SAFE_FREE(ident);
+   82|                SAFE_FREE(s);
+   83|                return NULL;
+   84|            }
+   85|             memcpy(seed, ptr, 8);
+   86|             ptr += (8 + 1 + 2 + 1 + 2 + 13);
+   87|             memcpy(seed + 8, ptr, 12);
+   88|             hex_encode(seed, 20, output);
+   89|             output[40] = 0;
+   90|             memcpy(s->data, output ,41);
+   91|          }
+   92|          /* save the session */
+   93|          session_put(s);
+   94|       } 
+   95|    } else { /* Packets coming from the client */
+   96|       /* Only if we catched the connection from the beginning */
+   97|       if (session_get(&s, ident, DISSECT_IDENT_LEN) == E_SUCCESS) {
+   98|          if(!s->flag) {
+   99|             DEBUG_MSG("\tDissector_mysq DUMP ENCRYPTED");
+  100|             /* GHSA-r2hv-j478-3cfg: the user and the encrypted password
+  101|              * both have to fit in what is left of the packet.
+  102|              */
+  103|             if (end - ptr < 36) {
+  104|                PACKET->DISSECTOR.user = strdup("");
+  105|                PACKET->DISSECTOR.pass = strdup("No Password!!!");
+  106|             }
+  107|             else {
+  108|             /* Reach and save the username */
+  109|             ptr += 36;
+  110|             PACKET->DISSECTOR.user = strdup((const char*)ptr);
+  111|             /* Reach the encrypted password */
+  112|             ptr += (strlen(PACKET->DISSECTOR.user) + 1 + 1);
+  113|             if(end - ptr >= 20) {
+  114|                memcpy(input, ptr, 20);
+  115|                hex_encode(input, 20, output);
+  116|                output[40] = 0;
+  117|                has_password = 1;
+  118|                int length = strlen(s->data) + 256;
+  119|                SAFE_CALLOC(PACKET->DISSECTOR.pass, length, sizeof(char));
+  120|                snprintf(PACKET->DISSECTOR.pass, length, "Seed:%s Encrypted:%s", (char *)s->data, output);
+  121|             }
+  122|             else {
+  123|                PACKET->DISSECTOR.pass = strdup("No Password!!!");
+  124|             }
+  125|             }
+  126|             DISSECT_MSG("MYSQL : %s:%d -> USER:%s %s\n", ip_addr_ntoa(&PACKET->L3.dst, tmp),
+  127|                             ntohs(PACKET->L4.dst),
+  128|                             PACKET->DISSECTOR.user,
+  129|                             PACKET->DISSECTOR.pass);
+  130|             if(has_password) {
+  131|                /* output format for JtR */
+  132|                DISSECT_MSG("%s*%d*%s:$mysqlna$%s*%s\n", ip_addr_ntoa(&PACKET->L3.dst, tmp),
+  133|                                ntohs(PACKET->L4.dst),
+  134|                                PACKET->DISSECTOR.user,
+  135|                                (char*)s->data, output);
+  136|             }
+  137|             dissect_wipe_session(PACKET, DISSECT_CODE(dissector_mysql));
+  138|          }
+  139|          else {
+  140|             DEBUG_MSG("\tDissector_mysql DUMP ENCRYPTED");
+  141|             /* Reach the username */
+  142|             ptr += 9;
+  143|             /* save the username */
+  144|             PACKET->DISSECTOR.user = strdup((const char*)ptr);
+  145|             /* Reach the encrypted password */
+  146|             ptr += strlen(PACKET->DISSECTOR.user) + 1;
+  147|             if (ptr < end && strlen((const char*)ptr) != 0) {
+  148|                int length = strlen(s->data) + strlen((const char*)ptr) + 128;
+  149|                SAFE_CALLOC(PACKET->DISSECTOR.pass, length, sizeof(char));
+  150|                snprintf(PACKET->DISSECTOR.pass, length, "Seed:%s Encrypted:%s", (char *)s->data, ptr);
+  151|             } else {
+  152|                PACKET->DISSECTOR.pass = strdup("No Password!!!");
+  153|             }
+  154|             
+  155|             DISSECT_MSG("MYSQL : %s:%d -> USER:%s %s\n", ip_addr_ntoa(&PACKET->L3.dst, tmp),
+  156|                             ntohs(PACKET->L4.dst),
+  157|                             PACKET->DISSECTOR.user,
+  158|                             PACKET->DISSECTOR.pass);
+  159|             dissect_wipe_session(PACKET, DISSECT_CODE(dissector_mysql));
+  160|          }
+  161|       }
+  162|    }
+  163|    SAFE_FREE(ident);
+  164|    return NULL;
+  165| }
+===== END OF D5515 =====
+
+===== FUNCTION D4661 =====
+   1| void rtmp_handle_control(rtmp_session_t *rsession, int amfnumber)
+   2| {
+   3| 	rtmp_state_t *state = &rsession->amfstate[amfnumber];
+   4| 	char buf[200] = { 0 };
+   5| 	char *p = buf;
+   6| 	char *end = buf + sizeof(buf);
+   7| 	int type = state->buf[0] << 8 | state->buf[1];
+   8| 	int i;
+   9| 
+  10| 	for (i = 2; i < state->origlen && p < end; i++) {
+  11| 		int n = snprintf(p, end - p, "%02x ", state->buf[i] & 0xFF);
+  12| 
+  13| 		if (n <= 0 || n >= end - p) {
+  14| 			break;
+  15| 		}
+  16| 
+  17| 		p += n;
+  18| 	}
+  19| 
+  20| 	switch_log_printf(SWITCH_CHANNEL_UUID_LOG(rsession->uuid), SWITCH_LOG_DEBUG, "Control (%d): %s\n", type, buf);
+  21| 
+  22| 	switch(type) {
+  23| 		case RTMP_CTRL_STREAM_BEGIN:
+  24| 			break;
+  25| 		case RTMP_CTRL_PING_REQUEST:
+  26| 			{
+  27| 				unsigned char buf[] = {
+  28| 					INT16(RTMP_CTRL_PING_RESPONSE),
+  29| 					state->buf[2], state->buf[3], state->buf[4], state->buf[5]
+  30| 				};
+  31| 				rtmp_send_message(rsession, amfnumber, 0, RTMP_TYPE_USERCTRL, 0, buf, sizeof(buf), 0);
+  32| 				switch_log_printf(SWITCH_CHANNEL_UUID_LOG(rsession->uuid), SWITCH_LOG_DEBUG, "Ping request\n");
+  33| 			}
+  34| 			break;
+  35| 		case RTMP_CTRL_PING_RESPONSE:
+  36| 			{
+  37| 				uint32_t now = ((switch_micro_time_now()/1000) & 0xFFFFFFFF);
+  38| 				uint32_t sent = state->buf[2] << 24 | state->buf[3] << 16 | state->buf[4] << 8 | state->buf[5];
+  39| 
+  40| 				switch_log_printf(SWITCH_CHANNEL_UUID_LOG(rsession->uuid), SWITCH_LOG_INFO, "Ping reply: %d ms\n", (int)(now - sent));
+  41| 			}
+  42| 			break;
+  43| 		case RTMP_CTRL_SET_BUFFER_LENGTH:
+  44| 			{
+  45| 				uint32_t stream_id = state->buf[2] << 24 | state->buf[3] << 16 | state->buf[4] << 8 | state->buf[5];
+  46| 				uint32_t length = state->buf[6] << 24 | state->buf[7] << 16 | state->buf[8] << 8 | state->buf[9];
+  47| 				switch_log_printf(SWITCH_CHANNEL_LOG, SWITCH_LOG_INFO, "stream=%u Client buffer set to %ums\n", stream_id, length);
+  48| 			}
+  49| 			break;
+  50| 		default:
+  51| 			switch_log_printf(SWITCH_CHANNEL_UUID_LOG(rsession->uuid), SWITCH_LOG_WARNING, "[amfnumber=%d] Unhandled control packet (type=0x%x)\n",
+  52| 				amfnumber, type);
+  53| 	}
+  54| }
+===== END OF D4661 =====
+
+===== FUNCTION D4378 =====
+   1| int sqlite3WalReadFrame(
+   2|   Wal *pWal,                      /* WAL handle */
+   3|   u32 iRead,                      /* Frame to read */
+   4|   int nOut,                       /* Size of buffer pOut in bytes */
+   5|   u8 *pOut                        /* Buffer to write page data to */
+   6| ){
+   7|   int sz;
+   8|   i64 iOffset;
+   9|   sz = pWal->hdr.szPage;
+  10|   sz = (sz&0xfe00) + ((sz&0x0001)<<16);
+  11|   testcase( sz<=32768 );
+  12|   testcase( sz>=65536 );
+  13|   iOffset = walFrameOffset(iRead, sz) + WAL_FRAME_HDRSIZE;
+  14|   /* testcase( IS_BIG_INT(iOffset) ); // requires a 4GiB WAL */
+  15|   return sqlite3OsRead(pWal->pWalFd, pOut, (nOut>sz ? sz : nOut), iOffset);
+  16| }
+===== END OF D4378 =====
+
+===== FUNCTION D3079 =====
+    1| int
+    2| globus_gss_assist_token_get_fd(
+    3|     void *                              arg,
+    4|     void **                             bufp,
+    5|     size_t *                            sizep)
+    6| {
+    7|     unsigned char                       int_buf[5];
+    8|     unsigned char *                     pp;
+    9|     unsigned char *                     bp = NULL;
+   10|     int                                 bsize;
+   11|     int                                 dsize;
+   12|     int                                 size;
+   13|     void *                              cp;
+   14|     FILE *                              fd;
+   15|     int                                 bytesread;
+   16|     int                                 return_value = 0;
+   17|     static char *                       _function_name_ =
+   18|         "globus_gss_assist_token_get_fd";
+   19|     GLOBUS_I_GSI_GSS_ASSIST_DEBUG_ENTER;
+   20| 
+   21|     fd = (FILE *) arg;
+   22|     if ((bytesread = fread(int_buf, 1, 4, fd)) != 4)
+   23|     {
+   24|         fprintf(stderr,_GASL("Failed reading length %d\n"),bytesread);
+   25|         return_value = GLOBUS_GSS_ASSIST_TOKEN_EOF;
+   26|         goto exit;
+   27|     }
+   28| 
+   29|     GLOBUS_I_GSI_GSS_ASSIST_DEBUG_FPRINTF(
+   30|         4, (globus_i_gsi_gss_assist_debug_fstream,
+   31|             _GASL("token read:%2.2x%2.2x%2.2x%2.2x\n"),
+   32|             int_buf[0], int_buf[1], int_buf[2], int_buf[3]));
+   33| 
+   34|     /*
+   35|      * Check if we are receiving an SSL/TLS token directly.
+   36|      * SSL/TLS tokens will start with a flag byte in the twenties
+   37|      * followed by major version and minor version:
+   38|      * SSLv2 (2,0), SSLv3 (3,0), TLSv1.0 (3,1), TLSv1.1 (3,2), TLSv1.2 (3,3)
+   39|      * TLSv1.3 also uses (3,3) for compatibility reasons.
+   40|      * Also check for an SSLv2 backward-compatible hello token:
+   41|      * (high bit set in byte 0, byte 2 is 1).
+   42|      */
+   43| 
+   44|     if (((int_buf[0] >= 20) && (int_buf[0] <= 26)
+   45|          && ((int_buf[1] == 3)
+   46|              || (int_buf[1] == 2 && int_buf[2] == 0)))
+   47|         || ((int_buf[0] & 0x80) && int_buf[2] == 1))
+   48|     {
+   49|         /* Looks like an SSL token - read rest of length */
+   50| 
+   51|         if (fread(&int_buf[4], 1, 1, fd) != 1)
+   52|         {
+   53|             GLOBUS_I_GSI_GSS_ASSIST_DEBUG_FPRINTF(
+   54|                 3, (globus_i_gsi_gss_assist_debug_fstream,
+   55|                     "%s", _GASL("FAILED READING EXTRA BYTE\n")));
+   56|             return_value = GLOBUS_GSS_ASSIST_TOKEN_EOF;
+   57|             goto exit;
+   58|         }
+   59| 
+   60|         GLOBUS_I_GSI_GSS_ASSIST_DEBUG_FPRINTF(
+   61|             4, (globus_i_gsi_gss_assist_debug_fstream,
+   62|                 _GASL("reading SSL token %.2x%.2x%.2x%.2x%.2x\n"),
+   63|                 int_buf[0], int_buf[1], int_buf[2], int_buf[3], int_buf[4]));
+   64| 
+   65|         if ((int_buf[0] & 0x80) && int_buf[2] == 1)
+   66|         {
+   67|             /* Looks like an SSLv2 backward-compatible hello token.
+   68|              * Length is the following 2 bytes in header.
+   69|              * We read in 5 bytes, 2 length bytes and 3 extra,
+   70|              * so we only need the next (dsize - 3) bytes.
+   71|              */
+   72|             dsize = ( (((unsigned int) (int_buf[0] & 0x7f)) << 8)
+   73|                     |  ((unsigned int) int_buf[1]) ) - 3;
+   74|         }
+   75|         else
+   76|         {
+   77|             dsize = ( (((unsigned int) int_buf[3]) << 8)
+   78|                     |  ((unsigned int) int_buf[4]) );
+   79|         }
+   80| 
+   81|         /* If we are using the Globus GSSAPI, with
+   82|          * international version, we may be using the
+   83|          * "26" type, where the length is really the hash
+   84|          * length, and there is a hash, 8 byte seq and
+   85|          * 4 byte data length following. We need to get
+   86|          * these as well.
+   87|          */
+   88| 
+   89|         if (int_buf[0] == 26)
+   90|         {
+   91|             bsize = dsize + 12;  /* MD, seq, data-length */
+   92|             bp = (void *)malloc(bsize);
+   93|             if (!bp)
+   94|             {
+   95|                 return_value = GLOBUS_GSS_ASSIST_TOKEN_ERR_MALLOC;
+   96|                 goto exit;
+   97|             }
+   98|             if (fread(bp, 1, bsize, fd) != bsize)
+   99|             {
+  100|                 return_value = GLOBUS_GSS_ASSIST_TOKEN_EOF;
+  101|                 goto exit;
+  102|             }
+  103|             dsize = ( (((unsigned int) bp[bsize-4]) << 24)
+  104|                     | (((unsigned int) bp[bsize-3]) << 16)
+  105|                     | (((unsigned int) bp[bsize-2]) << 8)
+  106|                     |  ((unsigned int) bp[bsize-1]) );
+  107| 
+  108|             size = bsize + dsize + 5;
+  109|         }
+  110|         else
+  111|         {
+  112|             size = dsize + 5;
+  113|         }
+  114|         cp = (void *)malloc(size);
+  115|         if (!cp)
+  116|         {
+  117|             return_value = GLOBUS_GSS_ASSIST_TOKEN_ERR_MALLOC;
+  118|             goto exit;
+  119|         }
+  120| 
+  121|         /* reassemble token header from in_buf and bp */
+  122| 
+  123|         pp = cp;
+  124|         memcpy(pp, int_buf, 5);
+  125|         pp += 5;
+  126|         if (bp)
+  127|         {
+  128|             memcpy(pp, bp, bsize);
+  129|             pp += bsize;
+  130|             free(bp);
+  131|             bp = NULL;
+  132|         }
+  133|         if ((bytesread = fread(pp, 1, dsize, fd)) != dsize)
+  134|         {
+  135|             GLOBUS_I_GSI_GSS_ASSIST_DEBUG_FPRINTF(
+  136|                 3, (globus_i_gsi_gss_assist_debug_fstream,
+  137|                     _GASL("READ SHORT: %d, %d\n"), dsize, bytesread));
+  138|             return_value = GLOBUS_GSS_ASSIST_TOKEN_EOF;
+  139|             goto exit;
+  140|         }
+  141|     }
+  142|     else
+  143|     {
+  144|         size = ( (((unsigned int) int_buf[0]) << 24)
+  145|                | (((unsigned int) int_buf[1]) << 16)
+  146|                | (((unsigned int) int_buf[2]) << 8)
+  147|                |  ((unsigned int) int_buf[3]) );
+  148| 
+  149|         if (size > (1 << 24) || size < 0)  /* size may be garbage */
+  150|         {
+  151|             return_value = GLOBUS_GSS_ASSIST_TOKEN_ERR_BAD_SIZE;
+  152|             goto exit;
+  153|         }
+  154| 
+  155|         cp = (void *)malloc(size);
+  156|         if (!cp)
+  157|         {
+  158|             return_value = GLOBUS_GSS_ASSIST_TOKEN_ERR_MALLOC;
+  159|             goto exit;
+  160|         }
+  161| 
+  162|         if ((bytesread = fread(cp, 1, size, fd)) != size)
+  163|         {
+  164|             GLOBUS_I_GSI_GSS_ASSIST_DEBUG_FPRINTF(
+  165|                 3, (globus_i_gsi_gss_assist_debug_fstream,
+  166|                     _GASL("read short: %d, %d\n"), size, bytesread));
+  167|             return_value = GLOBUS_GSS_ASSIST_TOKEN_EOF;
+  168|             goto exit;
+  169|         }
+  170|     }
+  171| 
+  172|     *bufp = cp;
+  173|     *sizep = size;
+  174| 
+  175|  exit:
+  176| 
+  177|     GLOBUS_I_GSI_GSS_ASSIST_DEBUG_EXIT;
+  178|     return return_value;
+  179| }
+===== END OF D3079 =====
+
+===== FUNCTION D9081 =====
+   1| 
+   2| /*
+   3|   Include declarations.
+   4| 
+   5|   NOTE: Do not include if being compiled into the "test/script-token-test.c"
+   6|   module, for low level token testing.
+   7| */
+   8| #ifndef SCRIPT_TOKEN_TESTING
+   9| #  include "MagickWand/studio.h"
+  10| #  include "MagickWand/MagickWand.h"
+  11| #  include "MagickWand/script-token.h"
+  12| #  include "MagickCore/exception-private.h"
+  13| #  include "MagickCore/policy.h"
+  14| #  include "MagickCore/policy-private.h"
+  15| #  include "MagickCore/string-private.h"
+  16| #  include "MagickCore/utility-private.h"
+  17| #endif
+  18| 
+  19| /*
+  20| %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+  21| %                                                                             %
+  22| %                                                                             %
+  23| %                                                                             %
+  24| %   A c q u i r e S c r i p t T o k e n I n f o                               %
+  25| %                                                                             %
+  26| %                                                                             %
+  27| %                                                                             %
+  28| %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+  29| %
+  30| %  AcquireScriptTokenInfo() allocated, initializes and opens the given
+  31| %  file stream from which tokens are to be extracted.
+  32| %
+  33| %  The format of the AcquireScriptTokenInfo method is:
+  34| %
+  35| %     ScriptTokenInfo *AcquireScriptTokenInfo(char *filename)
+  36| %
+  37| %  A description of each parameter follows:
+  38| %
+  39| %    o filename   the filename to open  ("-" means stdin)
+  40| %
+  41| */
+  42| WandExport ScriptTokenInfo *AcquireScriptTokenInfo(const char *filename)
+  43| {
+  44|   ScriptTokenInfo
+  45|     *token_info;
+  46| 
+  47|   if (IsPathAuthorized(ReadPolicyRights,filename) == MagickFalse)
+  48|     return((ScriptTokenInfo *) NULL);
+  49|   token_info=(ScriptTokenInfo *) AcquireMagickMemory(sizeof(*token_info));
+  50|   if (token_info == (ScriptTokenInfo *) NULL)
+  51|     return(token_info);
+  52|   (void) memset(token_info,0,sizeof(*token_info));
+  53| 
+  54|   token_info->opened=MagickFalse;
+  55|   if ( LocaleCompare(filename,"-") == 0 ) {
+  56|     token_info->stream=stdin;
+  57|     token_info->opened=MagickFalse;
+  58|   }
+  59|   else if (LocaleNCompare(filename,"fd:",3) == 0 ) {
+  60|     token_info->stream=fdopen(StringToLong(filename+3),"r");
+  61|     token_info->opened=MagickFalse;
+  62|   }
+  63|   else {
+  64|     token_info->stream=fopen_utf8(filename, "r");
+  65|   }
+  66|   if ( token_info->stream != (FILE *) NULL )
+  67|     token_info->opened=MagickTrue;
+  68|   else
+  69|     {
+  70|       token_info=(ScriptTokenInfo *) RelinquishMagickMemory(token_info);
+  71|       return(token_info);
+  72|     }
+  73| 
+  74|   token_info->curr_line=1;
+  75|   token_info->length=INITAL_TOKEN_LENGTH;
+  76|   token_info->token=(char *) AcquireQuantumMemory(1,token_info->length);
+  77| 
+  78|   token_info->status=(token_info->token != (char *) NULL)
+  79|                       ? TokenStatusOK : TokenStatusMemoryFailed;
+  80|   token_info->signature=MagickWandSignature;
+  81| 
+  82|   return token_info;
+  83| }
+===== END OF D9081 =====
+
+===== FUNCTION D7851 =====
+    1| static css_error mq_parse_media_query(lwc_string **strings,
+    2| 		const parserutils_vector *vector, int32_t *ctx,
+    3| 		css_mq_query **query)
+    4| {
+    5| 	const css_token *token;
+    6| 	bool match, is_condition = false;
+    7| 	css_mq_query *result;
+    8| 	css_error error;
+    9| 
+   10| 	/* <media-query> = <media-condition>
+   11| 	 *               | [ not | only ]? <media-type> [ and <media-condition-without-or> ]?
+   12| 	 * <media-type> = <ident> (except "not", "and", "or", "only")
+   13| 	 */
+   14| 
+   15| 	// LPAREN -> media-condition
+   16| 	//    not LPAREN -> media-condition
+   17| 
+   18| 	consumeWhitespace(vector, ctx);
+   19| 
+   20| 	token = parserutils_vector_peek(vector, *ctx);
+   21| 	if (tokenIsChar(token, '(')) {
+   22| 		is_condition = true;
+   23| 	} else if (token != NULL && token->type == CSS_TOKEN_IDENT &&
+   24| 			lwc_string_caseless_isequal(token->idata,
+   25| 				strings[NOT], &match) == lwc_error_ok &&
+   26| 				match) {
+   27| 		int32_t old_ctx = *ctx;
+   28| 
+   29| 		parserutils_vector_iterate(vector, ctx);
+   30| 		consumeWhitespace(vector, ctx);
+   31| 
+   32| 		token = parserutils_vector_peek(vector, *ctx);
+   33| 		if (tokenIsChar(token, '(')) {
+   34| 			is_condition = true;
+   35| 		}
+   36| 
+   37| 		*ctx = old_ctx;
+   38| 	}
+   39| 
+   40| 	result = malloc(sizeof(*result));
+   41| 	if (result == NULL) {
+   42| 		return CSS_NOMEM;
+   43| 	}
+   44| 	memset(result, 0, sizeof(*result));
+   45| 
+   46| 	if (is_condition) {
+   47| 		/* media-condition */
+   48| 		error = mq_parse_condition(strings, vector, ctx, true,
+   49| 				&result->cond);
+   50| 		if (error != CSS_OK) {
+   51| 			free(result);
+   52| 			return error;
+   53| 		}
+   54| 
+   55| 		result->type = CSS_MEDIA_ALL;
+   56| 		goto finished;
+   57| 	}
+   58| 
+   59| 	token = parserutils_vector_iterate(vector, ctx);
+   60| 	if (token == NULL || token->type != CSS_TOKEN_IDENT) {
+   61| 		free(result);
+   62| 		return CSS_INVALID;
+   63| 	}
+   64| 
+   65| 	if (lwc_string_caseless_isequal(token->idata,
+   66| 			strings[NOT], &match) == lwc_error_ok && match) {
+   67| 		result->negate_type = 1;
+   68| 		consumeWhitespace(vector, ctx);
+   69| 		token = parserutils_vector_iterate(vector, ctx);
+   70| 	} else if (lwc_string_caseless_isequal(token->idata,
+   71| 			strings[ONLY], &match) == lwc_error_ok && match) {
+   72| 		consumeWhitespace(vector, ctx);
+   73| 		token = parserutils_vector_iterate(vector, ctx);
+   74| 	}
+   75| 
+   76| 	if (token == NULL || token->type != CSS_TOKEN_IDENT) {
+   77| 		free(result);
+   78| 		return CSS_INVALID;
+   79| 	}
+   80| 
+   81| 	error = mq_parse_type(strings, token->idata, &result->type);
+   82| 	if (error != CSS_OK) {
+   83| 		free(result);
+   84| 		return error;
+   85| 	}
+   86| 
+   87| 	consumeWhitespace(vector, ctx);
+   88| 
+   89| 	token = parserutils_vector_iterate(vector, ctx);
+   90| 	if (token != NULL) {
+   91| 		if (token->type != CSS_TOKEN_IDENT ||
+   92| 				lwc_string_caseless_isequal(token->idata,
+   93| 					strings[AND], &match) != lwc_error_ok ||
+   94| 				match == false) {
+   95| 			free(result);
+   96| 			return CSS_INVALID;
+   97| 		}
+   98| 
+   99| 		consumeWhitespace(vector, ctx);
+  100| 
+  101| 		error = mq_parse_condition(strings, vector, ctx, false,
+  102| 				&result->cond);
+  103| 		if (error != CSS_OK) {
+  104| 			free(result);
+  105| 			return error;
+  106| 		}
+  107| 	}
+  108| 
+  109| finished:
+  110| 	*query = result;
+  111| 	return CSS_OK;
+  112| }
+===== END OF D7851 =====
+
+===== FUNCTION D1576 =====
+    1| static int decode_frame(AVCodecContext *avctx, AVFrame *picture,
+    2|                         int *got_frame, AVPacket *avpkt)
+    3| {
+    4|     int ret;
+    5|     uint8_t *ptr;
+    6|     const uint8_t *ptr_data;
+    7|     int index_out, c, y, x, p;
+    8|     uint8_t eq_channel[4] = {2,0,1,3};/* RGBA -> GBRA channel order */
+    9|     uint8_t plane_number;
+   10| 
+   11|     PSDContext *s = avctx->priv_data;
+   12|     s->avctx            = avctx;
+   13|     s->channel_count    = 0;
+   14|     s->channel_depth    = 0;
+   15|     s->primary_channels = 0;
+   16|     s->tmp              = NULL;
+   17|     s->line_size        = 0;
+   18|     s->layer_count      = 0;
+   19| 
+   20|     bytestream2_init(&s->gb, avpkt->data, avpkt->size);
+   21| 
+   22|     if ((ret = decode_header(s)) < 0)
+   23|         return ret;
+   24| 
+   25|     s->pixel_size = s->channel_depth >> 3;/* in byte */
+   26|     s->line_size = s->width * s->pixel_size;
+   27| 
+   28|     switch (s->color_mode) {
+   29|     case PSD_BITMAP:
+   30|         if (s->channel_depth != 1 || s->channel_count < 1) {
+   31|             av_log(s->avctx, AV_LOG_ERROR,
+   32|                     "Invalid bitmap file (channel_depth %d, channel_count %d)\n",
+   33|                     s->channel_depth, s->channel_count);
+   34|             return AVERROR_INVALIDDATA;
+   35|         }
+   36|         s->line_size = s->width + 7 >> 3;
+   37|         s->primary_channels = 1;
+   38|         avctx->pix_fmt = AV_PIX_FMT_MONOWHITE;
+   39|         break;
+   40|     case PSD_INDEXED:
+   41|         if (s->channel_depth != 8 || s->channel_count < 1) {
+   42|             av_log(s->avctx, AV_LOG_ERROR,
+   43|                    "Invalid indexed file (channel_depth %d, channel_count %d)\n",
+   44|                    s->channel_depth, s->channel_count);
+   45|             return AVERROR_INVALIDDATA;
+   46|         }
+   47|         s->primary_channels = 1;
+   48|         avctx->pix_fmt = AV_PIX_FMT_PAL8;
+   49|         break;
+   50|     case PSD_CMYK:
+   51|         if (s->layer_count < 0 && s->channel_count >= 5) {
+   52|             if (s->channel_depth == 8) {
+   53|                 avctx->pix_fmt = AV_PIX_FMT_GBRAP;
+   54|             } else if (s->channel_depth == 16) {
+   55|                 avctx->pix_fmt = AV_PIX_FMT_GBRAP16BE;
+   56|             } else {
+   57|                 avpriv_report_missing_feature(avctx, "channel depth %d for cmyk", s->channel_depth);
+   58|                 return AVERROR_PATCHWELCOME;
+   59|             }
+   60|             s->primary_channels = 5;
+   61|         } else if (s->channel_count >= 4) {
+   62|             if (s->channel_depth == 8) {
+   63|                 avctx->pix_fmt = AV_PIX_FMT_GBRP;
+   64|             } else if (s->channel_depth == 16) {
+   65|                 avctx->pix_fmt = AV_PIX_FMT_GBRP16BE;
+   66|             } else {
+   67|                 avpriv_report_missing_feature(avctx, "channel depth %d for cmyk", s->channel_depth);
+   68|                 return AVERROR_PATCHWELCOME;
+   69|             }
+   70|             s->primary_channels = 4;
+   71|         } else {
+   72|             av_log(s->avctx, AV_LOG_ERROR,
+   73|                    "Invalid cmyk file (channel_count %d)\n",
+   74|                    s->channel_count);
+   75|             return AVERROR_INVALIDDATA;
+   76|         }
+   77|         break;
+   78|     case PSD_RGB:
+   79|         if (s->layer_count < 0 && s->channel_count >= 4) {
+   80|             if (s->channel_depth == 8) {
+   81|                 avctx->pix_fmt = AV_PIX_FMT_GBRAP;
+   82|             } else if (s->channel_depth == 16) {
+   83|                 avctx->pix_fmt = AV_PIX_FMT_GBRAP16BE;
+   84|             } else {
+   85|                 avpriv_report_missing_feature(avctx, "channel depth %d for rgb", s->channel_depth);
+   86|                 return AVERROR_PATCHWELCOME;
+   87|             }
+   88|             s->primary_channels = 4;
+   89|         } else if (s->channel_count >= 3) {
+   90|             if (s->channel_depth == 8) {
+   91|                 avctx->pix_fmt = AV_PIX_FMT_GBRP;
+   92|             } else if (s->channel_depth == 16) {
+   93|                 avctx->pix_fmt = AV_PIX_FMT_GBRP16BE;
+   94|             } else {
+   95|                 avpriv_report_missing_feature(avctx, "channel depth %d for rgb", s->channel_depth);
+   96|                 return AVERROR_PATCHWELCOME;
+   97|             }
+   98|             s->primary_channels = 3;
+   99|         } else {
+  100|             av_log(s->avctx, AV_LOG_ERROR,
+  101|                    "Invalid rgb file (channel_count %d)\n",
+  102|                    s->channel_count);
+  103|             return AVERROR_INVALIDDATA;
+  104|         }
+  105|         break;
+  106|     case PSD_DUOTONE:
+  107|         av_log(avctx, AV_LOG_WARNING, "ignoring unknown duotone specification.\n");
+  108|         av_fallthrough;
+  109|     case PSD_GRAYSCALE:
+  110|         if (s->layer_count < 0 && s->channel_count >= 2) {
+  111|             if (s->channel_depth == 8) {
+  112|                 avctx->pix_fmt = AV_PIX_FMT_YA8;
+  113|             } else if (s->channel_depth == 16) {
+  114|                 avctx->pix_fmt = AV_PIX_FMT_YA16BE;
+  115|             } else {
+  116|                 avpriv_report_missing_feature(avctx, "channel depth %d for grayscale", s->channel_depth);
+  117|                 return AVERROR_PATCHWELCOME;
+  118|             }
+  119|             s->primary_channels = 2;
+  120|         } else if (s->channel_count >= 1) {
+  121|             if (s->channel_depth == 8) {
+  122|                 avctx->pix_fmt = AV_PIX_FMT_GRAY8;
+  123|             } else if (s->channel_depth == 16) {
+  124|                 avctx->pix_fmt = AV_PIX_FMT_GRAY16BE;
+  125|             } else if (s->channel_depth == 32) {
+  126|                 avctx->pix_fmt = AV_PIX_FMT_GRAYF32BE;
+  127|             } else {
+  128|                 avpriv_report_missing_feature(avctx, "channel depth %d for grayscale", s->channel_depth);
+  129|                 return AVERROR_PATCHWELCOME;
+  130|             }
+  131|             s->primary_channels = 1;
+  132|         } else {
+  133|             av_log(s->avctx, AV_LOG_ERROR,
+  134|                    "Invalid grayscale file (channel_count %d)\n",
+  135|                    s->channel_count);
+  136|             return AVERROR_INVALIDDATA;
+  137|         }
+  138|         break;
+  139|     default:
+  140|         avpriv_report_missing_feature(avctx, "color mode %d", s->color_mode);
+  141|         return AVERROR_PATCHWELCOME;
+  142|     }
+  143| 
+  144|     s->uncompressed_size = s->line_size * s->height * s->channel_count;
+  145|     if (s->uncompressed_size > INT_MAX)
+  146|         return AVERROR_INVALIDDATA;
+  147| 
+  148|     /* decode picture if need */
+  149|     if (s->compression == PSD_RLE) {
+  150|         s->tmp = av_malloc(s->uncompressed_size);
+  151|         if (!s->tmp)
+  152|             return AVERROR(ENOMEM);
+  153| 
+  154|         ret = decode_rle(s);
+  155| 
+  156|         if (ret < 0) {
+  157|             av_freep(&s->tmp);
+  158|             return ret;
+  159|         }
+  160| 
+  161|         ptr_data = s->tmp;
+  162|     } else {
+  163|         if (bytestream2_get_bytes_left(&s->gb) < s->uncompressed_size) {
+  164|             av_log(s->avctx, AV_LOG_ERROR, "Not enough data for raw image data section.\n");
+  165|             return AVERROR_INVALIDDATA;
+  166|         }
+  167|         ptr_data = s->gb.buffer;
+  168|     }
+  169| 
+  170|     if ((ret = ff_get_buffer(avctx, picture, 0)) < 0)
+  171|         return ret;
+  172| 
+  173|     /* Store data */
+  174|     if ((avctx->pix_fmt == AV_PIX_FMT_YA8)||(avctx->pix_fmt == AV_PIX_FMT_YA16BE)){/* Interleaved */
+  175|         ptr = picture->data[0];
+  176|         for (c = 0; c < 2; c++) {
+  177|             for (y = 0; y < s->height; y++) {
+  178|                 for (x = 0; x < s->width; x++) {
+  179|                     index_out = y * picture->linesize[0] + x * 2 * s->pixel_size + c * s->pixel_size;
+  180|                     for (p = 0; p < s->pixel_size; p++) {
+  181|                         ptr[index_out + p] = *ptr_data;
+  182|                         ptr_data ++;
+  183|                     }
+  184|                 }
+  185|             }
+  186|         }
+  187|     } else if (s->color_mode == PSD_CMYK) {
+  188|         uint8_t *dst[4] = { picture->data[0], picture->data[1], picture->data[2], picture->data[3] };
+  189|         const uint8_t *src[5] = { ptr_data };
+  190|         src[1] = src[0] + s->line_size * s->height;
+  191|         src[2] = src[1] + s->line_size * s->height;
+  192|         src[3] = src[2] + s->line_size * s->height;
+  193|         src[4] = src[3] + s->line_size * s->height;
+  194|         if (s->channel_depth == 8) {
+  195|             for (y = 0; y < s->height; y++) {
+  196|                 for (x = 0; x < s->width; x++) {
+  197|                     int k = src[3][x];
+  198|                     int r = src[0][x] * k;
+  199|                     int g = src[1][x] * k;
+  200|                     int b = src[2][x] * k;
+  201|                     dst[0][x] = g * 257 >> 16;
+  202|                     dst[1][x] = b * 257 >> 16;
+  203|                     dst[2][x] = r * 257 >> 16;
+  204|                 }
+  205|                 dst[0] += picture->linesize[0];
+  206|                 dst[1] += picture->linesize[1];
+  207|                 dst[2] += picture->linesize[2];
+  208|                 src[0] += s->line_size;
+  209|                 src[1] += s->line_size;
+  210|                 src[2] += s->line_size;
+  211|                 src[3] += s->line_size;
+  212|             }
+  213|             if (avctx->pix_fmt == AV_PIX_FMT_GBRAP) {
+  214|                 for (y = 0; y < s->height; y++) {
+  215|                     memcpy(dst[3], src[4], s->line_size);
+  216|                     src[4] += s->line_size;
+  217|                     dst[3] += picture->linesize[3];
+  218|                 }
+  219|             }
+  220|         } else {
+  221|             for (y = 0; y < s->height; y++) {
+  222|                 for (x = 0; x < s->width; x++) {
+  223|                     int64_t k = AV_RB16(&src[3][x * 2]);
+  224|                     int64_t r = AV_RB16(&src[0][x * 2]) * k;
+  225|                     int64_t g = AV_RB16(&src[1][x * 2]) * k;
+  226|                     int64_t b = AV_RB16(&src[2][x * 2]) * k;
+  227|                     AV_WB16(&dst[0][x * 2], g * 65537 >> 32);
+  228|                     AV_WB16(&dst[1][x * 2], b * 65537 >> 32);
+  229|                     AV_WB16(&dst[2][x * 2], r * 65537 >> 32);
+  230|                 }
+  231|                 dst[0] += picture->linesize[0];
+  232|                 dst[1] += picture->linesize[1];
+  233|                 dst[2] += picture->linesize[2];
+  234|                 src[0] += s->line_size;
+  235|                 src[1] += s->line_size;
+  236|                 src[2] += s->line_size;
+  237|                 src[3] += s->line_size;
+  238|             }
+  239|             if (avctx->pix_fmt == AV_PIX_FMT_GBRAP16BE) {
+  240|                 for (y = 0; y < s->height; y++) {
+  241|                     memcpy(dst[3], src[4], s->line_size);
+  242|                     src[4] += s->line_size;
+  243|                     dst[3] += picture->linesize[3];
+  244|                 }
+  245|             }
+  246|         }
+  247|     } else {/* Planar */
+  248|         if (s->primary_channels == 1)/* bitmap, indexed, grayscale */
+  249|             eq_channel[0] = 0;/* assign first channel, to first plane */
+  250| 
+  251|         for (c = 0; c < s->primary_channels; c++) {
+  252|             plane_number = eq_channel[c];
+  253|             ptr = picture->data[plane_number];/* get the right plane */
+  254|             for (y = 0; y < s->height; y++) {
+  255|                 memcpy(ptr, ptr_data, s->line_size);
+  256|                 ptr += picture->linesize[plane_number];
+  257|                 ptr_data += s->line_size;
+  258|             }
+  259|         }
+  260|     }
+  261| 
+  262|     if (s->color_mode == PSD_INDEXED) {
+  263|         memcpy(picture->data[1], s->palette, AVPALETTE_SIZE);
+  264|     }
+  265| 
+  266|     av_freep(&s->tmp);
+  267| 
+  268|     picture->pict_type = AV_PICTURE_TYPE_I;
+  269|     *got_frame = 1;
+  270| 
+  271|     return avpkt->size;
+  272| }
+===== END OF D1576 =====
+
+END OF BATCH e7_post_code_B09
