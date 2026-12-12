@@ -76,7 +76,9 @@ node docs/nop_bai/tao_slide.js
 
 `tao_slide.js` đọc thêm biến `SKILL` (thư mục skill pptx có `scripts/apply_theme.js`) để ghi màu theme; thiếu thì vẫn ra file, chỉ khác màu theme mặc định.
 
-Soát bố cục slide (in cảnh báo chữ tràn khung, hình ra ngoài slide; ảnh lưu vào thư mục chỉ định):
+**Phong cách slide:** tối giản, nền trắng, chỉ dùng font Calibri. Mỗi slide một ý, số liệu lớn, chi tiết và nguồn đầy đủ nằm trong ghi chú người nói. Màu có nghĩa cố định: xanh ngọc là mức dòng hoặc kết quả đạt, hổ phách là mức hàm hoặc điểm cần chú ý, xám là đối chứng. Slide không dùng bảng hay biểu đồ của PowerPoint, vì hàng bảng tự giãn và nhãn biểu đồ tự xếp lại khi mở, dễ đè lên chữ khác (lỗi của bản trước). So sánh được vẽ bằng thanh hình học có kích thước cố định (hàm `hbars`). Số và đơn vị (`13 điểm`, `145 cặp`) được nối bằng dấu cách không ngắt để không bị tách dòng.
+
+Soát bố cục slide sau mỗi lần dựng. Script ngắt dòng bằng đúng font Calibri và cỡ chữ, tính cả khoảng cách đoạn và thụt đầu dòng, rồi báo chữ tràn hộp, chữ đè chữ, chữ cắt ngang hình hay đường kẻ, chữ sát nhau, chữ sát lề hay chân trang. Trả mã thoát 1 nếu có cảnh báo; ảnh dựng gần đúng lưu vào thư mục chỉ định:
 
 ```powershell
 & $py docs/nop_bai/kiem_bo_cuc_slide.py docs/nop_bai/IE105_trinh_bay.pptx $env:TEMP\ie105_slide
