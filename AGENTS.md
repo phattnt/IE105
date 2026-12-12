@@ -24,6 +24,7 @@ Tài liệu trong repo là thứ ta **dựa vào để quyết định** trong l
 | Chỉ số nghĩa là gì, báo cáo thế nào | [docs/BO_DO.md](docs/BO_DO.md) |
 | Chi tiết một thử nghiệm | `README.md` và `PIPELINE.md` trong thư mục thử nghiệm đó |
 | Mã dùng chung của exp5, công cụ Colab | [experiments/exp5_line_labels/README.md](experiments/exp5_line_labels/README.md) |
+| Chạy lại hai kết quả cuối từ đầu (dữ liệu, lệnh, checkpoint, chỗ dễ vấp) | [docs/TRIEN_KHAI.md](docs/TRIEN_KHAI.md) |
 | Ngân sách Colab đã tiêu | [docs/SO_CU.md](docs/SO_CU.md) |
 | Bài báo liên quan | [docs/tai_lieu/](docs/tai_lieu/) |
 | Tài liệu cũ (không còn cập nhật) | [docs/lich_su/](docs/lich_su/README.md) |
@@ -40,15 +41,18 @@ docs/
   THU_NGHIEM.md                mục lục mọi thử nghiệm + trạng thái
   BO_DO.md                     bộ đo
   SO_CU.md                     sổ ngân sách Colab
+  TRIEN_KHAI.md                chạy lại hai kết quả cuối: dữ liệu, lệnh, checkpoint, mã nào dùng cho gì
   tai_lieu/                    khảo sát bài báo
+  nop_bai/                     báo cáo Word, slide nộp môn và script dựng chúng (số chép từ file kết quả)
   lich_su/                     tài liệu cũ, đóng băng
 experiments/
   exp1..exp4/                  các thử nghiệm đầu (mỗi cái có README riêng)
   exp5_line_labels/
     *.py, colab/, inputs/      mã dùng chung
+    requirements*.txt          thư viện cho máy cá nhân và máy GPU
     paths.py                   bảng tra: tên run -> thư mục thử nghiệm
     thu_nghiem/
-      5a_.../ ... 5g_.../      mỗi thử nghiệm: README.md, PIPELINE.md, results/
+      5a_.../ ... 5o_.../      mỗi thử nghiệm: README.md, PIPELINE.md, results/
       _so_sanh_chung/          bảng so sánh nhiều thử nghiệm với nhau
       _chua_phan_loai/         run có tên chưa khớp luật nào (phải dọn ngay)
 ```
@@ -60,7 +64,7 @@ Quy tắc cứng:
 3. **Không tạo file tài liệu rời** ở gốc repo hay gốc `exp5_line_labels` (kiểu `PLAN_*.md`, `REPORT_*.md`, `HANDOFF.md`). Kế hoạch và nhật ký của một thử nghiệm nằm trong thư mục của thử nghiệm đó.
 4. **`docs/lich_su/` là đóng băng.** Không sửa nội dung, không thêm file mới. Cần dẫn lại thì liên kết tới.
 5. **Mọi kết quả kiểm tra phải có file lưu trong repo.** Một con số chỉ nằm trong khung chat, trong thư mục tạm, hay trong log của một phiên AI thì coi như chưa có. Muốn dùng thì viết script tính lại và lưu đầu ra.
-6. Không commit `data/`, `inputs/*.jsonl`, checkpoint, `colab/work/` (đã có trong `.gitignore`).
+6. Không commit `data/`, `inputs/*.jsonl`, checkpoint, `colab/work/` (đã có trong `.gitignore`). Checkpoint và dữ liệu cần chia sẻ thì đưa lên GitHub Release và ghi vào `experiments/exp5_line_labels/tai_tai_nguyen.py` (kèm sha256).
 
 ## 4. Quy trình cho một thử nghiệm mới
 
@@ -126,7 +130,7 @@ Công cụ duy nhất là `experiments/exp5_line_labels/colab/colabctl.py`; hư�
 
 ## 10. Mã nguồn và git
 
-- Chạy bộ test trước khi commit: `python -m unittest discover -s experiments/exp5_line_labels -p "test_*.py"` (hiện 54 test; 2 test cần `torch` sẽ tự bỏ qua trên máy không có). `test_paths.py` kiểm luôn bố cục: run nằm đúng thư mục theo `paths.py`, không có gì trong `_chua_phan_loai`, mỗi thử nghiệm đủ README + PIPELINE, liên kết trong tài liệu chính không hỏng.
+- Chạy bộ test trước khi commit: `python -m unittest discover -s experiments/exp5_line_labels -p "test_*.py"` (hiện 123 test; 2 test cần `torch` sẽ tự bỏ qua trên máy không có). `test_paths.py` kiểm luôn bố cục: run nằm đúng thư mục theo `paths.py`, không có gì trong `_chua_phan_loai`, mỗi thử nghiệm đủ README + PIPELINE, liên kết trong tài liệu chính không hỏng.
 - Script chấm điểm chỉ dùng thư viện chuẩn khi có thể, để chạy được trên máy cá nhân.
 - Làm việc trên nhánh, không commit thẳng vào `main`. Chỉ commit hoặc push khi người dùng yêu cầu.
 - Việc nào tốn CU, xoá dữ liệu, hay dừng một lượt đang chạy đều hỏi người dùng trước.

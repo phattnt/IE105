@@ -1,0 +1,11 @@
+# Máy GPU (Colab): huấn luyện và chấm mô hình dòng (5a). colab/vm.py cài đúng danh sách này; torch dùng bản có sẵn của Colab.
+# Phiên bản torch/transformers của các lượt 5a không được ghi lại.
+transformers>=4.48
+datasets
+scikit-learn
+matplotlib
+gdown
+numpy
+# Mức hàm (5m, 5n, 5o): Qwen3.8-27B 4-bit qua vLLM. Cài trên máy ảo riêng vì vLLM nâng torch:
+#   pip install -U "vllm>=0.28"
+# Lượt 5o chạy với vllm 0.35.0 (thu_nghiem/5o_sua_thu_roi_so/results/e4_repair_s0/run_meta.json).

@@ -1,0 +1,6 @@
+# Máy cá nhân: dựng đầu vào và chấm điểm (score_*.py, audit_d0_local.py, pair_protocol.py, bộ test).
+# Không cần GPU. Đã chạy với Python 3.12, numpy 2.4.6, scipy 1.17.1, scikit-learn 1.9.1.
+# Hướng dẫn: docs/TRIEN_KHAI.md
+numpy
+scipy
+scikit-learn
