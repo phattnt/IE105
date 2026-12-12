@@ -1,0 +1,49 @@
+{
+ "pairs": 190,
+ "main45": 45,
+ "ext": 145,
+ "prompts": 1140,
+ "checks": "rename_ids.check_pair on every pair and level: same token kinds, one-to-one name map over both versions, unchanged difflib opcodes between the versions, no surviving original name, no comment left at a2_chu/a3_api, versions still differ",
+ "levels": {
+  "a1_ten": {
+   "pairs_ok": 190,
+   "pairs_with_problems": 0,
+   "names_per_pair_median": 43.5,
+   "renamed_per_pair_median": 38.5,
+   "renamed_share_pct": 92.6,
+   "pairs_with_strings_replaced": 0,
+   "pairs_with_comments_dropped": 0,
+   "chars_ratio_median": 0.741,
+   "length_rule_same_direction": 179,
+   "guard_counts_unchanged": 190,
+   "prompt_chars_max": 16772
+  },
+  "a2_chu": {
+   "pairs_ok": 190,
+   "pairs_with_problems": 0,
+   "names_per_pair_median": 43.5,
+   "renamed_per_pair_median": 38.5,
+   "renamed_share_pct": 92.6,
+   "pairs_with_strings_replaced": 135,
+   "pairs_with_comments_dropped": 157,
+   "chars_ratio_median": 0.601,
+   "length_rule_same_direction": 177,
+   "guard_counts_unchanged": 190,
+   "prompt_chars_max": 15394
+  },
+  "a3_api": {
+   "pairs_ok": 190,
+   "pairs_with_problems": 0,
+   "names_per_pair_median": 43.5,
+   "renamed_per_pair_median": 42.0,
+   "renamed_share_pct": 96.9,
+   "pairs_with_strings_replaced": 135,
+   "pairs_with_comments_dropped": 157,
+   "chars_ratio_median": 0.594,
+   "length_rule_same_direction": 177,
+   "guard_counts_unchanged": 190,
+   "prompt_chars_max": 15358
+  }
+ },
+ "problems": []
+}

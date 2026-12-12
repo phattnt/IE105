@@ -43,6 +43,20 @@ class RulesTest(unittest.TestCase):
             "gd3_1_probe_qwen25_7b": paths.E_TIER1,
             "gd3_2_lora_siamese_bf16": paths.F_TIER2,
             "fulltest_f1.md": paths.SHARED,
+            "b1_post148_report": paths.H_NEWPAIRS,
+            "b1_probe_qwen25_7b": paths.H_NEWPAIRS,
+            "h5_fisher_qwen25_7b": paths.I_FISHER,
+            "h5_post148_report": paths.I_FISHER,
+            "d0_audit": paths.J_LOCAL_AUDIT,
+            "d1_smoke": paths.K_LOCAL_CEILING,
+            "d1_w15_modernbert": paths.K_LOCAL_CEILING,
+            "e0_tools": paths.L_STATIC_TOOLS,
+            "e0_report": paths.L_STATIC_TOOLS,
+            "e1_inputs": paths.M_QWEN38_ZERO,
+            "e1_direct_s0": paths.M_QWEN38_ZERO,
+            "e3_cot_s0": paths.N_PAIR_CEILING,
+            "e4_repair_s0": paths.O_REPAIR_COMPARE,
+            "e5_direct_s0": paths.P_RENAME,
         }
         for name, exp in cases.items():
             self.assertEqual(paths.experiment_of(name), exp, name)

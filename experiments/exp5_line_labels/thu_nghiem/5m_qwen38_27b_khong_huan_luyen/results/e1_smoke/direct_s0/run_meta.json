@@ -1,0 +1,24 @@
+{
+ "branch": "direct",
+ "model": "RedHatAI/Qwen3.8-27B-INT4",
+ "vllm": "0.35.0",
+ "functions": 20,
+ "smoke_pairs": 10,
+ "sets": null,
+ "seed": 0,
+ "think_budget": 2048,
+ "effort": null,
+ "lm_only": true,
+ "load_seconds": 49.2,
+ "gen_seconds": 17.8,
+ "gen_tokens": 20,
+ "valid_prob_share": 100.0,
+ "yes_missing": 0,
+ "no_missing": 0,
+ "top1_tokens": [
+  "NO",
+  "YES"
+ ],
+ "seconds_per_function": 0.89,
+ "cu_per_100_functions_L4": 0.0675
+}

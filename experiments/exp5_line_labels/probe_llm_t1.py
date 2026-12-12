@@ -239,6 +239,72 @@ def make_clean_splits(primevul_dir, manifest_path=None, extra_benign=2000, seed=
     }
 
 
+EXTRA_GROUPS = ("all_148", "all_post_90", "e5_pre", "e5_post", "e7_pre", "e7_post", "patch_removes_code")
+
+
+def load_extra_pairs(path, limit=None):
+    """Extra paired set (e.g. post_cutoff_148_pairs.jsonl) for evaluation only.
+
+    Function ids are NEGATIVE ints (-1, -2, ...), so they can never collide with PrimeVul's non-negative `idx` and
+    still fit the int64 `idx` array of extract_features."""
+    if not path or not os.path.exists(path):
+        return []
+    out = []
+    for i, r in enumerate(load_jsonl(path)):
+        vf, ff = r.get("func_v") or "", r.get("func_f") or ""
+        out.append({
+            "pair_id": r.get("pair_id", f"ext_{i:03d}"), "source": r.get("source", "extra"), "cve": r.get("cve", ""),
+            "project": r.get("project", ""), "commit_date": r.get("commit_date", ""),
+            "v_idx": -(2 * i + 1), "f_idx": -(2 * i + 2), "v_func": vf, "f_func": ff, "cv": len(vf), "cf": len(ff),
+        })
+    return out[:limit] if limit else out
+
+
+def extra_pair_masks(sources, cv, cf):
+    """Boolean masks over the extra pairs, the same groups train_lora_t2.py reports (EXTRA_GROUPS)."""
+    import numpy as np
+    src = list(sources)
+    cv, cf = np.asarray(cv, dtype=np.float64), np.asarray(cf, dtype=np.float64)
+    return {
+        "all_148": np.ones(len(src), dtype=bool),
+        "all_post_90": np.array([s in ("e5_post", "e7_post") for s in src], dtype=bool),
+        "e5_pre": np.array([s == "e5_pre" for s in src], dtype=bool),
+        "e5_post": np.array([s == "e5_post" for s in src], dtype=bool),
+        "e7_pre": np.array([s == "e7_pre" for s in src], dtype=bool),
+        "e7_post": np.array([s == "e7_post" for s in src], dtype=bool),
+        "patch_removes_code": cv > cf,
+    }
+
+
+def merge_features(a, b):
+    """Append the rows of feature dict `b` (a second extract_features pass) to `a`.  The first pass is left exactly as
+    it was, so the PrimeVul features of a run with extra pairs are produced the same way as in a run without them."""
+    import numpy as np
+    if list(a["layers"]) != list(b["layers"]):
+        raise ValueError(f"layer mismatch: {a['layers']} vs {b['layers']}")
+    if set(int(i) for i in a["idx"]) & set(int(i) for i in b["idx"]):
+        raise ValueError("the two feature sets share function ids")
+    out = {k: np.concatenate([a[k], b[k]], axis=0) for k in ("idx", "last", "mean", "zero_shot", "tok_len", "cut", "chars", "n_lines")}
+    out["layers"] = list(a["layers"])
+    out["telemetry"] = dict(a["telemetry"], extra=b["telemetry"])
+    return out
+
+
+def smoke_subset(splits, n):
+    """Smoke test: keep every k-th pair of each split (n per split), n extra benigns, and no full-test rows."""
+    def thin(xs):
+        step = max(1, len(xs) // max(n, 1))
+        return xs[::step][:n]
+    out = dict(splits)
+    for k in ("train_pairs", "valid_pairs", "test_pairs"):
+        out[k] = thin(splits[k])
+    out["extra_train_benign"] = splits["extra_train_benign"][:n]
+    out["fulltest_rows"] = {}
+    out["manifest"] = None
+    out["stats"] = dict(splits["stats"], smoke_pairs=n)
+    return out
+
+
 def _debias_cubic(chars, scores):
     import numpy as np
     x = np.log(np.maximum(np.asarray(chars, dtype=np.float64), 1.0))
@@ -265,6 +331,48 @@ def _rank_acc_and_debiased(sv, sf, cv, cf, weights=None):
     w = np.asarray(weights, dtype=np.float64)
     w = w / np.maximum(w.sum(), 1e-12)
     return float((w * rank).sum() * 100.0), float((w * rank_deb).sum() * 100.0), float((w * (sv == sf)).sum() * 100.0)
+
+
+LAM_GRID = (1e-1, 1.0, 1e1, 1e2, 1e3)     # ridge of the Fisher arms, in units of a standardised feature's variance
+
+
+def pair_effect(sv, sf, weights=None):
+    """Effect sizes of a scorer on pairs (population sd, as check_pair_math.py):
+    d = mean(sv - sf) / pooled sd of the two versions (Net@med follows d), rho = corr(sv, sf),
+    d_z = mean(sv - sf) / sd(sv - sf).  weights: optional per-pair weights."""
+    import numpy as np
+    sv, sf = np.asarray(sv, dtype=np.float64), np.asarray(sf, dtype=np.float64)
+    if len(sv) == 0:
+        return {"d": 0.0, "rho": 0.0, "d_z": 0.0}
+    w = np.ones(len(sv)) if weights is None else np.asarray(weights, dtype=np.float64)
+    w = w / w.sum()
+    mv, mf = float((w * sv).sum()), float((w * sf).sum())
+    var_v, var_f = float((w * (sv - mv) ** 2).sum()), float((w * (sf - mf) ** 2).sum())
+    var_d = float((w * ((sv - sf) - (mv - mf)) ** 2).sum())
+    cov = float((w * (sv - mv) * (sf - mf)).sum())
+    pooled = math.sqrt((var_v + var_f) / 2.0)
+    return {
+        "d": (mv - mf) / pooled if pooled > 0 else 0.0,
+        "rho": cov / math.sqrt(var_v * var_f) if var_v > 0 and var_f > 0 else 0.0,
+        "d_z": (mv - mf) / math.sqrt(var_d) if var_d > 0 else 0.0,
+    }
+
+
+def fisher_directions(X_fit, mu_delta, lams, sample_w=None):
+    """[w(lam) for lam in lams] with w = (Sigma + lam I)^-1 mu_delta, Sigma = (weighted) covariance of the rows of X_fit.
+
+    For a linear score s = w.x this is the direction with the largest d^2 = (w.mu_delta)^2 / (w' Sigma w): the mean
+    within-pair difference, down-weighted along every direction in which functions differ from each other.
+    One eigendecomposition serves every lam."""
+    import numpy as np
+    X = np.asarray(X_fit, dtype=np.float64)
+    w = np.ones(len(X)) if sample_w is None else np.asarray(sample_w, dtype=np.float64)
+    w = w / w.sum()
+    Xc = X - (w[:, None] * X).sum(axis=0)
+    evals, U = np.linalg.eigh((Xc * w[:, None]).T @ Xc)
+    evals = np.maximum(evals, 0.0)
+    proj = U.T @ np.asarray(mu_delta, dtype=np.float64)
+    return [U @ (proj / (evals + float(lam))) for lam in lams]
 
 
 def compute_pair_eval(sv, sf, cv, cf, masks, seed=0, B=2000):
@@ -652,14 +760,17 @@ def extract_features(items, model_id, max_len, cache_npz=None):
     return res
 
 
-def _fit_and_eval_probes(splits, feats, out_dir, manual40_path=None, seed=42):
-    """Run all 9 models (baselines + frozen probes + debiased probes + MLP), select strictly on valid."""
+def _fit_and_eval_probes(splits, feats, out_dir, manual40_path=None, seed=42, extra_pairs=None, fisher=False, lr_sweep=True):
+    """Run all 9 models (baselines + frozen probes + debiased probes + MLP), select strictly on valid.
+
+    extra_pairs (load_extra_pairs) are scored with every fitted model and never used to fit or select anything.
+    fisher: add the two Fisher arms of roadmap step B3 (thu_nghiem/5i_khu_thanh_phan_ham), selected on valid d.
+    lr_sweep=False: skip the five logistic-regression probes and the MLP (baselines and Fisher arms only; no torch).
+    Returns (results, layer_sweep_log, fisher_log)."""
     import numpy as np
     from sklearn.feature_extraction.text import TfidfVectorizer
     from sklearn.linear_model import LogisticRegression, Ridge
     from sklearn.preprocessing import StandardScaler
-    import torch
-    import torch.nn as nn
 
     idx_to_pos = {int(i): pos for pos, i in enumerate(feats["idx"])}
     train_pairs = splits["train_pairs"]
@@ -684,6 +795,13 @@ def _fit_and_eval_probes(splits, feats, out_dir, manual40_path=None, seed=42):
     cf_va = np.array([p["cf"] for p in valid_pairs], dtype=np.float64)
     cv_te = np.array([p["cv"] for p in test_pairs], dtype=np.float64)
     cf_te = np.array([p["cf"] for p in test_pairs], dtype=np.float64)
+
+    extra_pairs = extra_pairs or []
+    ex_v = np.array([idx_to_pos[p["v_idx"]] for p in extra_pairs], dtype=np.int64)
+    ex_f = np.array([idx_to_pos[p["f_idx"]] for p in extra_pairs], dtype=np.int64)
+    cv_ex = np.array([p["cv"] for p in extra_pairs], dtype=np.float64)
+    cf_ex = np.array([p["cf"] for p in extra_pairs], dtype=np.float64)
+    ex_masks = extra_pair_masks([p["source"] for p in extra_pairs], cv_ex, cf_ex)
 
     # Build valid masks for model selection
     def _balanced_pair_weights(cv_arr, cf_arr):
@@ -767,7 +885,8 @@ def _fit_and_eval_probes(splits, feats, out_dir, manual40_path=None, seed=42):
         if manifest and fulltest_rows:
             sc_map = {idx: float(sc_all[idx_to_pos[idx]]) for idx in fulltest_rows if idx in idx_to_pos}
             full_res = compute_fulltest_eval(sc_map, fulltest_rows, manifest)
-        all_results[name] = {"config": info, "pairs": pair_res, "fulltest": full_res}
+        all_results[name] = {"config": info, "pairs": pair_res, "fulltest": full_res,
+                             "pair_effect": {k: round(v, 4) for k, v in pair_effect(sv_te, sf_te).items()}}
 
         # Write pair_protocol.py-compatible score files
         sc_dir = os.path.join(out_dir, "scores", name)
@@ -780,6 +899,18 @@ def _fit_and_eval_probes(splits, feats, out_dir, manual40_path=None, seed=42):
             with open(os.path.join(sc_dir, "fulltest_scores.jsonl"), "w", encoding="utf-8") as fh:
                 for idx, row in fulltest_rows.items():
                     fh.write(json.dumps({"idx": idx, "target": row["target"], "logit": float(sc_all[idx_to_pos[idx]])}) + "\n")
+
+        if extra_pairs:
+            sv_ex, sf_ex = sc_all[ex_v], sc_all[ex_f]
+            all_results[name]["extra_pairs"] = compute_pair_eval(sv_ex, sf_ex, cv_ex, cf_ex, ex_masks, seed=seed, B=2000)
+            all_results[name]["extra_pair_effect"] = {
+                g: {k: round(v, 4) for k, v in pair_effect(sv_ex[m], sf_ex[m]).items()} for g, m in ex_masks.items() if m.any()}
+            with open(os.path.join(sc_dir, "extra_pair_scores.jsonl"), "w", encoding="utf-8") as fh:
+                for p, sv_1, sf_1 in zip(extra_pairs, sv_ex, sf_ex):
+                    fh.write(json.dumps({
+                        "pair_id": p["pair_id"], "source": p["source"], "cve": p["cve"], "project": p["project"],
+                        "commit_date": p["commit_date"], "sv": float(sv_1), "sf": float(sf_1), "cv": p["cv"], "cf": p["cf"],
+                    }) + "\n")
 
     results = {}
 
@@ -815,8 +946,11 @@ def _fit_and_eval_probes(splits, feats, out_dir, manual40_path=None, seed=42):
         all_items_flat[r["idx"]] = r["func"]
     for idx, r in fulltest_rows.items():
         all_items_flat[idx] = r["func"]
+    for p in extra_pairs:
+        all_items_flat[p["v_idx"]] = p["v_func"]
+        all_items_flat[p["f_idx"]] = p["f_func"]
     for idx, pos in idx_to_pos.items():
-        all_texts_by_pos[pos] = all_items_flat[idx]
+        all_texts_by_pos[pos] = all_items_flat.get(idx, "")
     sc_tf = clf_tf.decision_function(vec.transform(all_texts_by_pos))
     _record_method("tfidf_word", sc_tf, {"C": best_tf[1], "valid_bal_rank": round(best_tf[0], 2)}, results)
 
@@ -833,8 +967,11 @@ def _fit_and_eval_probes(splits, feats, out_dir, manual40_path=None, seed=42):
         "probe_len_orth": {"best_val": -1e9},
         "probe_mixed_benign": {"best_val": -1e9},
     }
+    if fisher:
+        sweep_methods.update({"fisher_std": {"best_val": -1e9}, "fisher_len_orth": {"best_val": -1e9}})
     layer_sweep_log = []
-    C_GRID = (1e-3, 1e-2, 1e-1, 1.0)
+    fisher_log = []
+    C_GRID = (1e-3, 1e-2, 1e-1, 1.0) if lr_sweep else ()
 
     def _fit_pairwise_lr(X_sc, sample_w, C_val):
         X_diff = np.concatenate([X_sc[tr_v] - X_sc[tr_f], X_sc[tr_f] - X_sc[tr_v]], axis=0)
@@ -908,26 +1045,56 @@ def _fit_and_eval_probes(splits, feats, out_dir, manual40_path=None, seed=42):
                 if v_bal > sweep_methods["probe_mixed_benign"]["best_val"]:
                     sweep_methods["probe_mixed_benign"] = {"best_val": v_bal, "sc": sc, "cfg": {"pool": pool_name, "layer": layer_id, "C": C, "extra_benign": len(tr_eb), "valid_bal_rank": round(v_bal, 2)}}
 
+            # F. Fisher arms (roadmap step B3): the linear direction with the largest pair effect size d.
+            #    Fitted on train pairs, one config per arm selected on valid d; the log holds train/valid numbers only.
+            if fisher:
+                ones = np.ones(len(tr_v))
+                for arm, X_view, w_tr, w_va in (("fisher_std", X_sc, ones, None), ("fisher_len_orth", X_orth_sc, tr_weights, va_weights)):
+                    mu_delta = np.average(X_view[tr_v] - X_view[tr_f], axis=0, weights=w_tr)
+                    dirs = fisher_directions(X_view[np.concatenate([tr_v, tr_f])], mu_delta, LAM_GRID, sample_w=np.concatenate([w_tr, w_tr]))
+                    for lam, w_dir in zip(LAM_GRID, dirs):
+                        raw_sc = X_view @ w_dir
+                        sc = raw_sc - float(np.median(np.concatenate([raw_sc[va_v], raw_sc[va_f]])))
+                        tr_eff = pair_effect(sc[tr_v], sc[tr_f], w_tr)
+                        va_eff = pair_effect(sc[va_v], sc[va_f], w_va)
+                        v_bal = _valid_balanced_score(sc)
+                        fisher_log.append({
+                            "arm": arm, "pool": pool_name, "layer": layer_id, "lam": lam,
+                            "train_d": round(tr_eff["d"], 4), "valid_d": round(va_eff["d"], 4),
+                            "valid_rho": round(va_eff["rho"], 4), "valid_d_z": round(va_eff["d_z"], 4),
+                            "valid_bal_rank": round(v_bal, 2),
+                        })
+                        if va_eff["d"] > sweep_methods[arm]["best_val"]:
+                            sweep_methods[arm] = {"best_val": va_eff["d"], "sc": sc, "cfg": {
+                                "pool": pool_name, "layer": layer_id, "lam": lam, "valid_d": round(va_eff["d"], 4),
+                                "valid_bal_rank": round(v_bal, 2)}}
+
             # Record per-(layer, pool) test diagnostics on best_orth C cleanly for layer sweep curve
             best_c = best_orth_view[1]
-            sc_l, _ = _fit_pairwise_lr(X_orth_sc, tr_weights, best_c)
-            sp_te = float(np.corrcoef(sc_l[te_v], np.log(np.maximum(cv_te, 1.0)))[0, 1]) if len(te_v) > 1 else 0.0
-            ra_all, ra_deb, _ = _rank_acc_and_debiased(sc_l[te_v], sc_l[te_f], cv_te, cf_te)
-            rem_m = masks["patch_removes_code"]
-            ra_rem = _rank_acc_and_debiased(sc_l[te_v][rem_m], sc_l[te_f][rem_m], cv_te[rem_m], cf_te[rem_m])[0] if rem_m.any() else 0.0
-            layer_sweep_log.append({
-                "pool": pool_name, "layer": layer_id, "best_C": best_c,
-                "valid_bal_rank": round(best_orth_view[0], 2),
-                "test_all_rank": round(ra_all, 2),
-                "test_deb_rank": round(ra_deb, 2),
-                "test_rem_rank": round(ra_rem, 2),
-                "test_r_logc": round(sp_te, 4),
-            })
+            if best_c is not None:
+                sc_l, _ = _fit_pairwise_lr(X_orth_sc, tr_weights, best_c)
+                sp_te = float(np.corrcoef(sc_l[te_v], np.log(np.maximum(cv_te, 1.0)))[0, 1]) if len(te_v) > 1 else 0.0
+                ra_all, ra_deb, _ = _rank_acc_and_debiased(sc_l[te_v], sc_l[te_f], cv_te, cf_te)
+                rem_m = masks["patch_removes_code"]
+                ra_rem = _rank_acc_and_debiased(sc_l[te_v][rem_m], sc_l[te_f][rem_m], cv_te[rem_m], cf_te[rem_m])[0] if rem_m.any() else 0.0
+                layer_sweep_log.append({
+                    "pool": pool_name, "layer": layer_id, "best_C": best_c,
+                    "valid_bal_rank": round(best_orth_view[0], 2),
+                    "test_all_rank": round(ra_all, 2),
+                    "test_deb_rank": round(ra_deb, 2),
+                    "test_rem_rank": round(ra_rem, 2),
+                    "test_r_logc": round(sp_te, 4),
+                })
 
     for mname, md in sweep_methods.items():
-        _record_method(mname, md["sc"], md["cfg"], results)
+        if "sc" in md:                       # absent when the arm's sweep was skipped (lr_sweep=False)
+            _record_method(mname, md["sc"], md["cfg"], results)
+    if not lr_sweep:
+        return results, layer_sweep_log, fisher_log
 
     # 9. mlp_len_orth on the best (pool, layer) chosen for probe_len_orth (3 seeds averaged)
+    import torch
+    import torch.nn as nn
     best_cfg = sweep_methods["probe_len_orth"]["cfg"]
     best_pool = best_cfg["pool"]
     best_li_pos = layers.index(best_cfg["layer"])
@@ -1000,7 +1167,7 @@ def _fit_and_eval_probes(splits, feats, out_dir, manual40_path=None, seed=42):
         results,
     )
 
-    return results, layer_sweep_log
+    return results, layer_sweep_log, fisher_log
 
 
 def format_report_md(out_json):
@@ -1023,13 +1190,15 @@ def format_report_md(out_json):
         "length_only", "tfidf_word", "zero_shot_yesno",
         "probe_std", "probe_pair_margin", "probe_len_balanced",
         "probe_len_orth", "probe_mixed_benign", "mlp_len_orth",
+        "fisher_std", "fisher_len_orth",
     ]
     for name in order:
         if name not in out_json["methods"]:
             continue
         m = out_json["methods"][name]
         cfg = m["config"]
-        cfg_s = f"{cfg.get('pool', '-')}/L{cfg.get('layer', '-')}/C={cfg.get('C', '-')}" if "layer" in cfg else json.dumps(cfg)[:28]
+        reg_s = f"lam={cfg['lam']}" if "lam" in cfg else f"C={cfg.get('C', '-')}"
+        cfg_s = f"{cfg.get('pool', '-')}/L{cfg.get('layer', '-')}/{reg_s}" if "layer" in cfg else json.dumps(cfg)[:28]
         p = m["pairs"]
         pa = p["all"]
         pbal = p["length_matched_balanced"]
@@ -1095,6 +1264,64 @@ def format_report_md(out_json):
                     f"{out_s['rank_acc']:.1f}% / {out_s['t_median']['net']:+.1f}% | "
                     f"{nab['rank_acc']:.1f}% / {nab['t_median']['net']:+.1f}% |"
                 )
+
+    if any("extra_pairs" in out_json["methods"][m] for m in out_json["methods"]):
+        groups = ("e5_pre", "e5_post", "e7_pre", "e7_post", "all_post_90", "all_148")
+        lines.extend([
+            "",
+            "## 5. Extra Paired Set (evaluation only; cells are Net@t0 / Net@med / Rank)",
+            "",
+            "Nothing was fitted or selected on these pairs. Group sizes: "
+            + ", ".join(
+                f"`{g}` n={next((out_json['methods'][m]['extra_pairs'][g]['n'] for m in out_json['methods'] if 'extra_pairs' in out_json['methods'][m]), 0)}"
+                for g in groups
+            ),
+            "",
+            "| Method | " + " | ".join(f"`{g}`" for g in groups) + " |",
+            "|---|" + "---:|" * len(groups),
+        ])
+        for name in order:
+            ex = out_json["methods"].get(name, {}).get("extra_pairs")
+            if not ex:
+                continue
+            cells = []
+            for g in groups:
+                sk = ex.get(g) or {}
+                cells.append(f"{sk['t0']['net']:+.1f}% / {sk['t_median']['net']:+.1f}% / {sk['rank_acc']:.1f}%" if sk.get("n") else "-")
+            lines.append(f"| `{name}` | " + " | ".join(cells) + " |")
+
+    if out_json.get("fisher_sweep"):
+        lines.extend([
+            "",
+            "## 6. Effect sizes on the 564 test pairs (and `e7_post`)",
+            "",
+            "`d` = mean(S_v - S_f) / pooled sd; Net@med follows it (gate +14 <=> d >= 0.353). `rho` = corr(S_v, S_f). `d_z` = mean / sd of the difference.",
+            "",
+            "| Method | test d | test rho | test d_z | `e7_post` d | `e7_post` rho | `e7_post` d_z |",
+            "|---|---:|---:|---:|---:|---:|---:|",
+        ])
+        for name in order:
+            pe = out_json["methods"].get(name, {}).get("pair_effect")
+            if not pe:
+                continue
+            ex = (out_json["methods"][name].get("extra_pair_effect") or {}).get("e7_post")
+            ex_s = f"{ex['d']:+.3f} | {ex['rho']:.3f} | {ex['d_z']:+.3f}" if ex else "- | - | -"
+            lines.append(f"| `{name}` | {pe['d']:+.3f} | {pe['rho']:.3f} | {pe['d_z']:+.3f} | {ex_s} |")
+        lines.extend([
+            "",
+            "## 7. Fisher sweep (train and valid only; nothing here was read from test)",
+            "",
+            "One config per arm is selected by `valid d` (marked **x**). `fisher_len_orth` uses balanced pair weights for both columns.",
+            "",
+            "| Arm | Pool | Layer | lam | train d | valid d | valid rho | valid d_z | valid bal rank | Selected |",
+            "|---|---|---:|---:|---:|---:|---:|---:|---:|---|",
+        ])
+        for row in out_json["fisher_sweep"]:
+            cfg = out_json["methods"].get(row["arm"], {}).get("config", {})
+            sel = "**x**" if (cfg.get("pool"), cfg.get("layer"), cfg.get("lam")) == (row["pool"], row["layer"], row["lam"]) else ""
+            lines.append(
+                f"| `{row['arm']}` | `{row['pool']}` | {row['layer']} | {row['lam']} | {row['train_d']:+.3f} | {row['valid_d']:+.3f} | "
+                f"{row['valid_rho']:.3f} | {row['valid_d_z']:+.3f} | {row['valid_bal_rank']:.1f}% | {sel} |")
     return "\n".join(lines) + "\n"
 
 
@@ -1110,6 +1337,12 @@ def main():
     ap.add_argument("--extra_benign", type=int, default=2000)
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--cache_npz", default="/content/exp5/tmp_emb/qwen25_7b_feats.npz")
+    ap.add_argument("--extra_pair_eval", default=None, help="Optional extra paired jsonl scored with every fitted model (evaluation only).")
+    ap.add_argument("--smoke_pairs", type=int, default=0, help="Smoke test: keep N pairs per split and skip the full test set.")
+    ap.add_argument("--fisher", action="store_true", help="Add the Fisher arms fisher_std and fisher_len_orth (roadmap step B3).")
+    ap.add_argument("--no_lr_sweep", action="store_true", help="Skip the five logistic-regression probes and the MLP.")
+    ap.add_argument("--cache_readonly", action="store_true",
+                    help="The feature caches must already exist (also in a smoke run): never load the LLM to extract features.")
     a = ap.parse_args()
 
     os.makedirs(a.out, exist_ok=True)
@@ -1117,7 +1350,20 @@ def main():
         a.primevul, manifest_path=a.manifest, extra_benign=a.extra_benign,
         seed=a.seed, test_scores_path=a.test_scores,
     )
-    print("Split stats:", json.dumps(splits["stats"]), flush=True)
+    if a.smoke_pairs:
+        splits = smoke_subset(splits, a.smoke_pairs)
+        a.manual40 = None
+        if a.cache_npz and not a.cache_readonly:   # a smoke cache must never be picked up by the real run
+            a.cache_npz = a.cache_npz.replace(".npz", f"_smoke{a.smoke_pairs}.npz")
+    extra_pairs = load_extra_pairs(a.extra_pair_eval, limit=a.smoke_pairs or None)
+    if a.cache_readonly:
+        need = [a.cache_npz] + ([a.cache_npz.replace(".npz", "_extra.npz")] if extra_pairs else [])
+        missing = [p for p in need if not p or not os.path.exists(p)]
+        if missing:
+            raise SystemExit(f"--cache_readonly: feature cache not found: {missing}")
+    if a.extra_pair_eval and not extra_pairs:
+        raise SystemExit(f"--extra_pair_eval given but no pairs loaded from {a.extra_pair_eval}")
+    print("Split stats:", json.dumps(splits["stats"]), "| extra pairs:", len(extra_pairs), flush=True)
 
     # Collect unique functions across all splits
     unique_items = {}
@@ -1130,8 +1376,17 @@ def main():
         unique_items[idx] = {"func": r["func"]}
 
     feats = extract_features(unique_items, a.model, max_len=a.max_len, cache_npz=a.cache_npz)
-    methods_res, layer_sweep = _fit_and_eval_probes(
-        splits, feats, a.out, manual40_path=a.manual40, seed=a.seed,
+    if extra_pairs:
+        # second pass on purpose: the PrimeVul pass above is batched exactly as in a run without extra pairs
+        extra_items = {}
+        for p in extra_pairs:
+            extra_items[p["v_idx"]] = {"func": p["v_func"]}
+            extra_items[p["f_idx"]] = {"func": p["f_func"]}
+        extra_cache = a.cache_npz.replace(".npz", "_extra.npz") if a.cache_npz else None
+        feats = merge_features(feats, extract_features(extra_items, a.model, max_len=a.max_len, cache_npz=extra_cache))
+    methods_res, layer_sweep, fisher_sweep = _fit_and_eval_probes(
+        splits, feats, a.out, manual40_path=a.manual40, seed=a.seed, extra_pairs=extra_pairs,
+        fisher=a.fisher, lr_sweep=not a.no_lr_sweep,
     )
 
     out_json = {
@@ -1140,9 +1395,18 @@ def main():
         "methods": methods_res,
         "layer_sweep": layer_sweep,
     }
+    if fisher_sweep:
+        out_json["fisher_sweep"] = fisher_sweep
+    if extra_pairs:
+        out_json["extra_pair_eval_file"] = os.path.basename(a.extra_pair_eval)
     with open(os.path.join(a.out, "t1_results.json"), "w", encoding="utf-8") as fh:
         json.dump(out_json, fh, indent=1)
-    report_md = format_report_md(out_json)
+    try:
+        report_md = format_report_md(out_json)
+    except KeyError as e:
+        if not a.smoke_pairs:
+            raise
+        report_md = f"# Smoke run ({a.smoke_pairs} pairs per split)\n\nReport tables skipped: a subset was empty ({e}).\n"
     with open(os.path.join(a.out, "t1_report.md"), "w", encoding="utf-8") as fh:
         fh.write(report_md)
     print(report_md, flush=True)

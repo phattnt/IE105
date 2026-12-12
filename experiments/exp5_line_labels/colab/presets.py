@@ -503,6 +503,200 @@ for split, extra in (("valid", " --limit 60"), ("test", "")):
 
 # checks for colabctl itself (no GPU work): two short jobs, the second queued behind the first, each writing a file.
 # `mirror selftest` must follow both, pull work/selftest, then report the VM idle; `watch` must report each exit.
+# Roadmap step B1 (thu_nghiem/5h_do_tren_cap_va_moi): existing models on the 148 new-patch pairs, inference only.
+# Push first (see 5h/PIPELINE.md): upload/post_cutoff_148_pairs.jsonl, upload/pv1_ckpt_best.pt (ModernBERT pv1) and, for
+# the probe, upload/fulltest_manifest.json + upload/test_scores.jsonl + upload/manual_labels_test40.json.
+B1_PAIRS = f"{ROOT}/upload/post_cutoff_148_pairs.jsonl"
+B1_MB_CKPT = f"{ROOT}/upload/pv1_ckpt_best.pt"
+B1_MB = f"--ckpt {B1_MB_CKPT} --model {MODERNBERT} --max_len 2048"
+B1_PV = f'if [ -f {PV}/primevul_train_paired.jsonl ]; then echo "data ok: {PV}"; else python -c "import eval_primevul as e; e.primevul_rows(\'{PV}\', limit=1)"; fi'
+B1_PROBE = (
+    f"python -u probe_llm_t1.py --primevul {PV} --model Qwen/Qwen2.5-Coder-7B-Instruct --max_len 2048 --extra_benign 2000 "
+    f"--seed 42 --extra_pair_eval {B1_PAIRS}"
+)
+
+preset("b1_smoke", [
+    B1_PV,
+    f"python -u score_extra_pairs_lines.py {B1_MB} --pairs {B1_PAIRS} --out {ROOT}/smoke_b1/modernbert --limit 20",
+    f"{B1_PROBE} --out {ROOT}/smoke_b1/probe --smoke_pairs 40 --cache_npz {ROOT}/tmp_emb/b1_smoke_feats.npz",
+], note="B1 smoke: ModernBERT on 20 new pairs + Qwen-7B probe on 40 pairs per split (L4, a few minutes after the model download)",
+    pull=["smoke_b1"])   # "smoke*" dirs are pulled to colab/work/smoke/, not into results
+
+B1_MB_OUT = f"{ROOT}/b1_modernbert_pv1"
+preset("b1_modernbert_pv1", [
+    B1_PV,
+    f"python -u score_extra_pairs_lines.py {B1_MB} --pairs {B1_PAIRS} --out {B1_MB_OUT}",
+    # same checkpoint on the 564 PrimeVul pairs: compared on CPU with 5a's eval_pv1_best to prove it is the 5a model
+    f"python -u score_pairs_lines.py {B1_MB} --primevul {PV} --out {B1_MB_OUT}/primevul_pair_lines.jsonl",
+], note="B1: ModernBERT pv1 (5a) on the 148 new-patch pairs + checkpoint identity check (L4, about 10 min)",
+    pull=["b1_modernbert_pv1"])
+
+B1_PROBE_OUT = f"{ROOT}/b1_probe_qwen25_7b"
+preset("b1_probe_qwen25_7b", [
+    B1_PV,
+    f"{B1_PROBE} --out {B1_PROBE_OUT} --manifest {ROOT}/upload/fulltest_manifest.json --test_scores {ROOT}/upload/test_scores.jsonl "
+    f"--manual40 {ROOT}/upload/manual_labels_test40.json --cache_npz {ROOT}/tmp_emb/b1_qwen25_7b_feats.npz",
+], note="B1: 5e probes refit exactly as gd3_1 (same args, seed 42), then scored on the 148 new-patch pairs (L4, about 3.3 CU)",
+    pull=["b1_probe_qwen25_7b"])
+
+# Roadmap step B3 (thu_nghiem/5i_khu_thanh_phan_ham): Fisher arms on the frozen features cached by b1_probe_qwen25_7b.
+# CPU VM: no LLM is loaded (--cache_readonly stops the job if a cache is missing).  Push first (see 5i/PIPELINE.md):
+# tmp_emb/b1_qwen25_7b_feats.npz, tmp_emb/b1_qwen25_7b_feats_extra.npz and the upload/ files of the B1 probe.
+H5_FLAGS = f"--cache_npz {ROOT}/tmp_emb/b1_qwen25_7b_feats.npz --fisher --no_lr_sweep --cache_readonly"
+preset("h5_smoke", [
+    B1_PV,
+    f"{B1_PROBE} --out {ROOT}/smoke_h5/fisher --smoke_pairs 200 {H5_FLAGS}",
+], note="B3 smoke: Fisher arms on 200 pairs per split from the cached features (CPU, a few minutes)",
+    pull=["smoke_h5"])   # "smoke*" dirs are pulled to colab/work/smoke/, not into results
+
+H5_OUT = f"{ROOT}/h5_fisher_qwen25_7b"
+preset("h5_fisher_qwen25_7b", [
+    B1_PV,
+    f"{B1_PROBE} --out {H5_OUT} --manifest {ROOT}/upload/fulltest_manifest.json --test_scores {ROOT}/upload/test_scores.jsonl "
+    f"--manual40 {ROOT}/upload/manual_labels_test40.json {H5_FLAGS}",
+], note="B3: Fisher arms (fisher_len_orth pre-set, fisher_std reference) on the B1 features, same splits as b1_probe (CPU)",
+    pull=["h5_fisher_qwen25_7b"])
+
+# Roadmap step D1 (thu_nghiem/5k_kiem_tai_cho_tran): local-window ModernBERT ceiling verification + valid 5a anchor scoring.
+# Push before running: upload/pv1_ckpt_best.pt and data/d1_windows.tar.gz -> upload/d1_windows.tar.gz
+D1_DATA = f"{ROOT}/d1_data"
+D1_TAR = f"{ROOT}/upload/d1_windows.tar.gz"
+D1_VALID_5A = f"{D1_DATA}/primevul_valid_pair_lines.jsonl"
+D1_UNPACK = f'if [ -f {D1_DATA}/w31/test_pairs.jsonl ]; then echo "d1_data ok"; else mkdir -p {D1_DATA} && tar -xzf {D1_TAR} -C {D1_DATA}; fi'
+D1_SCORE_VALID_5A = (
+    f'if [ -f {D1_VALID_5A} ]; then echo "valid_5a ok"; '
+    f'else python -u score_pairs_lines.py {B1_MB} --primevul {PV} --split valid '
+    f'--out {D1_VALID_5A} --summary_out {ROOT}/d1_valid_5a_lines/valid_5a_summary.json; fi'
+)
+
+preset("d1_valid_5a", [
+    B1_PV,
+    f"mkdir -p {D1_DATA}",
+    D1_SCORE_VALID_5A,
+], note="D1: score 5a eval_pv1_best on 1,124 valid functions for max-bg & D2 prep (L4)",
+    pull=["d1_valid_5a_lines"])
+
+preset("d1_smoke", [
+    D1_UNPACK,
+    f"python -u train_d1_local.py --mode smoke --data {D1_DATA} --w 21 --limit_pairs 200 --epochs 1 --bf16 --seed 0 "
+    f"--out {ROOT}/smoke_d1 --ckpt_dir {ROOT}/tmp_ckpt/smoke_d1",
+], note="D1 smoke: 200 train pairs, 1 epoch, W=21 bf16 throughput & CU extrapolation (L4)",
+    pull=["smoke_d1"])
+
+D1_S0_STEPS = [B1_PV, D1_UNPACK, D1_SCORE_VALID_5A]
+for _w in (15, 21, 31):
+    _out = f"{ROOT}/d1_w{_w}_modernbert_s0"
+    _ckpt = f"{ROOT}/tmp_ckpt/d1_w{_w}_s0"
+    D1_S0_STEPS.append(
+        f'if [ -f {_out}/valid_scores.json ] && [ -f {_ckpt}/ckpt_best.pt ]; then echo "done d1 w={_w} s0"; '
+        f'else python -u train_d1_local.py --mode train_valid --data {D1_DATA} --w {_w} --epochs 3 --bf16 --seed 0 '
+        f'--valid_5a {D1_VALID_5A} --primevul {PV} --out {_out} --ckpt_dir {_ckpt}; fi'
+    )
+D1_S0_STEPS.append(
+    f"python -u train_d1_local.py --mode select_and_eval_test --data {D1_DATA} --bf16 "
+    f"--valid_runs {ROOT}/d1_w15_modernbert_s0 {ROOT}/d1_w21_modernbert_s0 {ROOT}/d1_w31_modernbert_s0 "
+    f"--ckpt_dirs {ROOT}/tmp_ckpt/d1_w15_s0 {ROOT}/tmp_ckpt/d1_w21_s0 {ROOT}/tmp_ckpt/d1_w31_s0 "
+    f"--out {ROOT}/d1_s0_select"
+)
+preset("d1_s0", D1_S0_STEPS,
+       note="D1 s0: train W in {15,21,31}, select W on valid (stop H7 if fails controls), eval test once (L4)",
+       pull=["d1_valid_5a_lines", "d1_w15_modernbert_s0", "d1_w21_modernbert_s0", "d1_w31_modernbert_s0", "d1_s0_select"])
+
+preset("d1_s1", [
+    B1_PV,
+    D1_UNPACK,
+    D1_SCORE_VALID_5A,
+    f"python -u train_d1_local.py --mode eval_s1 --data {D1_DATA} --epochs 3 --bf16 --seed 1 "
+    f"--valid_5a {D1_VALID_5A} --primevul {PV} --out {ROOT}/d1_s1_eval --ckpt_dir {ROOT}/tmp_ckpt/d1_s1 "
+    f"--s0_dir {ROOT}/d1_s0_select",
+], note="D1 s1: second seed replication on s0's selected W (optional extra -- --w W, only if s0 passes all gates)",
+    takes_args=True, pull=["d1_s1_eval"])
+
+# Roadmap step E0 (thu_nghiem/5l_cong_cu_tinh_phu): Cppcheck + Semgrep OSS on the 90 post-cutoff whole files and the
+# 564 PrimeVul test pairs.  CPU VM (`-s exp5cpu new --gpu none`).  Push first: data/e0_inputs.tar.gz ->
+# upload/e0_inputs.tar.gz (built by build_e0_inputs.py).  Tools pinned in 5l/README.md.
+E0_DIR = f"{ROOT}/e0_inputs"
+E0_RULES_SHA = "8eb1ac1eaf0926a8b0434a68552f74edcda40db4"
+E0_RULES = f"{ROOT}/semgrep-rules-{E0_RULES_SHA}/c/lang"
+E0_SETUP = [
+    f'if [ -f {E0_DIR}/manifest.jsonl ]; then echo "e0 inputs ok"; else mkdir -p {E0_DIR} && tar -xzf {ROOT}/upload/e0_inputs.tar.gz -C {E0_DIR}; fi',
+    "if command -v cppcheck >/dev/null; then echo 'cppcheck ok'; else apt-get -qq update && apt-get -qq install -y cppcheck >/dev/null; fi",
+    # the VM's python has no ensurepip (no venv): semgrep goes into the system site-packages of this throwaway CPU VM
+    "if command -v semgrep >/dev/null; then echo 'semgrep ok'; else python -m pip install -q --progress-bar off semgrep; fi",
+    "semgrep --version",
+    "cppcheck --version",
+    f'if [ -d {E0_RULES} ]; then echo "rules ok"; else curl -sL https://github.com/semgrep/semgrep-rules/archive/{E0_RULES_SHA}.tar.gz '
+    f'| tar -xz -C {ROOT}; fi',
+    f"ls {E0_RULES}",
+]
+E0_RUN = f"python -u run_e0_tools.py --inputs {E0_DIR} --rules {E0_RULES} --semgrep semgrep"
+preset("e0_smoke", E0_SETUP + [f"{E0_RUN} --out {ROOT}/smoke_e0 --limit 5"],
+       note="E0 smoke: tools on 5 pairs per group (CPU VM, a few minutes incl. installs)", pull=["smoke_e0"])
+preset("e0_tools", E0_SETUP + [f"{E0_RUN} --out {ROOT}/e0_tools"],
+       note="E0: Cppcheck + Semgrep OSS on 90 post-cutoff whole files + 564 PrimeVul pairs (CPU VM, < 1 h)",
+       pull=["e0_tools"])
+
+# Roadmap step E1 (thu_nghiem/5m_qwen38_27b_khong_huan_luyen): Qwen3.8-27B INT4 zero-shot YES/NO log-odds per function.
+# L4 VM in its own session (`-s exp5llm new --gpu L4`: vLLM upgrades torch).  Push first: data/e1_inputs/functions.jsonl
+# -> upload/e1_functions.jsonl (built by build_e1_inputs.py).  Design pinned in 5m/README.md.
+E1_FUNCS = f"{ROOT}/upload/e1_functions.jsonl"
+E1_SETUP = ["pip install -U -q --progress-bar off 'vllm>=0.28'",
+            "python -c 'import vllm, torch; print(\"vllm\", vllm.__version__, \"torch\", torch.__version__)'"]
+E1_RUN = f"python -u run_e1_qwen.py --functions {E1_FUNCS}"
+preset("e1_smoke", E1_SETUP + [f"{E1_RUN} --out_prefix {ROOT}/smoke_e1/ --branches direct cot --smoke_pairs 10"],
+       note="E1 smoke: 10 main148 pairs (20 functions), both branches; technical gate only (L4)", pull=["smoke_e1"])
+# smoke (11/12): cot costs ~1.5 CU per 100 functions on L4, so cot runs on main148 only (fallback pinned in 5m/README)
+preset("e1_main", E1_SETUP + [f"{E1_RUN} --out_prefix {ROOT}/e1_ --branches direct cot --cot_sets main148"],
+       note="E1: direct on 586 functions, cot (seed 0) on main148's 296; L4 ~5 CU; resumable; extra args after --",
+       takes_args=True, pull=["e1_direct_s0", "e1_cot_s0"])
+
+# E1 replication (5m README "Bước lặp lại"): cot seed 1 on main148, then cot seed 0 on ext appended to e1_cot_s0
+# (resume skips the main148 functions already there).  Push first: upload/e1_functions.jsonl and the local
+# e1_cot_s0/{function_scores,thinking}.jsonl -> /content/exp5/e1_cot_s0/.
+preset("e1_rep", E1_SETUP + [
+    f"mkdir -p {ROOT}/e1_cot_s0",
+    f"if [ -f {ROOT}/e1_cot_s0/function_scores.jsonl ]; then echo 'cot_s0 present'; else "
+    f"cp {ROOT}/upload/e1_cot_s0_function_scores.jsonl {ROOT}/e1_cot_s0/function_scores.jsonl && "
+    f"cp {ROOT}/upload/e1_cot_s0_thinking.jsonl {ROOT}/e1_cot_s0/thinking.jsonl; fi",
+    f"wc -l {ROOT}/e1_cot_s0/function_scores.jsonl {ROOT}/e1_cot_s0/thinking.jsonl",
+    f"{E1_RUN} --out_prefix {ROOT}/e1_ --branches cot --cot_sets main148 --seed 1",
+    f"{E1_RUN} --out_prefix {ROOT}/e1_ --branches cot --cot_sets main148 ext --seed 0",
+], note="E1 replication: cot seed 1 (main148), then cot seed 0 on ext (L4, ~8.6 CU, resumable)",
+    pull=["e1_cot_s1", "e1_cot_s0"])
+
+# Roadmap step E3 (thu_nghiem/5n_so_cap_canh_nhau): side-by-side "A or B is vulnerable" with Qwen3.8-27B INT4 (L4).
+# Push first: data/e3_inputs/prompts.jsonl -> upload/e3_prompts.jsonl (built by build_e3_inputs.py).
+E3_RUN = f"python -u run_e3_pairs.py --prompts {ROOT}/upload/e3_prompts.jsonl"
+preset("e3_smoke", E1_SETUP + [f"{E3_RUN} --out_prefix {ROOT}/smoke_e3/ --branches direct cot --smoke_pairs 10"],
+       note="E3 smoke: 10 e7_post pairs, both branches; technical gate only (L4)", pull=["smoke_e3"])
+preset("e3_main", E1_SETUP + [f"{E3_RUN} --out_prefix {ROOT}/e3_ --branches direct cot"],
+       note="E3: direct 470 prompts (both orders) + cot 190 prompts (one balanced order), L4 ~5.5 CU; extra args after --",
+       takes_args=True, pull=["e3_direct_s0", "e3_cot_s0"])
+
+# Roadmap step E4 (thu_nghiem/5o_sua_thu_roi_so): repair one function, then compare it with its repair (L4).
+# Push first: data/e4_inputs/functions.jsonl -> upload/e4_functions.jsonl (built by build_e4_inputs.py).
+E4_RUN = f"python -u run_e4_repair.py --functions {ROOT}/upload/e4_functions.jsonl --out {ROOT}/e4_repair_s0"
+preset("e4_pilot", E1_SETUP + [f"{E4_RUN} --pilot_only"],
+       note="E4 pilot: the 45 e7_post pairs of main148 (90 functions), kept in the full run (L4)", pull=["e4_repair_s0"])
+# full run after a released VM: the pilot results come back from upload/ first, so the script skips those 90 functions
+E4_RESUME = [f"mkdir -p {ROOT}/e4_repair_s0",
+             f"if [ -f {ROOT}/e4_repair_s0/scores.jsonl ]; then echo 'e4 results present'; else "
+             f"cp {ROOT}/upload/e4_scores.jsonl {ROOT}/e4_repair_s0/scores.jsonl && cp {ROOT}/upload/e4_repairs.jsonl {ROOT}/e4_repair_s0/repairs.jsonl; fi",
+             f"wc -l {ROOT}/e4_repair_s0/scores.jsonl {ROOT}/e4_repair_s0/repairs.jsonl"]
+preset("e4_main", E1_SETUP + E4_RESUME + [E4_RUN],
+       note="E4: all 190 e7_post pairs (380 functions), resumes after the pilot (L4, cap 6 CU)", pull=["e4_repair_s0"])
+
+# Roadmap step E5 (thu_nghiem/5p_doi_ten_dinh_danh): E3's direct prompt on renamed code, three levels (L4).
+# Push first: data/e5_inputs/prompts.jsonl -> upload/e5_prompts.jsonl (built by build_e5_inputs.py).  The smoke run is
+# named e5_smoke_direct_s0 so its technical check is kept in 5p/results.
+E5_RUN = f"python -u run_e3_pairs.py --prompts {ROOT}/upload/e5_prompts.jsonl --branches direct"
+preset("e5_smoke", E1_SETUP + [f"{E5_RUN} --out_prefix {ROOT}/e5_smoke_ --smoke_pairs 10"],
+       note="E5 smoke: 10 e7_post pairs x 3 levels x 2 orders = 60 prompts; technical gate only (L4)",
+       pull=["e5_smoke_direct_s0"])
+preset("e5_main", E1_SETUP + [f"{E5_RUN} --out_prefix {ROOT}/e5_"],
+       note="E5: 1140 prompts (3 levels x 190 pairs x 2 orders), L4, cap 3 CU; extra args after --",
+       takes_args=True, pull=["e5_direct_s0"])
+
 TICK = "for i in $(seq 1 {n}); do echo \"{job} tick $i\"; sleep 15; done"
 preset("selftest", [f"mkdir -p {ROOT}/selftest", TICK.format(n=8, job="selftest"),
                     f"date -u > {ROOT}/selftest/a.txt"], note="colabctl check: 2 min job", pull=["selftest"])

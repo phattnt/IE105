@@ -1,0 +1,51 @@
+{
+ "release_date": "2026-08-14",
+ "by_source": {
+  "e5_pre": {
+   "n": 45,
+   "before_release": 45,
+   "on_or_after_release": 0
+  },
+  "e5_post": {
+   "n": 45,
+   "before_release": 0,
+   "on_or_after_release": 45
+  },
+  "e7_pre": {
+   "n": 13,
+   "before_release": 13,
+   "on_or_after_release": 0
+  },
+  "e7_post": {
+   "n": 45,
+   "before_release": 6,
+   "on_or_after_release": 39
+  }
+ },
+ "post_pairs_before_release": [
+  [
+   "2026-08-04",
+   "e7_post_014"
+  ],
+  [
+   "2026-08-05",
+   "e7_post_008"
+  ],
+  [
+   "2026-08-07",
+   "e7_post_038"
+  ],
+  [
+   "2026-08-08",
+   "e7_post_022"
+  ],
+  [
+   "2026-08-08",
+   "e7_post_031"
+  ],
+  [
+   "2026-08-08",
+   "e7_post_034"
+  ]
+ ]
+}

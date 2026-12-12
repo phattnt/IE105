@@ -1,0 +1,10 @@
+{
+ "ckpt": "upload/pv1_ckpt_best.pt",
+ "model": "answerdotai/ModernBERT-base",
+ "max_len": 2048,
+ "strategy": "slide",
+ "pairs_file": "post_cutoff_148_pairs.jsonl",
+ "n_pairs": 148,
+ "limit": null,
+ "function_score": "max line logit"
+}

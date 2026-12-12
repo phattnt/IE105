@@ -18,12 +18,30 @@ D_PLAN_V2 = "5d_plan_v2_openvul_grpo"
 E_TIER1 = "5e_qwen7b_tang1_probe"
 F_TIER2 = "5f_qwen7b_tang2_lora"
 G_BLIND = "5g_cham_mu_llm_manh"    # no rule on purpose: 5g keeps its scripts and outputs flat in its own folder
+H_NEWPAIRS = "5h_do_tren_cap_va_moi"
+I_FISHER = "5i_khu_thanh_phan_ham"
+J_LOCAL_AUDIT = "5j_phan_tai_cho"
+K_LOCAL_CEILING = "5k_kiem_tai_cho_tran"
+L_STATIC_TOOLS = "5l_cong_cu_tinh_phu"
+M_QWEN38_ZERO = "5m_qwen38_27b_khong_huan_luyen"
+N_PAIR_CEILING = "5n_so_cap_canh_nhau"
+O_REPAIR_COMPARE = "5o_sua_thu_roi_so"
+P_RENAME = "5p_doi_ten_dinh_danh"
 SHARED = "_so_sanh_chung"          # tables that compare runs of several experiments
 UNSORTED = "_chua_phan_loai"
 
 # first match wins; patterns are matched against the run (or file) name with re.match
 RULES = [
     (r"(fulltest_f1|so_sanh_)", SHARED),
+    (r"b1_", H_NEWPAIRS),
+    (r"h5_", I_FISHER),
+    (r"d0_", J_LOCAL_AUDIT),
+    (r"d1_", K_LOCAL_CEILING),
+    (r"e0_", L_STATIC_TOOLS),
+    (r"e1_", M_QWEN38_ZERO),
+    (r"e3_", N_PAIR_CEILING),
+    (r"e4_", O_REPAIR_COMPARE),
+    (r"e5_", P_RENAME),
     (r"gd3_2_", F_TIER2),
     (r"(gd3_0_|gd3_1_|patch_taxonomy)", E_TIER1),
     (r"(gd0_|gd1_)", D_PLAN_V2),

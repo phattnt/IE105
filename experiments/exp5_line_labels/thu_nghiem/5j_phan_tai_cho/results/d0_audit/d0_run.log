@@ -1,0 +1,23 @@
+=== D0 Local Verification Audit | started 2026-11-25 05:25:56 ===
+Python: 3.12.10 | out_dir: C:\Users\kakushi\Documents\GitHub\IE105\experiments\exp5_line_labels\thu_nghiem\5j_phan_tai_cho\results\d0_audit
+[load] primevul_train_paired.jsonl: 4354 pairs
+[load] primevul_valid_paired.jsonl: 562 pairs
+[load] primevul_test_paired.jsonl: 564 pairs
+[load] post_cutoff_148_pairs.jsonl: 148 pairs
+[check] inputs/valid_pairs.jsonl: 1124 rows, non-empty line_scores=0 -> no saved 5a scores on valid
+[align] eval_pv1_best: matched 564/564 pairs (exact row-order matches: 564/564) from C:\Users\kakushi\Documents\GitHub\IE105\experiments\exp5_line_labels\thu_nghiem\5a_modernbert_dinh_vi_dong\results\eval_pv1_best\primevul_pair_lines.jsonl
+[align] pv1_anch: matched 564/564 pairs (exact row-order matches: 564/564) from C:\Users\kakushi\Documents\GitHub\IE105\experiments\exp5_line_labels\thu_nghiem\5a_modernbert_dinh_vi_dong\results\slide_ModernBERT-base_2048_s0_pv1_anch\primevul_pair_lines.jsonl
+[align] b1_modernbert_pv1 (post148): matched 148/148 pairs from C:\Users\kakushi\Documents\GitHub\IE105\experiments\exp5_line_labels\thu_nghiem\5h_do_tren_cap_va_moi\results\b1_modernbert_pv1\extra_pair_lines.jsonl
+[analyze] train: 1000/4354 (76.8s)
+[analyze] train: 2000/4354 (136.9s)
+[analyze] train: 3000/4354 (218.9s)
+[analyze] train: 4000/4354 (400.1s)
+[analyze] train: 4354 pairs done (418.7s)
+[analyze] valid: 562 pairs done (452.1s)
+[analyze] test: 564 pairs done (500.2s)
+[analyze] post148: 148 pairs done (505.2s)
+[select] window W=31 chosen (valid guard retention 92.9% vs slice 61.9%, slice cov 67.4%).
+[select] local_pair_definition = non_trivial AND all patch hunks span <= 31 lines
+[stop-check] test local pairs = 459/564 (81.4%) vs threshold < 1/3 (33.3%) -> triggered=False
+[anchors] completed valid, test, post148 anchor tables (916.6s)
+[done] wrote C:\Users\kakushi\Documents\GitHub\IE105\experiments\exp5_line_labels\thu_nghiem\5j_phan_tai_cho\results\d0_audit in 925.1s

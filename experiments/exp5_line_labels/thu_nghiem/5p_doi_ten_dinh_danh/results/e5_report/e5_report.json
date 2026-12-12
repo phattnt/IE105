@@ -1,0 +1,408 @@
+{
+ "run": "e5_direct_s0",
+ "pairs": 190,
+ "levels": {
+  "goc": {
+   "acc": 92.9,
+   "ci": [
+    88.9,
+    96.3
+   ],
+   "length_rule": 87.9,
+   "checks_rule": 74.2,
+   "valid_prob_share": 100.0,
+   "position_bias_mean_raw": 0.8643,
+   "agrees_with_checks_rule_pct": 90.6
+  },
+  "a1_ten": {
+   "acc": 83.4,
+   "ci": [
+    77.9,
+    88.7
+   ],
+   "length_rule": 86.8,
+   "checks_rule": 74.2,
+   "valid_prob_share": 100.0,
+   "position_bias_mean_raw": 0.9985,
+   "agrees_with_checks_rule_pct": 86.8
+  },
+  "a2_chu": {
+   "acc": 71.1,
+   "ci": [
+    64.7,
+    77.4
+   ],
+   "length_rule": 85.8,
+   "checks_rule": 74.2,
+   "valid_prob_share": 100.0,
+   "position_bias_mean_raw": 0.7823,
+   "agrees_with_checks_rule_pct": 72.6
+  },
+  "a3_api": {
+   "acc": 70.5,
+   "ci": [
+    63.9,
+    76.8
+   ],
+   "length_rule": 85.8,
+   "checks_rule": 74.2,
+   "valid_prob_share": 100.0,
+   "position_bias_mean_raw": 0.7912,
+   "agrees_with_checks_rule_pct": 72.6
+  }
+ },
+ "steps": {
+  "D1_ten": {
+   "from": "goc",
+   "to": "a1_ten",
+   "drop": 9.5,
+   "ci": [
+    5.3,
+    14.2
+   ],
+   "reading": "dựa một phần"
+  },
+  "D2_chu": {
+   "from": "a1_ten",
+   "to": "a2_chu",
+   "drop": 12.4,
+   "ci": [
+    7.6,
+    17.4
+   ],
+   "reading": "dựa một phần"
+  },
+  "D3_api": {
+   "from": "a2_chu",
+   "to": "a3_api",
+   "drop": 0.5,
+   "ci": [
+    -3.4,
+    4.2
+   ],
+   "reading": "không dựa vào tên"
+  },
+  "goc_minus_a2": {
+   "from": "goc",
+   "to": "a2_chu",
+   "drop": 21.8,
+   "ci": [
+    16.1,
+    27.9
+   ],
+   "reading": "dựa nhiều vào tên"
+  },
+  "goc_minus_a3": {
+   "from": "goc",
+   "to": "a3_api",
+   "drop": 22.4,
+   "ci": [
+    16.6,
+    28.2
+   ],
+   "reading": "dựa nhiều vào tên"
+  }
+ },
+ "vs_rules": {
+  "goc": {
+   "length": {
+    "diff": 5.0,
+    "ci": [
+     -0.5,
+     10.3
+    ]
+   },
+   "checks": {
+    "diff": 18.7,
+    "ci": [
+     13.7,
+     23.4
+    ]
+   },
+   "reading": "chưa phân biệt được với luật"
+  },
+  "a1_ten": {
+   "length": {
+    "diff": -3.4,
+    "ci": [
+     -10.0,
+     2.9
+    ]
+   },
+   "checks": {
+    "diff": 9.2,
+    "ci": [
+     3.2,
+     15.3
+    ]
+   },
+   "reading": "chưa phân biệt được với luật"
+  },
+  "a2_chu": {
+   "length": {
+    "diff": -14.7,
+    "ci": [
+     -22.6,
+     -7.1
+    ]
+   },
+   "checks": {
+    "diff": -3.2,
+    "ci": [
+     -10.3,
+     3.7
+    ]
+   },
+   "reading": "chưa phân biệt được với luật"
+  },
+  "a3_api": {
+   "length": {
+    "diff": -15.3,
+    "ci": [
+     -23.2,
+     -7.1
+    ]
+   },
+   "checks": {
+    "diff": -3.7,
+    "ci": [
+     -10.8,
+     3.7
+    ]
+   },
+   "reading": "chưa phân biệt được với luật"
+  }
+ },
+ "subsets": {
+  "goc": {
+   "e7_post_190": {
+    "n": 190,
+    "acc": 92.9,
+    "ci": [
+     88.9,
+     96.3
+    ],
+    "length_rule": 87.9,
+    "checks_rule": 74.2
+   },
+   "e7_post_ext145": {
+    "n": 145,
+    "acc": 94.5,
+    "ci": [
+     90.3,
+     97.9
+    ],
+    "length_rule": 86.6,
+    "checks_rule": 75.5
+   },
+   "e7_post_main45": {
+    "n": 45,
+    "acc": 87.8,
+    "ci": [
+     77.8,
+     95.6
+    ],
+    "length_rule": 92.2,
+    "checks_rule": 70.0
+   },
+   "fix_shorter": {
+    "n": 20,
+    "acc": 85.0,
+    "ci": [
+     70.0,
+     100.0
+    ],
+    "length_rule": 0.0,
+    "checks_rule": 37.5
+   },
+   "checks_rule_wrong_or_tie": {
+    "n": 91,
+    "acc": 87.9,
+    "ci": [
+     80.2,
+     94.5
+    ],
+    "length_rule": 74.7,
+    "checks_rule": 46.2
+   }
+  },
+  "a1_ten": {
+   "e7_post_190": {
+    "n": 190,
+    "acc": 83.4,
+    "ci": [
+     77.9,
+     88.4
+    ],
+    "length_rule": 86.8,
+    "checks_rule": 74.2
+   },
+   "e7_post_ext145": {
+    "n": 145,
+    "acc": 85.2,
+    "ci": [
+     79.0,
+     90.7
+    ],
+    "length_rule": 86.6,
+    "checks_rule": 75.5
+   },
+   "e7_post_main45": {
+    "n": 45,
+    "acc": 77.8,
+    "ci": [
+     64.4,
+     88.9
+    ],
+    "length_rule": 87.8,
+    "checks_rule": 70.0
+   },
+   "fix_shorter": {
+    "n": 20,
+    "acc": 80.0,
+    "ci": [
+     60.0,
+     95.0
+    ],
+    "length_rule": 12.5,
+    "checks_rule": 37.5
+   },
+   "checks_rule_wrong_or_tie": {
+    "n": 91,
+    "acc": 74.2,
+    "ci": [
+     64.3,
+     82.4
+    ],
+    "length_rule": 72.5,
+    "checks_rule": 46.2
+   }
+  },
+  "a2_chu": {
+   "e7_post_190": {
+    "n": 190,
+    "acc": 71.1,
+    "ci": [
+     64.7,
+     77.6
+    ],
+    "length_rule": 85.8,
+    "checks_rule": 74.2
+   },
+   "e7_post_ext145": {
+    "n": 145,
+    "acc": 73.1,
+    "ci": [
+     66.2,
+     80.0
+    ],
+    "length_rule": 86.6,
+    "checks_rule": 75.5
+   },
+   "e7_post_main45": {
+    "n": 45,
+    "acc": 64.4,
+    "ci": [
+     51.1,
+     77.8
+    ],
+    "length_rule": 83.3,
+    "checks_rule": 70.0
+   },
+   "fix_shorter": {
+    "n": 20,
+    "acc": 85.0,
+    "ci": [
+     65.0,
+     100.0
+    ],
+    "length_rule": 12.5,
+    "checks_rule": 37.5
+   },
+   "checks_rule_wrong_or_tie": {
+    "n": 91,
+    "acc": 64.3,
+    "ci": [
+     54.4,
+     73.6
+    ],
+    "length_rule": 70.3,
+    "checks_rule": 46.2
+   }
+  },
+  "a3_api": {
+   "e7_post_190": {
+    "n": 190,
+    "acc": 70.5,
+    "ci": [
+     64.5,
+     77.1
+    ],
+    "length_rule": 85.8,
+    "checks_rule": 74.2
+   },
+   "e7_post_ext145": {
+    "n": 145,
+    "acc": 72.8,
+    "ci": [
+     65.5,
+     80.0
+    ],
+    "length_rule": 86.6,
+    "checks_rule": 75.5
+   },
+   "e7_post_main45": {
+    "n": 45,
+    "acc": 63.3,
+    "ci": [
+     48.9,
+     76.7
+    ],
+    "length_rule": 83.3,
+    "checks_rule": 70.0
+   },
+   "fix_shorter": {
+    "n": 20,
+    "acc": 80.0,
+    "ci": [
+     65.0,
+     95.0
+    ],
+    "length_rule": 12.5,
+    "checks_rule": 37.5
+   },
+   "checks_rule_wrong_or_tie": {
+    "n": 91,
+    "acc": 64.8,
+    "ci": [
+     54.9,
+     74.2
+    ],
+    "length_rule": 70.3,
+    "checks_rule": 46.2
+   }
+  }
+ },
+ "transitions": {
+  "D1_ten": {
+   "right_to_wrong": 19,
+   "wrong_to_right": 1
+  },
+  "D2_chu": {
+   "right_to_wrong": 23,
+   "wrong_to_right": 2
+  },
+  "D3_api": {
+   "right_to_wrong": 7,
+   "wrong_to_right": 5
+  },
+  "goc_minus_a2": {
+   "right_to_wrong": 41,
+   "wrong_to_right": 1
+  },
+  "goc_minus_a3": {
+   "right_to_wrong": 42,
+   "wrong_to_right": 1
+  }
+ }
+}

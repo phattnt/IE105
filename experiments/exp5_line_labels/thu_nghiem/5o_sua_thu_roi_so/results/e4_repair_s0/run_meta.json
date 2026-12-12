@@ -1,0 +1,13 @@
+{
+ "model": "RedHatAI/Qwen3.8-27B-INT4",
+ "vllm": "0.35.0",
+ "functions": 380,
+ "pilot_only": false,
+ "extracted_share": 100.0,
+ "changed_share": 32.89,
+ "valid_compare_share": 100.0,
+ "repair_hit_max_tokens": 0,
+ "gen_seconds_this_pass": 5958.9,
+ "functions_this_pass": 290,
+ "cu_per_100_functions_L4": 1.5582
+}

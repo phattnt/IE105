@@ -1,0 +1,17 @@
+{
+ "post_pairs": 90,
+ "matched_exactly_once": 90,
+ "not_at_line_start": 0,
+ "crlf_normalised": 0,
+ "problems": [],
+ "ext_post90": {
+  ".c": 77,
+  ".cpp": 11,
+  ".cc": 2
+ },
+ "ext_pv564": {
+  ".cpp": 143,
+  ".c": 421
+ },
+ "units": 1308
+}
